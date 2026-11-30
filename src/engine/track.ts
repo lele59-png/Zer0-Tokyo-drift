@@ -1,0 +1,1254 @@
+import * as THREE from 'three';
+import { TrackMapId } from '../types/game';
+import { ProceduralTextures } from './textures';
+import { attachAnimeOutline } from './animeToon';
+
+export const TRACK_HALF_WIDTH = 9.0;
+export const GUARDRAIL_HALF_WIDTH = 11.2;
+
+export interface TrackSample {
+  point: THREE.Vector3;
+  tangent: THREE.Vector3;     // 3D normalized forward tangent
+  flatTangent: THREE.Vector3; // XZ normalized forward direction
+  right: THREE.Vector3;       // XZ normalized lateral right vector (keeps road laterally flat)
+  slopeGradX: number;         // dy/dx along road slope
+  slopeGradZ: number;         // dy/dz along road slope
+  slopePitch: number;         // -atan(tanSlope) for Three.js YXZ X-rotation
+  t: number;                  // 0..1
+  distance: number;           // cumulative meters
+}
+
+export interface ClipZone {
+  id: number;
+  position: THREE.Vector3;
+  radius: number;
+  ringMesh: THREE.Mesh;
+  cooldown: number;
+}
+
+export interface TougeTrack {
+  mapId: TrackMapId;
+  isClosed: boolean;
+  startIndex: number;
+  finishIndex: number;
+  group: THREE.Group;
+  curve: THREE.CatmullRomCurve3;
+  samples: TrackSample[];
+  totalLength: number;
+  clipZones: ClipZone[];
+  lampMaterial: THREE.MeshToonMaterial;
+  groundMaterial: THREE.MeshToonMaterial;
+  fujiSnowMaterial: THREE.MeshToonMaterial;
+  setSkyMode: (mode: 'night' | 'sakura') => void;
+  getClosestSample: (pos: THREE.Vector3) => {
+    sample: TrackSample;
+    index: number;
+    lateralOffset: number;
+    surfaceY: number;
+    slopeGradX: number;
+    slopeGradZ: number;
+    distSq: number;
+  };
+  updateScenery: (dt: number, carPos: THREE.Vector3, animatePetals: boolean) => void;
+  dispose: () => void;
+}
+
+export function buildTougeTrack(
+  mapId: TrackMapId,
+  textures: ProceduralTextures,
+  isSoftwareGl: boolean,
+): TougeTrack {
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const group = new THREE.Group();
+  const isClosed = mapId === 'circuit';
+
+  // Map 1 ('circuit'): Closed-loop Hakone flat circuit
+  // Map 2 ('mountain'): Point-to-point Akina uphill climb with switchback hairpins (y: 0m -> 88m)
+  const controlPoints =
+    mapId === 'circuit'
+      ? [
+          new THREE.Vector3(0, 0, -140),
+          new THREE.Vector3(0, 0, 20),
+          new THREE.Vector3(10, 0, 145),
+          new THREE.Vector3(85, 0, 215),
+          new THREE.Vector3(185, 0, 195),
+          new THREE.Vector3(235, 0, 105),
+          new THREE.Vector3(175, 0, 35),
+          new THREE.Vector3(105, 0, 55),
+          new THREE.Vector3(80, 0, -25),
+          new THREE.Vector3(165, 0, -95),
+          new THREE.Vector3(220, 0, -190),
+          new THREE.Vector3(135, 0, -255),
+          new THREE.Vector3(30, 0, -225),
+        ]
+      : [
+          new THREE.Vector3(0, 0, -320),      // Valley start plaza
+          new THREE.Vector3(0, 1.2, -230),    // Launch straight
+          new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
+          new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
+          new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
+          new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
+          new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
+          new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
+          new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
+          new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
+          new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
+          new THREE.Vector3(65, 76.5, 240),   // Ridge approach
+          new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
+          new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
+          new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
+        ];
+
+  const curve = new THREE.CatmullRomCurve3(controlPoints, isClosed, 'catmullrom', 0.45);
+  const totalLength = curve.getLength();
+
+  const SAMPLE_COUNT = 640;
+  const samples: TrackSample[] = [];
+  const up = new THREE.Vector3(0, 1, 0);
+
+  for (let i = 0; i < SAMPLE_COUNT; i++) {
+    const t = isClosed ? i / SAMPLE_COUNT : i / (SAMPLE_COUNT - 1);
+    const point = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t).normalize();
+    const flatLen = Math.hypot(tangent.x, tangent.z) || 1;
+    const flatTangent = new THREE.Vector3(tangent.x / flatLen, 0, tangent.z / flatLen);
+    const right = new THREE.Vector3().crossVectors(flatTangent, up).normalize();
+    const tanSlope = tangent.y / flatLen;
+    const slopeGradX = flatTangent.x * tanSlope;
+    const slopeGradZ = flatTangent.z * tanSlope;
+    const slopePitch = -Math.atan(tanSlope);
+
+    samples.push({
+      point,
+      tangent,
+      flatTangent,
+      right,
+      slopeGradX,
+      slopeGradZ,
+      slopePitch,
+      t,
+      distance: t * totalLength,
+    });
+  }
+
+  const startIndex = isClosed ? 23 : 22;
+  const finishIndex = isClosed ? 25 : SAMPLE_COUNT - 36;
+
+  function isClearOfTrack(x: number, z: number, minClearance: number): boolean {
+    const minD2 = minClearance * minClearance;
+    for (let j = 0; j < SAMPLE_COUNT; j += 2) {
+      const dx = x - samples[j].point.x;
+      const dz = z - samples[j].point.z;
+      if (dx * dx + dz * dz < minD2) return false;
+    }
+    return true;
+  }
+
+  function createRibbonGeometry(
+    innerOffset: number,
+    outerOffset: number,
+    yInnerOffset: number,
+    yOuterOffset: number,
+    uvScaleLength: number,
+  ): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry();
+    const stepCount = isClosed ? SAMPLE_COUNT : SAMPLE_COUNT - 1;
+    const vertCount = (stepCount + 1) * 2;
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const indices: number[] = [];
+
+    for (let i = 0; i <= stepCount; i++) {
+      const s = samples[i % SAMPLE_COUNT];
+      const vCoord = (i / stepCount) * (totalLength / uvScaleLength);
+
+      const p0x = s.point.x + s.right.x * innerOffset;
+      const p0y = s.point.y + yInnerOffset;
+      const p0z = s.point.z + s.right.z * innerOffset;
+
+      const p1x = s.point.x + s.right.x * outerOffset;
+      const p1y = s.point.y + yOuterOffset;
+      const p1z = s.point.z + s.right.z * outerOffset;
+
+      const vIdx = i * 2;
+      positions[vIdx * 3] = p0x;
+      positions[vIdx * 3 + 1] = p0y;
+      positions[vIdx * 3 + 2] = p0z;
+
+      positions[(vIdx + 1) * 3] = p1x;
+      positions[(vIdx + 1) * 3 + 1] = p1y;
+      positions[(vIdx + 1) * 3 + 2] = p1z;
+
+      uvs[vIdx * 2] = 0;
+      uvs[vIdx * 2 + 1] = vCoord;
+      uvs[(vIdx + 1) * 2] = 1;
+      uvs[(vIdx + 1) * 2 + 1] = vCoord;
+
+      if (i < stepCount) {
+        const a = vIdx;
+        const b = vIdx + 1;
+        const c = vIdx + 2;
+        const d = vIdx + 3;
+        indices.push(a, c, b);
+        indices.push(b, c, d);
+      }
+    }
+
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  function createVerticalRailGeometry(
+    offset: number,
+    yBottomOffset: number,
+    yTopOffset: number,
+  ): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry();
+    const stepCount = isClosed ? SAMPLE_COUNT : SAMPLE_COUNT - 1;
+    const vertCount = (stepCount + 1) * 2;
+    const positions = new Float32Array(vertCount * 3);
+    const indices: number[] = [];
+
+    for (let i = 0; i <= stepCount; i++) {
+      const s = samples[i % SAMPLE_COUNT];
+      const px = s.point.x + s.right.x * offset;
+      const pz = s.point.z + s.right.z * offset;
+
+      const vIdx = i * 2;
+      positions[vIdx * 3] = px;
+      positions[vIdx * 3 + 1] = s.point.y + yBottomOffset;
+      positions[vIdx * 3 + 2] = pz;
+
+      positions[(vIdx + 1) * 3] = px;
+      positions[(vIdx + 1) * 3 + 1] = s.point.y + yTopOffset;
+      positions[(vIdx + 1) * 3 + 2] = pz;
+
+      if (i < stepCount) {
+        indices.push(vIdx, vIdx + 2, vIdx + 1);
+        indices.push(vIdx + 1, vIdx + 2, vIdx + 3);
+      }
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  // 0. Procedural Sky Dome
+  const skyGeo = track(new THREE.SphereGeometry(1180, 32, 20));
+  const skyMat = track(
+    new THREE.MeshBasicMaterial({
+      map: textures.skyNightMap,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    }),
+  );
+  const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  skyDome.position.set(40, 25, 40);
+  group.add(skyDome);
+
+  const setSkyMode = (mode: 'night' | 'sakura') => {
+    skyMat.map = mode === 'night' ? textures.skyNightMap : textures.skySakuraMap;
+    skyMat.needsUpdate = true;
+  };
+
+  // 1. Anime Cel-Shaded Touge Asphalt Road (y + 0.02)
+  const roadGeo = track(
+    createRibbonGeometry(-TRACK_HALF_WIDTH, TRACK_HALF_WIDTH, 0.02, 0.02, 14),
+  );
+  const roadMat = track(
+    new THREE.MeshToonMaterial({
+      map: textures.asphaltMap,
+      normalMap: textures.asphaltNormalMap,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+  roadMesh.receiveShadow = true;
+  group.add(roadMesh);
+
+  // 2. Left & Right Apex Kerbs (y + 0.042)
+  const kerbMat = track(
+    new THREE.MeshToonMaterial({
+      map: textures.kerbMap,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const leftKerb = new THREE.Mesh(
+    track(
+      createRibbonGeometry(
+        -(TRACK_HALF_WIDTH + 1.05),
+        -TRACK_HALF_WIDTH + 0.04,
+        0.042,
+        0.042,
+        3.6,
+      ),
+    ),
+    kerbMat,
+  );
+  const rightKerb = new THREE.Mesh(
+    track(
+      createRibbonGeometry(
+        TRACK_HALF_WIDTH - 0.04,
+        TRACK_HALF_WIDTH + 1.05,
+        0.042,
+        0.042,
+        3.6,
+      ),
+    ),
+    kerbMat,
+  );
+  leftKerb.receiveShadow = true;
+  rightKerb.receiveShadow = true;
+  group.add(leftKerb, rightKerb);
+
+  // 3. Gravel Shoulder Strip outside kerbs (y + 0.005)
+  const shoulderMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0x253244,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const leftShoulder = new THREE.Mesh(
+    track(
+      createRibbonGeometry(
+        -(GUARDRAIL_HALF_WIDTH + 0.4),
+        -(TRACK_HALF_WIDTH + 1.0),
+        0.005,
+        0.005,
+        10,
+      ),
+    ),
+    shoulderMat,
+  );
+  const rightShoulder = new THREE.Mesh(
+    track(
+      createRibbonGeometry(
+        TRACK_HALF_WIDTH + 1.0,
+        GUARDRAIL_HALF_WIDTH + 0.4,
+        0.005,
+        0.005,
+        10,
+      ),
+    ),
+    shoulderMat,
+  );
+  group.add(leftShoulder, rightShoulder);
+
+  // 3b. Mountain Cliff Slope / Embankment Skirts for uphill map (prevents floating highway!)
+  if (mapId === 'mountain') {
+    const cliffMat = track(
+      new THREE.MeshToonMaterial({
+        color: 0x1a2833,
+        gradientMap: textures.toonGradientMap,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const outerSlopeMat = track(
+      new THREE.MeshToonMaterial({
+        color: 0x132227,
+        gradientMap: textures.toonGradientMap,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    // Steep rocky drop immediately beside left & right guardrails
+    const leftCliff = new THREE.Mesh(
+      track(
+        createRibbonGeometry(
+          -(GUARDRAIL_HALF_WIDTH + 34),
+          -(GUARDRAIL_HALF_WIDTH + 0.35),
+          -24,
+          -0.02,
+          20,
+        ),
+      ),
+      cliffMat,
+    );
+    const rightCliff = new THREE.Mesh(
+      track(
+        createRibbonGeometry(
+          GUARDRAIL_HALF_WIDTH + 0.35,
+          GUARDRAIL_HALF_WIDTH + 34,
+          -0.02,
+          -24,
+          20,
+        ),
+      ),
+      cliffMat,
+    );
+    // Extended mountain forest skirt down to valley floor
+    const leftValleySkirt = new THREE.Mesh(
+      track(
+        createRibbonGeometry(
+          -(GUARDRAIL_HALF_WIDTH + 110),
+          -(GUARDRAIL_HALF_WIDTH + 33.5),
+          -92,
+          -24,
+          36,
+        ),
+      ),
+      outerSlopeMat,
+    );
+    const rightValleySkirt = new THREE.Mesh(
+      track(
+        createRibbonGeometry(
+          GUARDRAIL_HALF_WIDTH + 33.5,
+          GUARDRAIL_HALF_WIDTH + 110,
+          -24,
+          -92,
+          36,
+        ),
+      ),
+      outerSlopeMat,
+    );
+    group.add(leftCliff, rightCliff, leftValleySkirt, rightValleySkirt);
+  }
+
+  // 4. Anime Steel Guardrails + Top Ink Trim
+  const railMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xcbd5e1,
+      gradientMap: textures.toonGradientMap,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const railInkMat = track(
+    new THREE.MeshBasicMaterial({ color: 0x07090f, side: THREE.DoubleSide }),
+  );
+  for (const sideOffset of [-GUARDRAIL_HALF_WIDTH, GUARDRAIL_HALF_WIDTH]) {
+    const upperRail = new THREE.Mesh(
+      track(createVerticalRailGeometry(sideOffset, 0.46, 0.78)),
+      railMat,
+    );
+    const inkLip = new THREE.Mesh(
+      track(createVerticalRailGeometry(sideOffset, 0.77, 0.82)),
+      railInkMat,
+    );
+    group.add(upperRail, inkLip);
+  }
+
+  // Guardrail posts
+  const postStep = 6;
+  const postPairs = Math.floor(SAMPLE_COUNT / postStep);
+  const postGeo = track(new THREE.BoxGeometry(0.14, 0.92, 0.14));
+  const postInstanced = new THREE.InstancedMesh(postGeo, railMat, postPairs * 2);
+  const dummy = new THREE.Object3D();
+  let postIdx = 0;
+  for (let i = 0; i < postPairs; i++) {
+    const s = samples[(i * postStep) % SAMPLE_COUNT];
+    const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+    for (const sideOffset of [-GUARDRAIL_HALF_WIDTH - 0.12, GUARDRAIL_HALF_WIDTH + 0.12]) {
+      dummy.position.set(
+        s.point.x + s.right.x * sideOffset,
+        s.point.y + 0.4,
+        s.point.z + s.right.z * sideOffset,
+      );
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      postInstanced.setMatrixAt(postIdx++, dummy.matrix);
+    }
+  }
+  postInstanced.instanceMatrix.needsUpdate = true;
+  postInstanced.computeBoundingSphere();
+  group.add(postInstanced);
+
+  // If mountain open road, add start & summit end barriers so road has clean physical caps
+  if (!isClosed) {
+    const endBarrierMat = track(
+      new THREE.MeshToonMaterial({
+        map: textures.kerbMap,
+        gradientMap: textures.toonGradientMap,
+      }),
+    );
+    const endBarrierGeo = track(new THREE.BoxGeometry(GUARDRAIL_HALF_WIDTH * 2 + 0.8, 0.95, 0.55));
+    for (const endIdx of [2, SAMPLE_COUNT - 3]) {
+      const s = samples[endIdx];
+      const barrier = new THREE.Mesh(endBarrierGeo, endBarrierMat);
+      barrier.position.set(s.point.x, s.point.y + 0.48, s.point.z);
+      barrier.rotation.y = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+      attachAnimeOutline(barrier, 0.03, disposables);
+      group.add(barrier);
+    }
+  }
+
+  // 4b. Reflective Road Cat's-Eye Studs along center line (sloped cleanly with road)
+  const studStep = 8;
+  const studCount = Math.floor(SAMPLE_COUNT / studStep);
+  const studGeo = track(new THREE.BoxGeometry(0.18, 0.04, 0.24));
+  const studMat = track(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+  const studMesh = new THREE.InstancedMesh(studGeo, studMat, studCount);
+  for (let i = 0; i < studCount; i++) {
+    const s = samples[(i * studStep) % SAMPLE_COUNT];
+    dummy.position.set(s.point.x, s.point.y + 0.036, s.point.z);
+    dummy.rotation.order = 'YXZ';
+    dummy.rotation.set(s.slopePitch, Math.atan2(s.flatTangent.x, s.flatTangent.z), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    studMesh.setMatrixAt(i, dummy.matrix);
+  }
+  studMesh.instanceMatrix.needsUpdate = true;
+  studMesh.computeBoundingSphere();
+  group.add(studMesh);
+
+  // 4c. Japanese Curve Warning Chevron Signs at sharp hairpins
+  const chevronSpecs =
+    mapId === 'circuit'
+      ? [132, 138, 144, 224, 232, 240, 390, 398, 406, 488, 496].map((idx, i) => ({
+          idx,
+          side: i < 6 ? -1 : 1,
+        }))
+      : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
+          idx,
+          side: i % 6 < 3 ? 1 : -1,
+        }));
+
+  const chevGeo = track(new THREE.BoxGeometry(1.4, 1.4, 0.08));
+  const chevPostGeo = track(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6));
+  const chevSignMat = track(
+    new THREE.MeshToonMaterial({
+      map: textures.chevronMap,
+      emissive: 0x713f12,
+      emissiveIntensity: 0.3,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const chevPostMat = track(
+    new THREE.MeshToonMaterial({ color: 0x475569, gradientMap: textures.toonGradientMap }),
+  );
+  const chevMesh = new THREE.InstancedMesh(chevGeo, chevSignMat, chevronSpecs.length);
+  const chevPostMesh = new THREE.InstancedMesh(chevPostGeo, chevPostMat, chevronSpecs.length);
+  chevronSpecs.forEach(({ idx: sIdx, side }, idx) => {
+    const s = samples[sIdx % SAMPLE_COUNT];
+    const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+    const sx = s.point.x + s.right.x * side * (GUARDRAIL_HALF_WIDTH + 0.55);
+    const sz = s.point.z + s.right.z * side * (GUARDRAIL_HALF_WIDTH + 0.55);
+
+    dummy.position.set(sx, s.point.y + 2.05, sz);
+    dummy.rotation.order = 'YXZ';
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    chevMesh.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(sx, s.point.y + 1.15, sz);
+    dummy.updateMatrix();
+    chevPostMesh.setMatrixAt(idx, dummy.matrix);
+  });
+  chevMesh.instanceMatrix.needsUpdate = true;
+  chevPostMesh.instanceMatrix.needsUpdate = true;
+  chevMesh.computeBoundingSphere();
+  chevPostMesh.computeBoundingSphere();
+  group.add(chevMesh, chevPostMesh);
+
+  // 5. Start/Finish Line & Japanese Overhead Highway Gantry
+  const startLineSample = samples[isClosed ? finishIndex : startIndex + 4];
+  const startYaw = Math.atan2(startLineSample.flatTangent.x, startLineSample.flatTangent.z);
+
+  const gantryGroup = new THREE.Group();
+  gantryGroup.position.copy(startLineSample.point);
+  gantryGroup.rotation.y = startYaw;
+  group.add(gantryGroup);
+
+  const startLineCanvas = document.createElement('canvas');
+  startLineCanvas.width = 256;
+  startLineCanvas.height = 64;
+  const slctx = startLineCanvas.getContext('2d')!;
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < 16; col++) {
+      slctx.fillStyle = (row + col) % 2 === 0 ? '#f8fafc' : '#111827';
+      slctx.fillRect(col * 16, row * 32, 16, 32);
+    }
+  }
+  const startLineTex = track(new THREE.CanvasTexture(startLineCanvas));
+  startLineTex.colorSpace = THREE.SRGBColorSpace;
+  const checkerMat = track(
+    new THREE.MeshToonMaterial({
+      map: startLineTex,
+      gradientMap: textures.toonGradientMap,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+
+  const startStrip = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(TRACK_HALF_WIDTH * 2, 2.6)),
+    checkerMat,
+  );
+  startStrip.rotation.order = 'YXZ';
+  startStrip.rotation.x = -Math.PI / 2 + startLineSample.slopePitch;
+  startStrip.position.y = 0.04;
+  gantryGroup.add(startStrip);
+
+  const trussMat = track(
+    new THREE.MeshToonMaterial({ color: 0x475569, gradientMap: textures.toonGradientMap }),
+  );
+  const pillarGeo = track(new THREE.CylinderGeometry(0.24, 0.28, 8.2, 12));
+  for (const side of [-1, 1]) {
+    const pillar = new THREE.Mesh(pillarGeo, trussMat);
+    pillar.position.set(side * (TRACK_HALF_WIDTH + 1.8), 3.6, 0);
+    attachAnimeOutline(pillar, 0.035, disposables);
+    gantryGroup.add(pillar);
+  }
+  const beamGeo = track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 2.1) * 2, 0.45, 0.45));
+  const beam = new THREE.Mesh(beamGeo, trussMat);
+  beam.position.set(0, 7.35, 0);
+  attachAnimeOutline(beam, 0.035, disposables);
+  gantryGroup.add(beam);
+
+  const signFaceMat = track(
+    new THREE.MeshToonMaterial({
+      map: textures.signMap,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const signMesh = new THREE.Mesh(
+    track(new THREE.BoxGeometry(11.5, 2.8, 0.28)),
+    [trussMat, trussMat, trussMat, trussMat, signFaceMat, signFaceMat],
+  );
+  signMesh.position.set(0, 7.35, 0.15);
+  attachAnimeOutline(signMesh, 0.04, disposables);
+  gantryGroup.add(signMesh);
+
+  // On mountain climb, also place a Summit Checkered Finish Strip at finishIndex
+  if (!isClosed) {
+    const finSample = samples[finishIndex];
+    const finStrip = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(TRACK_HALF_WIDTH * 2, 2.8)),
+      checkerMat,
+    );
+    finStrip.position.set(finSample.point.x, finSample.point.y + 0.04, finSample.point.z);
+    finStrip.rotation.order = 'YXZ';
+    finStrip.rotation.y = Math.atan2(finSample.flatTangent.x, finSample.flatTangent.z);
+    finStrip.rotation.x = -Math.PI / 2 + finSample.slopePitch;
+    group.add(finStrip);
+  }
+
+  // 6. Traditional Vermilion Japanese Torii Gate (scenic curve on circuit, summit finish on mountain!)
+  const toriiSample = samples[isClosed ? 165 : finishIndex];
+  const toriiGroup = new THREE.Group();
+  toriiGroup.position.copy(toriiSample.point);
+  toriiGroup.rotation.y = Math.atan2(toriiSample.flatTangent.x, toriiSample.flatTangent.z);
+  group.add(toriiGroup);
+
+  const toriiRedMat = track(
+    new THREE.MeshToonMaterial({ color: 0xdc2626, gradientMap: textures.toonGradientMap }),
+  );
+  const toriiDarkMat = track(
+    new THREE.MeshToonMaterial({ color: 0x18181b, gradientMap: textures.toonGradientMap }),
+  );
+  const toriiPillarGeo = track(new THREE.CylinderGeometry(0.42, 0.5, 9.8, 16));
+  const toriiBaseGeo = track(new THREE.CylinderGeometry(0.62, 0.68, 1.4, 16));
+  for (const side of [-1, 1]) {
+    const p = new THREE.Mesh(toriiPillarGeo, toriiRedMat);
+    p.position.set(side * (TRACK_HALF_WIDTH + 1.4), 4.4, 0);
+    attachAnimeOutline(p, 0.045, disposables);
+    toriiGroup.add(p);
+    const b = new THREE.Mesh(toriiBaseGeo, toriiDarkMat);
+    b.position.set(side * (TRACK_HALF_WIDTH + 1.4), 0.25, 0);
+    toriiGroup.add(b);
+  }
+  const nukiBeam = new THREE.Mesh(
+    track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 3.2) * 2, 0.55, 0.55)),
+    toriiRedMat,
+  );
+  nukiBeam.position.set(0, 7.6, 0);
+  attachAnimeOutline(nukiBeam, 0.045, disposables);
+  toriiGroup.add(nukiBeam);
+
+  const kasagiBeam = new THREE.Mesh(
+    track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 4.2) * 2, 0.72, 0.95)),
+    toriiDarkMat,
+  );
+  kasagiBeam.position.set(0, 9.3, 0);
+  attachAnimeOutline(kasagiBeam, 0.05, disposables);
+  toriiGroup.add(kasagiBeam);
+
+  const gakuzuka = new THREE.Mesh(
+    track(new THREE.BoxGeometry(1.1, 1.4, 0.4)),
+    toriiDarkMat,
+  );
+  gakuzuka.position.set(0, 8.45, 0);
+  toriiGroup.add(gakuzuka);
+
+  // 7. Touge Streetlamps following local elevation
+  const lampStep = 15;
+  const lampCount = Math.floor(SAMPLE_COUNT / lampStep);
+  const poleGeo = track(new THREE.CylinderGeometry(0.08, 0.12, 6.6, 8));
+  const armGeo = track(new THREE.BoxGeometry(1.8, 0.12, 0.12));
+  const bulbGeo = track(new THREE.BoxGeometry(0.75, 0.12, 0.35));
+
+  const poleMat = track(
+    new THREE.MeshToonMaterial({ color: 0x334155, gradientMap: textures.toonGradientMap }),
+  );
+  const lampMaterial = track(
+    new THREE.MeshToonMaterial({
+      color: 0xffedd5,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 2.8,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const lampPoles = new THREE.InstancedMesh(poleGeo, poleMat, lampCount);
+  const lampArms = new THREE.InstancedMesh(armGeo, poleMat, lampCount);
+  const lampBulbs = new THREE.InstancedMesh(bulbGeo, lampMaterial, lampCount);
+
+  for (let i = 0; i < lampCount; i++) {
+    const s = samples[(i * lampStep) % SAMPLE_COUNT];
+    const side = i % 2 === 0 ? 1 : -1;
+    const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+    const baseX = s.point.x + s.right.x * side * (GUARDRAIL_HALF_WIDTH + 0.8);
+    const baseY = s.point.y;
+    const baseZ = s.point.z + s.right.z * side * (GUARDRAIL_HALF_WIDTH + 0.8);
+
+    dummy.position.set(baseX, baseY + 2.9, baseZ);
+    dummy.rotation.order = 'YXZ';
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    lampPoles.setMatrixAt(i, dummy.matrix);
+
+    const armX = baseX - s.right.x * side * 0.85;
+    const armZ = baseZ - s.right.z * side * 0.85;
+    dummy.position.set(armX, baseY + 6.1, armZ);
+    dummy.updateMatrix();
+    lampArms.setMatrixAt(i, dummy.matrix);
+
+    const bulbX = baseX - s.right.x * side * 1.5;
+    const bulbZ = baseZ - s.right.z * side * 1.5;
+    dummy.position.set(bulbX, baseY + 5.98, bulbZ);
+    dummy.updateMatrix();
+    lampBulbs.setMatrixAt(i, dummy.matrix);
+  }
+  lampPoles.instanceMatrix.needsUpdate = true;
+  lampArms.instanceMatrix.needsUpdate = true;
+  lampBulbs.instanceMatrix.needsUpdate = true;
+  lampPoles.computeBoundingSphere();
+  lampArms.computeBoundingSphere();
+  lampBulbs.computeBoundingSphere();
+  group.add(lampPoles, lampArms, lampBulbs);
+
+  // 8. Anime Mountain Ground Terrain + Distant Ridges + Mt. Fuji Silhouette
+  const groundMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0x162624,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const groundPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(2600, 2600)), groundMat);
+  groundPlane.rotation.x = -Math.PI / 2;
+  groundPlane.position.y = mapId === 'circuit' ? -0.14 : -1.8;
+  groundPlane.receiveShadow = true;
+  group.add(groundPlane);
+
+  const hillGeo = track(new THREE.ConeGeometry(95, 78, 7));
+  const hillMat = track(
+    new THREE.MeshToonMaterial({ color: 0x132227, gradientMap: textures.toonGradientMap }),
+  );
+  const hillCount = 32;
+  const hills = new THREE.InstancedMesh(hillGeo, hillMat, hillCount);
+  for (let i = 0; i < hillCount; i++) {
+    const angle = (i / hillCount) * Math.PI * 2;
+    const dist = 480 + (i % 3) * 120;
+    const baseY = mapId === 'mountain' && Math.sin(angle) > 0 ? 48 : 26;
+    dummy.position.set(Math.cos(angle) * dist + 60, baseY, Math.sin(angle) * dist + 40);
+    dummy.rotation.set(0, angle * 1.7, 0);
+    const sc = 0.9 + (i % 4) * 0.25;
+    dummy.scale.set(sc * 1.35, sc * (mapId === 'mountain' ? 1.45 : 1), sc * 1.35);
+    dummy.updateMatrix();
+    hills.setMatrixAt(i, dummy.matrix);
+  }
+  hills.instanceMatrix.needsUpdate = true;
+  hills.computeBoundingSphere();
+  group.add(hills);
+
+  // Mt. Fuji Landmark on northern horizon
+  const fujiGroup = new THREE.Group();
+  fujiGroup.position.set(110, mapId === 'mountain' ? 18 : -2, -740);
+  group.add(fujiGroup);
+
+  const fujiBase = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(36, 220, 145, 32)),
+    track(new THREE.MeshToonMaterial({ color: 0x1d2b46, gradientMap: textures.toonGradientMap })),
+  );
+  fujiBase.position.y = 72;
+  attachAnimeOutline(fujiBase, 2.2, disposables);
+  fujiGroup.add(fujiBase);
+
+  const fujiSnowMaterial = track(
+    new THREE.MeshToonMaterial({
+      color: 0xe2e8f0,
+      emissive: 0x334155,
+      emissiveIntensity: 0.25,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const fujiCap = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(36, 92, 46, 32)),
+    fujiSnowMaterial,
+  );
+  fujiCap.position.y = 122;
+  fujiGroup.add(fujiCap);
+
+  // 9. Instanced Sakura Cherry Blossom Trees & Mountain Cedars placed along road elevation
+  const treePositions: Array<{ x: number; y: number; z: number; scale: number; isSakura: boolean }> = [];
+  let seed = mapId === 'circuit' ? 42 : 137;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+
+  let attempts = 0;
+  while (treePositions.length < 180 && attempts < 2400) {
+    attempts++;
+    const sampleIdx = Math.floor(rand() * SAMPLE_COUNT);
+    const s = samples[sampleIdx];
+    const side = rand() < 0.5 ? 1 : -1;
+    const lateralDist = GUARDRAIL_HALF_WIDTH + 6.5 + rand() * 34;
+    const x = s.point.x + s.right.x * side * lateralDist;
+    const z = s.point.z + s.right.z * side * lateralDist;
+
+    if (isClearOfTrack(x, z, GUARDRAIL_HALF_WIDTH + 5.8)) {
+      const slopeDrop =
+        mapId === 'mountain'
+          ? Math.max(0, lateralDist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (24 / 33.65)
+          : 0;
+      treePositions.push({
+        x,
+        y: s.point.y - slopeDrop,
+        z,
+        scale: 0.85 + rand() * 0.35,
+        isSakura: rand() < (mapId === 'mountain' ? 0.35 : 0.48),
+      });
+    }
+  }
+
+  const sakuraTrees = treePositions.filter((t) => t.isSakura);
+  const cedarTrees = treePositions.filter((t) => !t.isSakura);
+
+  const trunkGeo = track(new THREE.CylinderGeometry(0.28, 0.45, 3.6, 8));
+  const trunkMat = track(
+    new THREE.MeshToonMaterial({ color: 0x3b2820, gradientMap: textures.toonGradientMap }),
+  );
+
+  const sakuraCrownGeo = track(new THREE.IcosahedronGeometry(2.6, 1));
+  const sakuraMat = track(
+    new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: textures.toonGradientMap }),
+  );
+  const sakuraTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, sakuraTrees.length));
+  const sakuraCrowns = new THREE.InstancedMesh(sakuraCrownGeo, sakuraMat, Math.max(1, sakuraTrees.length));
+
+  const sakuraColor = new THREE.Color();
+  sakuraTrees.forEach((tree, idx) => {
+    dummy.position.set(tree.x, tree.y + 1.8 * tree.scale, tree.z);
+    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+    dummy.scale.setScalar(tree.scale);
+    dummy.updateMatrix();
+    sakuraTrunks.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(tree.x, tree.y + 4.4 * tree.scale, tree.z);
+    dummy.scale.set(tree.scale * 1.15, tree.scale * 0.82, tree.scale * 1.15);
+    dummy.updateMatrix();
+    sakuraCrowns.setMatrixAt(idx, dummy.matrix);
+
+    sakuraColor.setHSL(0.93 + (rand() - 0.5) * 0.03, 0.72 + rand() * 0.18, 0.74 + rand() * 0.14);
+    sakuraCrowns.setColorAt(idx, sakuraColor);
+  });
+  sakuraTrunks.instanceMatrix.needsUpdate = true;
+  sakuraCrowns.instanceMatrix.needsUpdate = true;
+  if (sakuraCrowns.instanceColor) sakuraCrowns.instanceColor.needsUpdate = true;
+  sakuraTrunks.computeBoundingSphere();
+  sakuraCrowns.computeBoundingSphere();
+  if (sakuraTrees.length > 0) group.add(sakuraTrunks, sakuraCrowns);
+
+  const cedarConeGeo = track(new THREE.ConeGeometry(2.3, 6.8, 7));
+  const cedarMat = track(
+    new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: textures.toonGradientMap }),
+  );
+  const cedarTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, cedarTrees.length));
+  const cedarCrowns = new THREE.InstancedMesh(cedarConeGeo, cedarMat, Math.max(1, cedarTrees.length));
+  const cedarColor = new THREE.Color();
+  cedarTrees.forEach((tree, idx) => {
+    dummy.position.set(tree.x, tree.y + 1.8 * tree.scale, tree.z);
+    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+    dummy.scale.setScalar(tree.scale);
+    dummy.updateMatrix();
+    cedarTrunks.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(tree.x, tree.y + 5.2 * tree.scale, tree.z);
+    dummy.updateMatrix();
+    cedarCrowns.setMatrixAt(idx, dummy.matrix);
+
+    cedarColor.setHSL(0.41 + (rand() - 0.5) * 0.04, 0.44, 0.2 + rand() * 0.08);
+    cedarCrowns.setColorAt(idx, cedarColor);
+  });
+  cedarTrunks.instanceMatrix.needsUpdate = true;
+  cedarCrowns.instanceMatrix.needsUpdate = true;
+  if (cedarCrowns.instanceColor) cedarCrowns.instanceColor.needsUpdate = true;
+  cedarTrunks.computeBoundingSphere();
+  cedarCrowns.computeBoundingSphere();
+  if (cedarTrees.length > 0) group.add(cedarTrunks, cedarCrowns);
+
+  // 10. Drift Apex Clipping Zones along key hairpins & S-curves (sloped cleanly on asphalt)
+  const clipSampleIndices =
+    mapId === 'circuit' ? [138, 232, 315, 398, 495] : [138, 235, 305, 435, 520];
+  const clipGeo = track(new THREE.RingGeometry(2.6, 3.3, 28));
+  clipGeo.rotateX(-Math.PI / 2);
+  const clipMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+
+  const clipZones: ClipZone[] = clipSampleIndices.map((sIdx, idx) => {
+    const s = samples[sIdx % SAMPLE_COUNT];
+    const side = idx % 2 === 0 ? 1 : -1;
+    const pos = new THREE.Vector3(
+      s.point.x + s.right.x * side * 3.8,
+      s.point.y + 0.042,
+      s.point.z + s.right.z * side * 3.8,
+    );
+    const ringMesh = new THREE.Mesh(clipGeo, clipMat);
+    ringMesh.position.copy(pos);
+    ringMesh.rotation.order = 'YXZ';
+    ringMesh.rotation.y = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+    ringMesh.rotation.x = s.slopePitch;
+    group.add(ringMesh);
+    return {
+      id: idx,
+      position: pos,
+      radius: 4.5,
+      ringMesh,
+      cooldown: 0,
+    };
+  });
+
+  // 11. Lake Ashinoko Valley & 5-Tier Japanese Pagoda (Gojunoto)
+  const lakeGeo = track(new THREE.CircleGeometry(210, 48));
+  lakeGeo.rotateX(-Math.PI / 2);
+  const lakeMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0x0d2847,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  const lakeMesh = new THREE.Mesh(lakeGeo, lakeMat);
+  lakeMesh.position.set(mapId === 'circuit' ? -250 : -340, -1.6, -290);
+  group.add(lakeMesh);
+
+  const pagodaGroup = new THREE.Group();
+  if (mapId === 'circuit') {
+    pagodaGroup.position.set(-54, 0, -58);
+  } else {
+    // Perched on summit overlook beside Finish Torii
+    const sFin = samples[finishIndex];
+    pagodaGroup.position.set(
+      sFin.point.x - sFin.right.x * 22,
+      sFin.point.y - 1.2,
+      sFin.point.z - sFin.right.z * 22,
+    );
+  }
+  group.add(pagodaGroup);
+
+  const pagodaStoneMat = track(
+    new THREE.MeshToonMaterial({ color: 0x334155, gradientMap: textures.toonGradientMap }),
+  );
+  const pagodaPlinth = new THREE.Mesh(
+    track(new THREE.BoxGeometry(12, 3.2, 12)),
+    pagodaStoneMat,
+  );
+  pagodaPlinth.position.y = 0.6;
+  attachAnimeOutline(pagodaPlinth, 0.12, disposables);
+  pagodaGroup.add(pagodaPlinth);
+
+  const pagodaRoofMat = track(
+    new THREE.MeshToonMaterial({ color: 0x1e293b, gradientMap: textures.toonGradientMap }),
+  );
+  const pagodaBodyMat = track(
+    new THREE.MeshToonMaterial({ color: 0xdc2626, gradientMap: textures.toonGradientMap }),
+  );
+  const pagodaGoldMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xfbbf24,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.55,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  for (let tier = 0; tier < 5; tier++) {
+    const scale = 1 - tier * 0.13;
+    const baseY = 2.2 + tier * 3.1;
+    const core = new THREE.Mesh(
+      track(new THREE.BoxGeometry(6.2 * scale, 2.2, 6.2 * scale)),
+      pagodaBodyMat,
+    );
+    core.position.y = baseY + 1.1;
+    attachAnimeOutline(core, 0.08, disposables);
+    pagodaGroup.add(core);
+
+    const roof = new THREE.Mesh(
+      track(new THREE.ConeGeometry(6.4 * scale, 1.35, 4)),
+      pagodaRoofMat,
+    );
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = baseY + 2.65;
+    attachAnimeOutline(roof, 0.08, disposables);
+    pagodaGroup.add(roof);
+  }
+
+  const spire = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.12, 0.24, 4.8, 10)),
+    pagodaGoldMat,
+  );
+  spire.position.y = 2.2 + 5 * 3.1 + 2.2;
+  pagodaGroup.add(spire);
+
+  // 12. Traditional Stone Lanterns (Tōrō) verified clear of road at Torii elevation
+  const rawLanternCoords: Array<[number, number, number]> = [
+    [
+      toriiSample.point.x + toriiSample.right.x * 13.5 - toriiSample.flatTangent.x * 6,
+      toriiSample.point.y,
+      toriiSample.point.z + toriiSample.right.z * 13.5 - toriiSample.flatTangent.z * 6,
+    ],
+    [
+      toriiSample.point.x - toriiSample.right.x * 13.5 - toriiSample.flatTangent.x * 6,
+      toriiSample.point.y,
+      toriiSample.point.z - toriiSample.right.z * 13.5 - toriiSample.flatTangent.z * 6,
+    ],
+    [
+      toriiSample.point.x + toriiSample.right.x * 13.5 + toriiSample.flatTangent.x * 6,
+      toriiSample.point.y,
+      toriiSample.point.z + toriiSample.right.z * 13.5 + toriiSample.flatTangent.z * 6,
+    ],
+    [
+      toriiSample.point.x - toriiSample.right.x * 13.5 + toriiSample.flatTangent.x * 6,
+      toriiSample.point.y,
+      toriiSample.point.z - toriiSample.right.z * 13.5 + toriiSample.flatTangent.z * 6,
+    ],
+  ];
+  const lanternCoords = rawLanternCoords.filter(([lx, , lz]) =>
+    isClearOfTrack(lx, lz, GUARDRAIL_HALF_WIDTH + 1.2),
+  );
+  const lanternBaseGeo = track(new THREE.CylinderGeometry(0.45, 0.55, 2.0, 6));
+  const lanternGlowGeo = track(new THREE.BoxGeometry(0.62, 0.55, 0.62));
+  const lanternCapGeo = track(new THREE.ConeGeometry(0.85, 0.55, 6));
+  const lanternGlowMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xfef08a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 2.2,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+  for (const [lx, ly, lz] of lanternCoords) {
+    const base = new THREE.Mesh(lanternBaseGeo, pagodaStoneMat);
+    base.position.set(lx, ly + 0.6, lz);
+    const glow = new THREE.Mesh(lanternGlowGeo, lanternGlowMat);
+    glow.position.set(lx, ly + 1.85, lz);
+    const cap = new THREE.Mesh(lanternCapGeo, pagodaStoneMat);
+    cap.position.set(lx, ly + 2.4, lz);
+    group.add(base, glow, cap);
+  }
+
+  // 13. Layered Mountain Cliff Outcrops verified strictly clear of ALL track curves
+  const validRocks: Array<{ x: number; y: number; z: number; sc: number; ry: number; rx: number; rz: number }> = [];
+  for (let i = 0; i < 64; i++) {
+    const s = samples[Math.floor((i / 64) * SAMPLE_COUNT)];
+    const side = i % 2 === 0 ? 1 : -1;
+    const dist = GUARDRAIL_HALF_WIDTH + 16 + (i % 3) * 10;
+    const rx = s.point.x + s.right.x * side * dist;
+    const rz = s.point.z + s.right.z * side * dist;
+    if (isClearOfTrack(rx, rz, GUARDRAIL_HALF_WIDTH + 10)) {
+      const slopeDrop =
+        mapId === 'mountain'
+          ? Math.max(0, dist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (24 / 33.65)
+          : 0;
+      validRocks.push({
+        x: rx,
+        y: s.point.y - slopeDrop + 1.8 + (i % 4) * 1.4,
+        z: rz,
+        sc: 0.8 + rand() * 0.9,
+        ry: rand() * Math.PI * 2,
+        rx: rand() * 0.5,
+        rz: rand() * 0.5,
+      });
+    }
+  }
+  const rockGeo = track(new THREE.DodecahedronGeometry(6.5, 0));
+  const rockMat = track(
+    new THREE.MeshToonMaterial({ color: 0x263142, gradientMap: textures.toonGradientMap }),
+  );
+  const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, validRocks.length));
+  validRocks.forEach((rk, idx) => {
+    dummy.position.set(rk.x, rk.y, rk.z);
+    dummy.rotation.set(rk.rx, rk.ry, rk.rz);
+    dummy.scale.set(rk.sc * 1.4, rk.sc * 0.95, rk.sc * 1.2);
+    dummy.updateMatrix();
+    rockMesh.setMatrixAt(idx, dummy.matrix);
+  });
+  rockMesh.instanceMatrix.needsUpdate = true;
+  rockMesh.computeBoundingSphere();
+  group.add(rockMesh);
+
+  // 14. Drifting Sakura Cherry Blossom Petals around the car (follows car Y elevation!)
+  const petalCount = isSoftwareGl ? 60 : 120;
+  const petalGeo = track(new THREE.PlaneGeometry(0.24, 0.16));
+  const petalMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfbcfe8,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.82,
+    }),
+  );
+  const petalMesh = new THREE.InstancedMesh(petalGeo, petalMat, petalCount);
+  petalMesh.frustumCulled = false;
+
+  const petalStates = Array.from({ length: petalCount }, () => ({
+    ox: (rand() - 0.5) * 80,
+    oy: 1.5 + rand() * 14,
+    oz: (rand() - 0.5) * 80,
+    rx: rand() * Math.PI,
+    ry: rand() * Math.PI,
+    speedY: 0.8 + rand() * 0.9,
+    sway: rand() * Math.PI * 2,
+  }));
+  group.add(petalMesh);
+
+  const petalDummy = new THREE.Object3D();
+  const updateScenery = (dt: number, carPos: THREE.Vector3, animatePetals: boolean) => {
+    petalMesh.visible = animatePetals;
+    if (!animatePetals) return;
+    for (let i = 0; i < petalCount; i++) {
+      const p = petalStates[i];
+      p.oy -= p.speedY * dt;
+      p.sway += dt * 1.8;
+      p.rx += dt * 1.4;
+      p.ry += dt * 1.1;
+      if (p.oy < 0.15) {
+        p.oy = 12 + (i % 5);
+      }
+      petalDummy.position.set(
+        carPos.x + p.ox + Math.sin(p.sway) * 1.6,
+        carPos.y + p.oy,
+        carPos.z + p.oz + Math.cos(p.sway * 0.8) * 1.6,
+      );
+      petalDummy.rotation.set(p.rx, p.ry, 0);
+      petalDummy.updateMatrix();
+      petalMesh.setMatrixAt(i, petalDummy.matrix);
+    }
+    petalMesh.instanceMatrix.needsUpdate = true;
+  };
+
+  updateScenery(0.016, samples[startIndex].point, true);
+
+  const getClosestSample = (pos: THREE.Vector3) => {
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < SAMPLE_COUNT; i += 6) {
+      const p = samples[i].point;
+      const dx = pos.x - p.x;
+      const dz = pos.z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
+    }
+    let fineBestIdx = bestIdx;
+    let fineBestDistSq = bestDistSq;
+    for (let offset = -8; offset <= 8; offset++) {
+      let idx = bestIdx + offset;
+      if (isClosed) {
+        idx = (idx + SAMPLE_COUNT) % SAMPLE_COUNT;
+      } else {
+        idx = Math.max(0, Math.min(SAMPLE_COUNT - 1, idx));
+      }
+      const p = samples[idx].point;
+      const dx = pos.x - p.x;
+      const dz = pos.z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < fineBestDistSq) {
+        fineBestDistSq = d2;
+        fineBestIdx = idx;
+      }
+    }
+
+    const s = samples[fineBestIdx];
+    const relX = pos.x - s.point.x;
+    const relZ = pos.z - s.point.z;
+    const lateralOffset = relX * s.right.x + relZ * s.right.z;
+
+    // Smooth continuous surface height & slope interpolation along road tangent
+    const along = relX * s.flatTangent.x + relZ * s.flatTangent.z;
+    const neighborOffset = along >= 0 ? 1 : -1;
+    let neighborIdx = fineBestIdx + neighborOffset;
+    if (isClosed) {
+      neighborIdx = (neighborIdx + SAMPLE_COUNT) % SAMPLE_COUNT;
+    } else {
+      neighborIdx = Math.max(0, Math.min(SAMPLE_COUNT - 1, neighborIdx));
+    }
+    const n = samples[neighborIdx];
+    const segLen =
+      Math.hypot(n.point.x - s.point.x, n.point.z - s.point.z) || 1;
+    const frac = Math.min(1, Math.max(0, Math.abs(along) / segLen));
+
+    const surfaceY = s.point.y + (n.point.y - s.point.y) * frac;
+    const slopeGradX = s.slopeGradX + (n.slopeGradX - s.slopeGradX) * frac;
+    const slopeGradZ = s.slopeGradZ + (n.slopeGradZ - s.slopeGradZ) * frac;
+
+    return {
+      sample: s,
+      index: fineBestIdx,
+      lateralOffset,
+      surfaceY,
+      slopeGradX,
+      slopeGradZ,
+      distSq: fineBestDistSq,
+    };
+  };
+
+  return {
+    mapId,
+    isClosed,
+    startIndex,
+    finishIndex,
+    group,
+    curve,
+    samples,
+    totalLength,
+    clipZones,
+    lampMaterial,
+    groundMaterial: groundMat,
+    fujiSnowMaterial,
+    setSkyMode,
+    getClosestSample,
+    updateScenery,
+    dispose: () => {
+      for (const d of disposables) {
+        d.dispose();
+      }
+    },
+  };
+}

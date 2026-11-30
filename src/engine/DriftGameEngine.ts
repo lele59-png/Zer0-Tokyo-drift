@@ -1,0 +1,1867 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  AtmosphereMode,
+  CameraMode,
+  CarId,
+  CarSpec,
+  ControlInputs,
+  DEFAULT_GAME_SETTINGS,
+  GameSettings,
+  HudTelemetry,
+  JAPANESE_CARS,
+  ReplayCameraMode,
+  ReplayClipSource,
+  TRACK_MAPS,
+  TrackMapId,
+} from '../types/game';
+import { buildJapaneseCar, CarModelRig } from './cars';
+import { buildTougeTrack, GUARDRAIL_HALF_WIDTH, TougeTrack } from './track';
+import { createProceduralTextures, ProceduralTextures } from './textures';
+import { DriftEffectsManager } from './particles';
+import { DriftAudioEngine } from './audio';
+import {
+  ReplayClip,
+  ReplayFrame,
+  ReplayRecorder,
+  sampleReplayClip,
+} from './replay';
+
+const BEST_SCORE_KEY = 'touge_drift_best_score_v1';
+
+// Module-scope reusable math objects (Zero GC in render loop)
+const _vFwd = new THREE.Vector3();
+const _vRight = new THREE.Vector3();
+const _vCamTarget = new THREE.Vector3();
+const _vLookTarget = new THREE.Vector3();
+const _vTrailPos = new THREE.Vector3();
+const _tracksideAnchor = new THREE.Vector3();
+const _replaySample: ReplayFrame = {
+  time: 0,
+  posX: 0,
+  posY: 0,
+  posZ: 0,
+  yaw: 0,
+  steerAngle: 0,
+  bodyRoll: 0,
+  bodyPitch: 0,
+  wheelSpin: 0,
+  speedKmh: 0,
+  rpmRatio: 0.16,
+  gear: 'N',
+  slipAngleDeg: 0,
+  isDrifting: false,
+  activeDriftPoints: 0,
+  comboMultiplier: 1,
+  exhaustFlame: false,
+  throttle: false,
+  brake: false,
+  handbrake: false,
+  steerAnalog: 0,
+};
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl = probeCanvas.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class DriftGameEngine {
+  private readonly container: HTMLElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly isSoftwareGl: boolean;
+
+  private readonly textures: ProceduralTextures;
+  private track: TougeTrack;
+  private mapId: TrackMapId = 'circuit';
+  private readonly effects: DriftEffectsManager;
+  private readonly audio: DriftAudioEngine;
+  private readonly envMapTexture: THREE.Texture;
+
+  private readonly keyLight: THREE.DirectionalLight;
+  private readonly fillLight: THREE.HemisphereLight;
+  private readonly rimLight: THREE.DirectionalLight;
+  private readonly carHeadlight: THREE.SpotLight;
+
+  private carRig: CarModelRig;
+  private carSpec = JAPANESE_CARS[0];
+  private cameraMode: CameraMode = 'chase';
+  private atmosphere: AtmosphereMode = 'night';
+  private settings: GameSettings = { ...DEFAULT_GAME_SETTINGS };
+  private isPlaying = false;
+
+  // Physics state
+  private pos = new THREE.Vector3();
+  private vel = new THREE.Vector3();
+  private yaw = 0;
+  private angularVel = 0;
+  private steerAngle = 0;
+  private wheelSpin = 0;
+  private bodyRoll = 0;
+  private bodyPitch = 0;
+  private carSlopePitch = 0;
+  private carSlopeRoll = 0;
+  private trailAccum = 0;
+  private prevThrottle = false;
+  private exhaustFlameTimer = 0;
+  private smokeToggle = false;
+  private isParked = false;
+  private parkedRevRpm = 0.16;
+  private parkThrottleHintTimer = 0;
+
+  // Replay recording & playback state
+  private readonly replayRecorder = new ReplayRecorder();
+  private replayActive = false;
+  private replayPaused = false;
+  private replaySpeed: 0.5 | 1 | 1.5 = 1;
+  private replayTime = 0;
+  private replayClip: ReplayClip | null = null;
+  private replayClipSource: ReplayClipSource = 'best';
+  private replayCameraMode: ReplayCameraMode = 'auto';
+  private replayAutoCutIndex = -1;
+  private replayTrailAccum = 0;
+  private replayPrevPosX = 0;
+  private replayPrevPosZ = 0;
+  private savedLiveState: {
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    yaw: number;
+    steerAngle: number;
+    wheelSpin: number;
+    bodyRoll: number;
+    bodyPitch: number;
+    isParked: boolean;
+    carSpec: CarSpec;
+    atmosphere: AtmosphereMode;
+    mapId: TrackMapId;
+    isPlaying: boolean;
+  } | null = null;
+
+  // Drift & Lap scoring state
+  private activeDriftPoints = 0;
+  private comboMultiplier = 1;
+  private driftEndTimer = 0;
+  private totalScore = 0;
+  private bestScore = 0;
+  private lapCount = 1;
+  private currentLapTime = 0;
+  private bestLapTime: number | null = null;
+  private reachedMidSector = false;
+  private summitReachedThisRun = false;
+  private prevSampleIdx = 25;
+  private lastEventText: string | null = null;
+  private lastEventTone: 'amber' | 'cyan' | 'red' | null = null;
+  private eventBannerTimer = 0;
+
+  // Camera smoothing state
+  private camPos = new THREE.Vector3();
+  private camLook = new THREE.Vector3();
+  private previewOrbitAngle = -0.55;
+  private animTime = 0;
+
+  // Inputs
+  private readonly keysDown = new Set<string>();
+  private touchInputs: ControlInputs = {
+    throttle: false,
+    brake: false,
+    left: false,
+    right: false,
+    handbrake: false,
+    steerAnalog: undefined,
+  };
+
+  // Loop, FPS limiter & telemetry
+  private readonly clock = new THREE.Clock();
+  private frameId = 0;
+  private disposed = false;
+  private hudEmitTimer = 0;
+  private lastFrameTimeMs = 0;
+  private fpsSampleFrames = 0;
+  private fpsSampleStartMs = 0;
+  private measuredFps = 60;
+  private readonly onTelemetry: (t: HudTelemetry) => void;
+  private readonly onContextStatus: (lost: boolean) => void;
+
+  constructor(
+    container: HTMLElement,
+    onTelemetry: (t: HudTelemetry) => void,
+    onContextStatus: (lost: boolean) => void,
+  ) {
+    this.container = container;
+    this.onTelemetry = onTelemetry;
+    this.onContextStatus = onContextStatus;
+
+    try {
+      const saved = localStorage.getItem(BEST_SCORE_KEY);
+      if (saved) this.bestScore = parseInt(saved, 10) || 0;
+    } catch {
+      this.bestScore = 0;
+    }
+
+    this.isSoftwareGl = detectSoftwareWebGL();
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(
+      62,
+      (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
+      0.2,
+      1400,
+    );
+
+    // Mandatory studio/environment map via RoomEnvironment on every device
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.envMapTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.envMapTexture;
+    pmremGenerator.dispose();
+
+    // Lighting Rig (1 shadow caster <= 3)
+    this.keyLight = new THREE.DirectionalLight(0xffdfb8, 1.55);
+    this.keyLight.position.set(45, 70, 35);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.width = 1024;
+    this.keyLight.shadow.mapSize.height = 1024;
+    this.keyLight.shadow.camera.near = 5;
+    this.keyLight.shadow.camera.far = 170;
+    const d = 28;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    this.fillLight = new THREE.HemisphereLight(0x7c97c4, 0x1b2420, 0.85);
+    this.scene.add(this.fillLight);
+
+    this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
+    this.rimLight.position.set(-40, 28, -50);
+    this.scene.add(this.rimLight);
+
+    // Car headlight SpotLight (no shadow to keep performance blazing)
+    this.carHeadlight = new THREE.SpotLight(0xfffbeb, 8.5, 85, Math.PI / 5, 0.45, 1.3);
+    this.scene.add(this.carHeadlight);
+    this.scene.add(this.carHeadlight.target);
+
+    // Procedural Textures, Track, Effects, Audio
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = createProceduralTextures(maxAniso);
+    this.track = buildTougeTrack(this.mapId, this.textures, this.isSoftwareGl);
+    this.scene.add(this.track.group);
+
+    this.effects = new DriftEffectsManager(this.textures);
+    this.scene.add(this.effects.group);
+
+    this.audio = new DriftAudioEngine();
+
+    // Build initial Japanese car
+    this.carRig = buildJapaneseCar(this.carSpec, this.textures, this.isSoftwareGl);
+    this.carRig.root.rotation.order = 'YXZ';
+    this.scene.add(this.carRig.root);
+
+    this.applyAtmosphere('night');
+    this.applyGraphicsQuality(this.settings.graphicsQuality);
+    this.resetCarToStart();
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+
+    this.lastFrameTimeMs = performance.now();
+    this.fpsSampleStartMs = this.lastFrameTimeMs;
+    this.clock.start();
+    this.tick();
+  }
+
+  public updateSettings(next: GameSettings): void {
+    const prevQuality = this.settings.graphicsQuality;
+    this.settings = { ...next };
+    if (prevQuality !== next.graphicsQuality) {
+      this.applyGraphicsQuality(next.graphicsQuality);
+    }
+  }
+
+  private applyGraphicsQuality(quality: GameSettings['graphicsQuality']): void {
+    if (this.isSoftwareGl) {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.keyLight.castShadow = false;
+      this.carHeadlight.visible = quality !== 'low';
+      this.camera.far = 1400;
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+
+    if (quality === 'low') {
+      this.renderer.setPixelRatio(0.75);
+      this.renderer.shadowMap.enabled = false;
+      this.keyLight.castShadow = false;
+      this.carHeadlight.visible = false;
+      this.camera.far = 1400;
+    } else if (quality === 'medium') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+      this.renderer.shadowMap.enabled = true;
+      this.keyLight.castShadow = true;
+      if (this.keyLight.shadow.mapSize.width !== 1024) {
+        this.keyLight.shadow.mapSize.set(1024, 1024);
+        this.keyLight.shadow.map?.dispose();
+        this.keyLight.shadow.map = null;
+      }
+      this.carHeadlight.visible = true;
+      this.camera.far = 1400;
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.keyLight.castShadow = true;
+      if (this.keyLight.shadow.mapSize.width !== 2048) {
+        this.keyLight.shadow.mapSize.set(2048, 2048);
+        this.keyLight.shadow.map?.dispose();
+        this.keyLight.shadow.map = null;
+      }
+      this.carHeadlight.visible = true;
+      this.camera.far = 1400;
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.camera.updateProjectionMatrix();
+  }
+
+  public setPlaying(playing: boolean): void {
+    this.isPlaying = playing;
+    if (playing) {
+      this.audio.unlock();
+    } else {
+      this.clearAllInputs();
+    }
+  }
+
+  public selectCar(carId: CarId): void {
+    const found = JAPANESE_CARS.find((c) => c.id === carId);
+    if (!found || found.id === this.carSpec.id) return;
+    this.applyCarSpec(found);
+  }
+
+  public selectMap(nextMapId: TrackMapId): void {
+    if (nextMapId === this.mapId) return;
+    if (this.replayActive) this.stopReplay();
+    this.swapTrackMap(nextMapId);
+    this.lapCount = 1;
+    this.bestLapTime = null;
+    this.resetCarToStart();
+    const spec = TRACK_MAPS.find((m) => m.id === nextMapId);
+    this.triggerEvent(
+      spec ? `MAP: ${spec.name.toUpperCase()}` : 'MAP DITUKAR',
+      'cyan',
+    );
+  }
+
+  private swapTrackMap(nextMapId: TrackMapId): void {
+    this.mapId = nextMapId;
+    this.scene.remove(this.track.group);
+    this.track.dispose();
+    this.track = buildTougeTrack(nextMapId, this.textures, this.isSoftwareGl);
+    this.scene.add(this.track.group);
+    this.applyAtmosphere(this.atmosphere);
+  }
+
+  private updateCarGroundOrientation(
+    surfaceY: number,
+    slopeGradX: number,
+    slopeGradZ: number,
+    dt: number,
+    instant = false,
+  ): void {
+    this.pos.y = surfaceY;
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const slopeFwd = _vFwd.x * slopeGradX + _vFwd.z * slopeGradZ;
+    const slopeLeft = _vRight.x * slopeGradX + _vRight.z * slopeGradZ;
+    const targetSlopePitch = -Math.atan(slopeFwd);
+    const targetSlopeRoll = Math.atan(slopeLeft);
+    if (instant) {
+      this.carSlopePitch = targetSlopePitch;
+      this.carSlopeRoll = targetSlopeRoll;
+    } else {
+      this.carSlopePitch = THREE.MathUtils.damp(this.carSlopePitch, targetSlopePitch, 18, dt);
+      this.carSlopeRoll = THREE.MathUtils.damp(this.carSlopeRoll, targetSlopeRoll, 18, dt);
+    }
+    this.carRig.root.position.copy(this.pos);
+    this.carRig.root.rotation.order = 'YXZ';
+    this.carRig.root.rotation.set(this.carSlopePitch, this.yaw, this.carSlopeRoll);
+  }
+
+  private applyCarSpec(spec: CarSpec): void {
+    this.carSpec = spec;
+    this.scene.remove(this.carRig.root);
+    this.carRig.dispose();
+
+    this.carRig = buildJapaneseCar(this.carSpec, this.textures, this.isSoftwareGl);
+    this.carRig.root.rotation.order = 'YXZ';
+    this.carRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
+    this.carRig.exhaustFlame.visible = false;
+    this.exhaustFlameTimer = 0;
+    this.carRig.root.position.copy(this.pos);
+    this.carRig.root.rotation.set(this.carSlopePitch, this.yaw, this.carSlopeRoll);
+    this.scene.add(this.carRig.root);
+    this.syncDriverState();
+  }
+
+  private syncDriverState(): void {
+    const showOutside = !this.replayActive && (!this.isPlaying || this.isParked);
+    this.carRig.driver.setMode(showOutside ? 'outside' : 'inside');
+    this.carRig.driver.updateIdle(this.animTime, this.steerAngle);
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraMode = mode;
+  }
+
+  public setAtmosphere(mode: AtmosphereMode): void {
+    this.applyAtmosphere(mode);
+  }
+
+  public setMuted(muted: boolean): void {
+    this.audio.setMuted(muted);
+  }
+
+  public setTouchInputs(inputs: Partial<ControlInputs>): void {
+    this.touchInputs = { ...this.touchInputs, ...inputs };
+  }
+
+  public toggleParkBrake(): void {
+    if (this.replayActive) return;
+    const speedKmh = this.vel.length() * 3.6;
+    if (this.isParked) {
+      this.isParked = false;
+      this.triggerEvent('HANDBRAKE PARK DILEPASKAN', 'cyan');
+    } else if (speedKmh <= 6.5) {
+      this.isParked = true;
+      this.vel.set(0, 0, 0);
+      this.angularVel = 0;
+      this.triggerEvent('KERETA PARK (HANDBRAKE P)', 'amber');
+    } else {
+      this.triggerEvent('BERHENTI DAHULU UNTUK PARK', 'red');
+    }
+  }
+
+  public startReplay(source: ReplayClipSource = 'best'): boolean {
+    let clip: ReplayClip | null = null;
+    if (source === 'best') {
+      clip = this.replayRecorder.getBestClip();
+      if (!clip) {
+        clip = this.replayRecorder.getRecentClip(
+          this.carSpec.id,
+          this.carSpec.name,
+          this.atmosphere,
+          this.mapId,
+        );
+        if (clip) source = 'recent';
+      }
+    } else {
+      clip = this.replayRecorder.getRecentClip(
+        this.carSpec.id,
+        this.carSpec.name,
+        this.atmosphere,
+        this.mapId,
+      );
+    }
+
+    if (!clip || clip.frames.length < 10) {
+      this.triggerEvent('TIADA RAKAMAN DRIFT LAGI', 'amber');
+      return false;
+    }
+
+    if (!this.replayActive) {
+      this.savedLiveState = {
+        pos: this.pos.clone(),
+        vel: this.vel.clone(),
+        yaw: this.yaw,
+        steerAngle: this.steerAngle,
+        wheelSpin: this.wheelSpin,
+        bodyRoll: this.bodyRoll,
+        bodyPitch: this.bodyPitch,
+        isParked: this.isParked,
+        carSpec: this.carSpec,
+        atmosphere: this.atmosphere,
+        mapId: this.mapId,
+        isPlaying: this.isPlaying,
+      };
+    }
+
+    this.clearAllInputs();
+    this.replayClip = clip;
+    this.replayClipSource = source;
+    this.replayActive = true;
+    this.replayPaused = false;
+    this.replayTime = 0;
+    this.replayAutoCutIndex = -1;
+    this.replayTrailAccum = 0;
+    this.effects.clearSkids();
+
+    if (clip.mapId !== this.mapId) {
+      this.swapTrackMap(clip.mapId);
+    }
+    if (clip.carId !== this.carSpec.id) {
+      const targetSpec = JAPANESE_CARS.find((c) => c.id === clip.carId);
+      if (targetSpec) this.applyCarSpec(targetSpec);
+    }
+    if (clip.atmosphere !== this.atmosphere) {
+      this.applyAtmosphere(clip.atmosphere);
+    }
+
+    const first = clip.frames[0];
+    this.replayPrevPosX = first.posX;
+    this.replayPrevPosZ = first.posZ;
+    this.updateTracksideAnchor(0);
+    this.audio.unlock();
+    return true;
+  }
+
+  public stopReplay(): void {
+    if (!this.replayActive) return;
+    this.replayActive = false;
+    this.replayPaused = false;
+    this.replayClip = null;
+    this.effects.clearSkids();
+
+    if (this.savedLiveState) {
+      const s = this.savedLiveState;
+      this.savedLiveState = null;
+
+      if (s.mapId !== this.mapId) {
+        this.swapTrackMap(s.mapId);
+      }
+      if (s.carSpec.id !== this.carSpec.id) {
+        this.applyCarSpec(s.carSpec);
+      }
+      if (s.atmosphere !== this.atmosphere) {
+        this.applyAtmosphere(s.atmosphere);
+      }
+      this.pos.copy(s.pos);
+      this.vel.copy(s.vel);
+      this.yaw = s.yaw;
+      this.steerAngle = s.steerAngle;
+      this.wheelSpin = s.wheelSpin;
+      this.bodyRoll = s.bodyRoll;
+      this.bodyPitch = s.bodyPitch;
+      this.isParked = s.isParked;
+      this.isPlaying = s.isPlaying;
+
+      const closest = this.track.getClosestSample(this.pos);
+      this.updateCarGroundOrientation(
+        closest.surfaceY,
+        closest.slopeGradX,
+        closest.slopeGradZ,
+        0.016,
+        true,
+      );
+      this.carRig.exhaustFlame.visible = false;
+      this.carRig.chassisGroup.rotation.set(this.bodyPitch, 0, this.bodyRoll);
+
+      _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      this.camPos.copy(this.pos).addScaledVector(_vFwd, -7.0).setY(this.pos.y + 2.65);
+      this.camLook.copy(this.pos).addScaledVector(_vFwd, 4.5).setY(this.pos.y + 0.95);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.camera.fov = 62;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public setReplayPaused(paused: boolean): void {
+    if (this.replayActive) {
+      this.replayPaused = paused;
+      if (paused) this.audio.update(0.16, false, 0);
+    }
+  }
+
+  public setReplaySpeed(speed: 0.5 | 1 | 1.5): void {
+    this.replaySpeed = speed;
+  }
+
+  public seekReplay(timeSec: number): void {
+    if (!this.replayActive || !this.replayClip) return;
+    this.replayTime = THREE.MathUtils.clamp(timeSec, 0, this.replayClip.duration);
+    this.replayAutoCutIndex = -1;
+    this.effects.clearSkids();
+    this.updateTracksideAnchor(this.replayTime);
+  }
+
+  public setReplayCameraMode(mode: ReplayCameraMode): void {
+    this.replayCameraMode = mode;
+    if (mode === 'trackside' && this.replayActive) {
+      this.updateTracksideAnchor(this.replayTime);
+    }
+  }
+
+  public resetCarToTrack(): void {
+    if (this.replayActive) this.stopReplay();
+    const closest = this.track.getClosestSample(this.pos);
+    const s = closest.sample;
+    this.pos.set(s.point.x, closest.surfaceY, s.point.z);
+    this.vel.set(0, 0, 0);
+    this.yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
+    this.angularVel = 0;
+    this.steerAngle = 0;
+    this.bodyRoll = 0;
+    this.bodyPitch = 0;
+    this.isParked = false;
+    this.exhaustFlameTimer = 0;
+    this.activeDriftPoints = 0;
+    this.comboMultiplier = 1;
+    this.carRig.exhaustFlame.visible = false;
+    this.carRig.chassisGroup.rotation.set(0, 0, 0);
+    this.updateCarGroundOrientation(
+      closest.surfaceY,
+      closest.slopeGradX,
+      closest.slopeGradZ,
+      0.016,
+      true,
+    );
+    this.triggerEvent('KERETA RESET', 'cyan');
+  }
+
+  public resetCarToStart(): void {
+    if (this.replayActive) this.stopReplay();
+    const startIdx = this.track.startIndex;
+    const start = this.track.samples[startIdx];
+    this.pos.set(start.point.x, start.point.y, start.point.z);
+    this.vel.set(0, 0, 0);
+    this.yaw = Math.atan2(start.flatTangent.x, start.flatTangent.z);
+    this.angularVel = 0;
+    this.steerAngle = 0;
+    this.bodyRoll = 0;
+    this.bodyPitch = 0;
+    this.isParked = false;
+    this.exhaustFlameTimer = 0;
+    this.activeDriftPoints = 0;
+    this.comboMultiplier = 1;
+    this.currentLapTime = 0;
+    this.reachedMidSector = false;
+    this.summitReachedThisRun = false;
+    this.prevSampleIdx = startIdx;
+    this.effects.clearSkids();
+
+    this.carRig.exhaustFlame.visible = false;
+    this.carRig.chassisGroup.rotation.set(0, 0, 0);
+    this.updateCarGroundOrientation(
+      start.point.y,
+      start.slopeGradX,
+      start.slopeGradZ,
+      0.016,
+      true,
+    );
+    this.previewOrbitAngle = this.yaw - 0.55;
+    this.syncDriverState();
+
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    this.camPos.set(
+      this.pos.x + Math.sin(this.previewOrbitAngle) * 6.4,
+      this.pos.y + 2.1,
+      this.pos.z + Math.cos(this.previewOrbitAngle) * 6.4,
+    );
+    this.camLook.set(
+      this.pos.x - _vRight.x * 0.45,
+      this.pos.y + 0.92,
+      this.pos.z - _vRight.z * 0.45,
+    );
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+  }
+
+  private applyAtmosphere(mode: AtmosphereMode): void {
+    this.atmosphere = mode;
+    this.track.setSkyMode(mode);
+    if (mode === 'night') {
+      // Initial D Fifth Stage midnight cobalt-teal mountain pass
+      const bg = new THREE.Color(0x0a1729);
+      this.scene.background = bg;
+      this.scene.fog = new THREE.FogExp2(0x0a1729, 0.002);
+      this.keyLight.color.setHex(0xdbeafe);
+      this.keyLight.intensity = 1.55;
+      this.fillLight.color.setHex(0x38bdf8);
+      this.fillLight.groundColor.setHex(0x0f1f30);
+      this.fillLight.intensity = 0.95;
+      this.rimLight.color.setHex(0xf59e0b);
+      this.rimLight.intensity = 0.85;
+      this.track.lampMaterial.emissiveIntensity = 3.0;
+      this.track.groundMaterial.color.setHex(0x11242b);
+      this.track.fujiSnowMaterial.emissiveIntensity = 0.36;
+      this.carHeadlight.intensity = 9.5;
+      this.carRig.headlightMaterial.emissiveIntensity = 2.6;
+    } else {
+      // Sakura Sunset / Crisp Anime Dusk in Hakone
+      const bg = new THREE.Color(0x301d34);
+      this.scene.background = bg;
+      this.scene.fog = new THREE.FogExp2(0x301d34, 0.0018);
+      this.keyLight.color.setHex(0xffb480);
+      this.keyLight.intensity = 2.1;
+      this.fillLight.color.setHex(0xf9a8d4);
+      this.fillLight.groundColor.setHex(0x1d2b25);
+      this.fillLight.intensity = 1.0;
+      this.rimLight.color.setHex(0xfde047);
+      this.rimLight.intensity = 0.8;
+      this.track.lampMaterial.emissiveIntensity = 1.4;
+      this.track.groundMaterial.color.setHex(0x1d3126);
+      this.track.fujiSnowMaterial.emissiveIntensity = 0.18;
+      this.carHeadlight.intensity = 3.6;
+      this.carRig.headlightMaterial.emissiveIntensity = 1.4;
+    }
+  }
+
+  private triggerEvent(text: string, tone: 'amber' | 'cyan' | 'red'): void {
+    this.lastEventText = text;
+    this.lastEventTone = tone;
+    this.eventBannerTimer = 2.2;
+  }
+
+  private readInputs(): ControlInputs {
+    return {
+      throttle:
+        this.keysDown.has('KeyW') ||
+        this.keysDown.has('ArrowUp') ||
+        this.touchInputs.throttle,
+      brake:
+        this.keysDown.has('KeyS') ||
+        this.keysDown.has('ArrowDown') ||
+        this.touchInputs.brake,
+      left:
+        this.keysDown.has('KeyA') ||
+        this.keysDown.has('ArrowLeft') ||
+        this.touchInputs.left,
+      right:
+        this.keysDown.has('KeyD') ||
+        this.keysDown.has('ArrowRight') ||
+        this.touchInputs.right,
+      handbrake:
+        this.keysDown.has('Space') ||
+        this.keysDown.has('ShiftLeft') ||
+        this.keysDown.has('ShiftRight') ||
+        this.touchInputs.handbrake,
+      steerAnalog: this.touchInputs.steerAnalog,
+    };
+  }
+
+  private stepPhysics(dt: number): {
+    speedKmh: number;
+    rpmRatio: number;
+    gear: string;
+    slipAngleDeg: number;
+    isDrifting: boolean;
+    progressNorm: number;
+  } {
+    const inputs = this.isPlaying
+      ? this.readInputs()
+      : {
+          throttle: false,
+          brake: false,
+          left: false,
+          right: false,
+          handbrake: false,
+          steerAnalog: 0,
+        };
+
+    if (this.isPlaying) {
+      this.currentLapTime += dt;
+    }
+
+    // Forward & local left (+X) unit vectors
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)); // local +X (left)
+
+    let vForward = this.vel.x * _vFwd.x + this.vel.z * _vFwd.z;
+    let vLateral = this.vel.x * _vRight.x + this.vel.z * _vRight.z;
+
+    let speed = Math.hypot(vForward, vLateral);
+    let speedKmh = speed * 3.6;
+
+    // Realistic speed-progressive steering with independent Left / Right sensitivity + Analog Wheel
+    const digitalSteer = (inputs.left ? 1 : 0) - (inputs.right ? 1 : 0);
+    const analogSteer = inputs.steerAnalog ?? 0;
+    const rawSteerDir =
+      Math.abs(digitalSteer) > 0.01
+        ? digitalSteer
+        : THREE.MathUtils.clamp(analogSteer, -1, 1);
+    const activeSensitivity =
+      rawSteerDir > 0.02
+        ? this.settings.steerSensitivityLeft
+        : rawSteerDir < -0.02
+          ? this.settings.steerSensitivityRight
+          : 1.0;
+
+    // At high speed on straights, reduce max steering lock slightly for realistic stability,
+    // while keeping full lock available when drifting or counter-steering
+    const baseMaxLock = 0.56;
+    const highSpeedReduction = THREE.MathUtils.clamp(speed / 55, 0, 0.22);
+    const maxSteerAngle = baseMaxLock * (1 - highSpeedReduction);
+
+    const targetSteerAngle = THREE.MathUtils.clamp(
+      rawSteerDir * maxSteerAngle * activeSensitivity,
+      -0.66,
+      0.66,
+    );
+    const steerResponseLambda =
+      rawSteerDir === 0 ? 13 : 8.5 * activeSensitivity;
+
+    this.steerAngle = THREE.MathUtils.damp(
+      this.steerAngle,
+      targetSteerAngle,
+      steerResponseLambda,
+      dt,
+    );
+
+    // Acceleration & Braking / Reverse
+    let accelForce = 0;
+    if (inputs.throttle) {
+      const speedFactor = Math.max(0.25, 1 - Math.abs(vForward) / (this.carSpec.maxSpeed * 1.15));
+      accelForce = this.carSpec.accel * speedFactor;
+    } else if (inputs.brake) {
+      if (vForward > 1.5) {
+        accelForce = -38; // strong foot brake
+      } else {
+        accelForce = -16; // reverse gear
+      }
+    }
+
+    if (inputs.handbrake && !this.isParked) {
+      // Clutch-kick / e-brake initiation: keep momentum if throttle is held, scrub speed if coasting
+      const handbrakeDrag = inputs.throttle ? 2.2 : 6.4;
+      accelForce -= Math.sign(vForward) * handbrakeDrag;
+    }
+
+    vForward += accelForce * dt;
+    // Aerodynamic + rolling drag
+    vForward *= Math.max(0, 1 - (inputs.throttle ? 0.2 : 0.65) * dt);
+    vForward = THREE.MathUtils.clamp(vForward, -16, this.carSpec.maxSpeed);
+
+    // Drift lateral grip & yaw dynamics
+    const slipAngleRad = speed > 2.5 ? Math.atan2(vLateral, Math.abs(vForward) + 0.5) : 0;
+    const slipAngleDeg = Math.abs(THREE.MathUtils.radToDeg(slipAngleRad));
+    const isPowerOversteer =
+      inputs.throttle && Math.abs(rawSteerDir) > 0.32 && speedKmh > 28;
+
+    // Handbrake drops rear lateral grip sharply so the tail kicks out cleanly;
+    // strong throttle + steering sustains smooth power-oversteer through hairpins.
+    let lateralGrip: number;
+    if (inputs.handbrake && speed > 4.0) {
+      lateralGrip = this.carSpec.driftGrip * 0.54;
+    } else {
+      const baseSlide = Math.min(1, slipAngleDeg / 22);
+      const slidingFactor = isPowerOversteer ? Math.max(baseSlide, 0.72) : baseSlide;
+      const targetGrip = isPowerOversteer
+        ? this.carSpec.driftGrip * 0.88
+        : this.carSpec.driftGrip;
+      lateralGrip = THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor);
+    }
+
+    // Yaw rate: steering authority + realistic sensitivity scaling + handbrake kick
+    const dirSign = vForward >= -0.5 ? 1 : -1;
+    const speedSteerScale = THREE.MathUtils.clamp(speed / 8, 0, 1);
+    const driftYawBoost = inputs.handbrake
+      ? 1.48
+      : isPowerOversteer || slipAngleDeg > 12
+        ? 1.16
+        : 1.0;
+    const desiredAngularVel =
+      (this.steerAngle / baseMaxLock) *
+      this.carSpec.steerResponse *
+      speedSteerScale *
+      dirSign *
+      driftYawBoost;
+
+    // Natural drift counter-steer assist so holding an angle feels smooth & controllable
+    const selfAlignTorque =
+      -slipAngleRad *
+      1.15 *
+      (inputs.handbrake ? 0.25 : inputs.throttle ? 0.38 : 0.75);
+    this.angularVel = THREE.MathUtils.damp(
+      this.angularVel,
+      desiredAngularVel + selfAlignTorque,
+      inputs.handbrake ? 8.5 : 9.5,
+      dt,
+    );
+
+    this.yaw += this.angularVel * dt;
+
+    // Recompute basis after yaw update and transfer momentum smoothly
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    // Reduce lateral slip according to lateral grip
+    vLateral = THREE.MathUtils.damp(vLateral, 0, lateralGrip, dt);
+
+    // Parking Brake Lock (when stopped & Handbrake Park active)
+    if (this.isParked) {
+      this.vel.set(0, 0, 0);
+      this.angularVel = 0;
+      vForward = 0;
+      vLateral = 0;
+      speed = 0;
+      speedKmh = 0;
+      accelForce = 0;
+
+      if (inputs.throttle) {
+        this.parkThrottleHintTimer += dt;
+        if (this.parkThrottleHintTimer > 0.55) {
+          this.parkThrottleHintTimer = -2.0;
+          this.triggerEvent('HANDBRAKE PARK AKTIF · TEKAN P UNTUK LEPAS', 'amber');
+        }
+      } else {
+        this.parkThrottleHintTimer = 0;
+      }
+    } else {
+      // Subtle slope gravity drag when climbing / acceleration when descending
+      const slopeFwdGrav = Math.sin(-this.carSlopePitch) * 6.2;
+      vForward -= slopeFwdGrav * dt;
+
+      // Reconstruct world velocity
+      this.vel.set(
+        _vFwd.x * vForward + _vRight.x * vLateral,
+        0,
+        _vFwd.z * vForward + _vRight.z * vLateral,
+      );
+      this.pos.addScaledVector(this.vel, dt);
+    }
+
+    // Track boundary, open mountain end barriers & guardrail collision
+    const closest = this.track.getClosestSample(this.pos);
+    const maxLat = GUARDRAIL_HALF_WIDTH - 1.25;
+    let hitWall = false;
+
+    if (Math.abs(closest.lateralOffset) > maxLat) {
+      hitWall = true;
+      const sign = Math.sign(closest.lateralOffset);
+      const excess = Math.abs(closest.lateralOffset) - maxLat;
+
+      // Push car back inside guardrail
+      this.pos.x -= closest.sample.right.x * sign * excess;
+      this.pos.z -= closest.sample.right.z * sign * excess;
+
+      // Reflect outward velocity
+      const vOut =
+        this.vel.x * closest.sample.right.x * sign +
+        this.vel.z * closest.sample.right.z * sign;
+      if (vOut > 0) {
+        this.vel.x -= closest.sample.right.x * sign * vOut * 1.35;
+        this.vel.z -= closest.sample.right.z * sign * vOut * 1.35;
+        this.vel.multiplyScalar(0.76);
+
+        if (vOut > 5.5) {
+          this.audio.playImpact();
+          if (this.activeDriftPoints > 80) {
+            this.activeDriftPoints = 0;
+            this.comboMultiplier = 1;
+            this.triggerEvent('LANGGARAN · KOMBO HILANG', 'red');
+          }
+        }
+      }
+    }
+
+    // Open Mountain End-of-Road Caps (start wall & summit plateau wall)
+    const totalSamples = this.track.samples.length;
+    if (!this.track.isClosed) {
+      if (closest.index <= 4) {
+        const clampS = this.track.samples[5];
+        this.pos.x = clampS.point.x + clampS.right.x * closest.lateralOffset;
+        this.pos.z = clampS.point.z + clampS.right.z * closest.lateralOffset;
+        this.vel.multiplyScalar(0.25);
+      } else if (closest.index >= totalSamples - 5) {
+        const clampS = this.track.samples[totalSamples - 6];
+        this.pos.x = clampS.point.x + clampS.right.x * closest.lateralOffset;
+        this.pos.z = clampS.point.z + clampS.right.z * closest.lateralOffset;
+        this.vel.multiplyScalar(0.25);
+      }
+    }
+
+    // Lap Sector / Mountain Summit Finish Crossing Check
+    const idx = closest.index;
+    if (idx > totalSamples * 0.4 && idx < totalSamples * 0.7) {
+      this.reachedMidSector = true;
+    }
+
+    if (this.track.isClosed) {
+      if (this.prevSampleIdx > totalSamples - 35 && idx < 35 && this.reachedMidSector) {
+        if (this.currentLapTime > 8) {
+          if (this.bestLapTime === null || this.currentLapTime < this.bestLapTime) {
+            this.bestLapTime = this.currentLapTime;
+            this.triggerEvent('REKOD PUSINGAN BAHARU!', 'cyan');
+          } else {
+            this.triggerEvent(`PUSINGAN ${this.lapCount} SELESAI`, 'cyan');
+          }
+          this.lapCount++;
+          this.currentLapTime = 0;
+          this.reachedMidSector = false;
+        }
+      }
+    } else {
+      if (idx >= this.track.finishIndex && this.reachedMidSector && !this.summitReachedThisRun) {
+        this.summitReachedThisRun = true;
+        if (this.currentLapTime > 8) {
+          if (this.bestLapTime === null || this.currentLapTime < this.bestLapTime) {
+            this.bestLapTime = this.currentLapTime;
+            this.triggerEvent('REKOD PENDAKIAN PUNCAK! +1,500', 'cyan');
+          } else {
+            this.triggerEvent('PUNCAK DICAPAI! +1,500', 'cyan');
+          }
+          this.totalScore += 1500;
+          if (this.totalScore > this.bestScore) {
+            this.bestScore = this.totalScore;
+            try {
+              localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+            } catch {
+              // ignore storage errors
+            }
+          }
+          this.lapCount++;
+        }
+      } else if (this.summitReachedThisRun && idx <= this.track.startIndex + 10) {
+        // Player drove back down to start plaza -> begin next timed uphill run
+        this.summitReachedThisRun = false;
+        this.reachedMidSector = false;
+        this.currentLapTime = 0;
+        this.triggerEvent('PENDAKIAN BAHARU BERMULA', 'cyan');
+      }
+    }
+    this.prevSampleIdx = idx;
+
+    // Active Drift Scoring & Clipping Zones
+    const isDrifting =
+      this.isPlaying &&
+      !this.isParked &&
+      !hitWall &&
+      speedKmh > 20 &&
+      (slipAngleDeg > 9 || (inputs.handbrake && speedKmh > 22 && Math.abs(rawSteerDir) > 0.12));
+
+    if (isDrifting) {
+      this.driftEndTimer = 1.15;
+      const rate = (slipAngleDeg * 1.3 + speedKmh * 0.6) * 3.8;
+      this.activeDriftPoints += rate * this.comboMultiplier * dt;
+
+      if (this.activeDriftPoints > 2500 && this.comboMultiplier < 5) {
+        this.comboMultiplier = 5;
+      } else if (this.activeDriftPoints > 1500 && this.comboMultiplier < 4) {
+        this.comboMultiplier = 4;
+      } else if (this.activeDriftPoints > 800 && this.comboMultiplier < 3) {
+        this.comboMultiplier = 3;
+      } else if (this.activeDriftPoints > 300 && this.comboMultiplier < 2) {
+        this.comboMultiplier = 2;
+      }
+
+      // Check Drift Clipping Zones
+      for (const cz of this.track.clipZones) {
+        if (cz.cooldown > 0) continue;
+        if (this.pos.distanceToSquared(cz.position) < cz.radius * cz.radius) {
+          cz.cooldown = 6.0;
+          const bonus = 500 * this.comboMultiplier;
+          this.activeDriftPoints += bonus;
+          this.triggerEvent(`APEX DRIFT +${bonus}`, 'amber');
+        }
+      }
+    } else if (this.activeDriftPoints > 0) {
+      this.driftEndTimer -= dt;
+      if (this.driftEndTimer <= 0) {
+        const banked = Math.round(this.activeDriftPoints);
+        this.totalScore += banked;
+        if (this.totalScore > this.bestScore) {
+          this.bestScore = this.totalScore;
+          try {
+            localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+          } catch {
+            // ignore storage errors
+          }
+        }
+        this.replayRecorder.notifyDriftEnded(
+          banked,
+          this.carSpec.id,
+          this.carSpec.name,
+          this.atmosphere,
+          this.mapId,
+        );
+        if (banked >= 200) {
+          this.triggerEvent(`DRIFT BERJAYA +${banked.toLocaleString()}`, 'amber');
+        }
+        this.activeDriftPoints = 0;
+        this.comboMultiplier = 1;
+      }
+    }
+
+    for (const cz of this.track.clipZones) {
+      if (cz.cooldown > 0) cz.cooldown = Math.max(0, cz.cooldown - dt);
+    }
+
+    // Visual Car Rig Updates (ground height + slope pitch/roll, suspension roll/pitch, wheels, lights)
+    this.updateCarGroundOrientation(
+      closest.surfaceY,
+      closest.slopeGradX,
+      closest.slopeGradZ,
+      dt,
+    );
+
+    const targetRoll = THREE.MathUtils.clamp(
+      (vLateral * 0.012) - this.angularVel * 0.032,
+      -0.085,
+      0.085,
+    );
+    const targetPitch = THREE.MathUtils.clamp(-accelForce * 0.0018, -0.05, 0.05);
+    this.bodyRoll = THREE.MathUtils.damp(this.bodyRoll, targetRoll, 10, dt);
+    this.bodyPitch = THREE.MathUtils.damp(this.bodyPitch, targetPitch, 10, dt);
+    this.carRig.chassisGroup.rotation.z = this.bodyRoll;
+    this.carRig.chassisGroup.rotation.x = this.bodyPitch;
+
+    // Front wheels steer (visual counter-steer!)
+    for (const pivot of this.carRig.frontWheelSteerPivots) {
+      pivot.rotation.y = this.steerAngle;
+    }
+
+    // All 4 wheels spin
+    this.wheelSpin += (vForward / 0.33) * dt;
+    for (const wheel of this.carRig.wheelSpinMeshes) {
+      wheel.rotation.x = this.wheelSpin;
+    }
+
+    // Brake light flare (bright when braking or parked with handbrake)
+    this.carRig.brakeLightMaterial.emissiveIntensity =
+      inputs.brake || inputs.handbrake || this.isParked ? 3.8 : 1.3;
+
+    // Headlight beam positioning following elevation & slope
+    this.carHeadlight.position.set(
+      this.pos.x + _vFwd.x * 1.9,
+      this.pos.y + 0.78,
+      this.pos.z + _vFwd.z * 1.9,
+    );
+    this.carHeadlight.target.position.set(
+      this.pos.x + _vFwd.x * 26,
+      this.pos.y + 0.1 + Math.sin(-this.carSlopePitch) * 24,
+      this.pos.z + _vFwd.z * 26,
+    );
+
+    // Shadow key light follows car tightly for crisp local shadows
+    this.keyLight.position.set(this.pos.x + 42, this.pos.y + 68, this.pos.z + 32);
+    this.keyLight.target.position.copy(this.pos);
+
+    // Exhaust backfire flash on high-RPM throttle lift, parked rev-cut, or aggressive handbrake
+    if (
+      this.isPlaying &&
+      ((this.prevThrottle && !inputs.throttle && (speedKmh > 46 || this.parkedRevRpm > 0.6)) ||
+        (inputs.handbrake && inputs.throttle && speedKmh > 65 && Math.random() < 0.08))
+    ) {
+      this.exhaustFlameTimer = 0.16;
+    }
+    this.prevThrottle = inputs.throttle;
+
+    if (this.exhaustFlameTimer > 0) {
+      this.exhaustFlameTimer = Math.max(0, this.exhaustFlameTimer - dt);
+      this.carRig.exhaustFlame.visible = true;
+      const flicker = 0.72 + Math.random() * 0.55;
+      this.carRig.exhaustFlame.scale.set(flicker, flicker, 0.75 + Math.random() * 0.85);
+    } else {
+      this.carRig.exhaustFlame.visible = false;
+    }
+
+    // Spawn Drift Tire Smoke & Skid Marks aligned along velocity trajectory & road slope
+    const slipIntensity = isDrifting
+      ? THREE.MathUtils.clamp((slipAngleDeg - 8) / 38 + (inputs.handbrake ? 0.35 : 0), 0.15, 1.0)
+      : 0;
+
+    const trailThreshold =
+      this.settings.graphicsQuality === 'low'
+        ? 0.95
+        : this.settings.graphicsQuality === 'medium'
+          ? 0.56
+          : 0.48;
+
+    if (slipIntensity > 0.12) {
+      this.trailAccum += speed * dt;
+      if (this.trailAccum > trailThreshold) {
+        this.trailAccum = 0;
+        const travelYaw = speed > 1.5 ? Math.atan2(this.vel.x, this.vel.z) : this.yaw;
+        this.smokeToggle = !this.smokeToggle;
+        const spawnSmoke = this.settings.graphicsQuality !== 'low' || this.smokeToggle;
+
+        for (const side of [-0.78, 0.78]) {
+          _vTrailPos.set(
+            this.pos.x - _vFwd.x * 1.28 + _vRight.x * side,
+            this.pos.y,
+            this.pos.z - _vFwd.z * 1.28 + _vRight.z * side,
+          );
+          this.effects.spawnDriftTrail(
+            _vTrailPos.x,
+            this.pos.y,
+            _vTrailPos.z,
+            travelYaw,
+            this.carSlopePitch,
+            slipIntensity,
+            spawnSmoke,
+          );
+        }
+      }
+    }
+
+    // Compute simulated 6-speed gearbox & RPM for HUD & Audio
+    const ratio = THREE.MathUtils.clamp(speed / this.carSpec.maxSpeed, 0, 1);
+    let gear = '1';
+    let rpmRatio = 0.18;
+    if (this.isParked) {
+      gear = 'P';
+      this.parkedRevRpm = THREE.MathUtils.damp(
+        this.parkedRevRpm,
+        inputs.throttle ? 0.84 : 0.16,
+        inputs.throttle ? 8 : 5,
+        dt,
+      );
+      rpmRatio = this.parkedRevRpm;
+    } else if (vForward < -0.5) {
+      gear = 'R';
+      rpmRatio = THREE.MathUtils.clamp(Math.abs(vForward) / 14, 0.25, 0.85);
+    } else if (speedKmh < 3 && !inputs.throttle) {
+      gear = 'N';
+      rpmRatio = 0.16;
+    } else {
+      const gearNum = Math.min(6, Math.max(1, Math.floor(ratio * 5.6) + 1));
+      gear = String(gearNum);
+      const gearBand = (ratio * 5.6) % 1;
+      rpmRatio = THREE.MathUtils.clamp(
+        0.32 + gearBand * 0.62 + (isDrifting ? 0.12 : 0),
+        0.2,
+        0.98,
+      );
+    }
+
+    this.audio.update(rpmRatio, inputs.throttle, slipIntensity);
+
+    // Record frame into Replay ring buffer while actively driving
+    if (this.isPlaying) {
+      this.replayRecorder.recordStep(
+        dt,
+        {
+          posX: this.pos.x,
+          posY: this.pos.y,
+          posZ: this.pos.z,
+          yaw: this.yaw,
+          steerAngle: this.steerAngle,
+          bodyRoll: this.bodyRoll,
+          bodyPitch: this.bodyPitch,
+          wheelSpin: this.wheelSpin,
+          speedKmh: Math.round(speedKmh),
+          rpmRatio,
+          gear,
+          slipAngleDeg: Math.round(slipAngleDeg),
+          isDrifting,
+          activeDriftPoints: Math.round(this.activeDriftPoints),
+          comboMultiplier: this.comboMultiplier,
+          exhaustFlame: this.carRig.exhaustFlame.visible,
+          throttle: inputs.throttle,
+          brake: inputs.brake,
+          handbrake: inputs.handbrake || this.isParked,
+          steerAnalog: rawSteerDir,
+        },
+        this.carSpec.id,
+        this.carSpec.name,
+        this.atmosphere,
+        this.mapId,
+      );
+    }
+
+    return {
+      speedKmh: Math.round(speedKmh),
+      rpmRatio,
+      gear,
+      slipAngleDeg: Math.round(slipAngleDeg),
+      isDrifting,
+      progressNorm: closest.sample.t,
+    };
+  }
+
+  private updateCamera(dt: number, speedKmh: number): void {
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    if (!this.isPlaying) {
+      // Smooth showcase orbit framing both the JDM car and the white-shirt anime driver beside it
+      this.previewOrbitAngle += dt * 0.22;
+      const dist = 6.4;
+      _vCamTarget.set(
+        this.pos.x + Math.sin(this.previewOrbitAngle) * dist,
+        this.pos.y + 2.1,
+        this.pos.z + Math.cos(this.previewOrbitAngle) * dist,
+      );
+      _vLookTarget.set(
+        this.pos.x - _vRight.x * 0.45,
+        this.pos.y + 0.92,
+        this.pos.z - _vRight.z * 0.45,
+      );
+
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _vCamTarget.x, 4.5, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _vCamTarget.y, 4.5, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vCamTarget.z, 4.5, dt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _vLookTarget.x, 6, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vLookTarget.y, 6, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vLookTarget.z, 6, dt);
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, 54, 5, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    if (this.cameraMode === 'hood') {
+      const slopeRise = Math.sin(-this.carSlopePitch);
+      _vCamTarget.set(
+        this.pos.x + _vFwd.x * 0.65,
+        this.pos.y + 1.35 + slopeRise * 0.65,
+        this.pos.z + _vFwd.z * 0.65,
+      );
+      _vLookTarget.set(
+        this.pos.x + _vFwd.x * 22,
+        this.pos.y + 1.05 + slopeRise * 22,
+        this.pos.z + _vFwd.z * 22,
+      );
+      this.camera.position.copy(_vCamTarget);
+      this.camera.lookAt(_vLookTarget);
+      const targetFov = 66 + Math.min(14, speedKmh * 0.08);
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    // Velocity-blended chase / drift camera following road elevation cleanly
+    const velMag = this.vel.length();
+    let camDirX = _vFwd.x;
+    let camDirZ = _vFwd.z;
+    if (velMag > 4) {
+      const vxNorm = this.vel.x / velMag;
+      const vzNorm = this.vel.z / velMag;
+      const blend = this.cameraMode === 'drift' ? 0.58 : 0.35;
+      camDirX = THREE.MathUtils.lerp(_vFwd.x, vxNorm, blend);
+      camDirZ = THREE.MathUtils.lerp(_vFwd.z, vzNorm, blend);
+      const len = Math.hypot(camDirX, camDirZ) || 1;
+      camDirX /= len;
+      camDirZ /= len;
+    }
+
+    const backDist = this.cameraMode === 'drift' ? 8.2 : 7.0;
+    const camHeight = this.cameraMode === 'drift' ? 3.25 : 2.65;
+    const dampLambda = this.cameraMode === 'drift' ? 6.2 : 8.5;
+
+    _vCamTarget.set(
+      this.pos.x - camDirX * backDist,
+      this.pos.y + camHeight - Math.sin(-this.carSlopePitch) * 2.2,
+      this.pos.z - camDirZ * backDist,
+    );
+    _vLookTarget.set(
+      this.pos.x + _vFwd.x * 4.5,
+      this.pos.y + 0.95 + Math.sin(-this.carSlopePitch) * 2.5,
+      this.pos.z + _vFwd.z * 4.5,
+    );
+
+    this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _vCamTarget.x, dampLambda, dt);
+    this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _vCamTarget.y, dampLambda, dt);
+    this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vCamTarget.z, dampLambda, dt);
+
+    this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _vLookTarget.x, 12, dt);
+    this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vLookTarget.y, 12, dt);
+    this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vLookTarget.z, 12, dt);
+
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+
+    const targetFov = 60 + Math.min(15, speedKmh * 0.085);
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private updateTracksideAnchor(atTime: number): void {
+    if (!this.replayClip) return;
+    sampleReplayClip(this.replayClip, Math.min(this.replayClip.duration, atTime + 0.9), _replaySample);
+    const samplePos = _vLookTarget.set(_replaySample.posX, _replaySample.posY, _replaySample.posZ);
+    const closest = this.track.getClosestSample(samplePos);
+    const side = closest.lateralOffset >= 0 ? -1 : 1;
+    _tracksideAnchor.set(
+      closest.sample.point.x + closest.sample.right.x * side * 12.2 + closest.sample.flatTangent.x * 16,
+      closest.surfaceY + 2.25,
+      closest.sample.point.z + closest.sample.right.z * side * 12.2 + closest.sample.flatTangent.z * 16,
+    );
+  }
+
+  private stepReplay(dt: number): {
+    speedKmh: number;
+    rpmRatio: number;
+    gear: string;
+    slipAngleDeg: number;
+    isDrifting: boolean;
+    progressNorm: number;
+  } {
+    const clip = this.replayClip!;
+    if (!this.replayPaused) {
+      this.replayTime += dt * this.replaySpeed;
+      if (this.replayTime >= clip.duration) {
+        this.replayTime = 0;
+        this.replayAutoCutIndex = -1;
+        this.effects.clearSkids();
+        this.updateTracksideAnchor(0);
+      }
+    }
+
+    sampleReplayClip(clip, this.replayTime, _replaySample);
+    this.pos.set(_replaySample.posX, _replaySample.posY, _replaySample.posZ);
+    this.yaw = _replaySample.yaw;
+    this.steerAngle = _replaySample.steerAngle;
+
+    const closest = this.track.getClosestSample(this.pos);
+    this.updateCarGroundOrientation(
+      _replaySample.posY || closest.surfaceY,
+      closest.slopeGradX,
+      closest.slopeGradZ,
+      dt,
+      true,
+    );
+    this.carRig.chassisGroup.rotation.z = _replaySample.bodyRoll;
+    this.carRig.chassisGroup.rotation.x = _replaySample.bodyPitch;
+
+    for (const pivot of this.carRig.frontWheelSteerPivots) {
+      pivot.rotation.y = _replaySample.steerAngle;
+    }
+    for (const wheel of this.carRig.wheelSpinMeshes) {
+      wheel.rotation.x = _replaySample.wheelSpin;
+    }
+
+    this.carRig.brakeLightMaterial.emissiveIntensity =
+      _replaySample.brake || _replaySample.handbrake ? 3.8 : 1.3;
+
+    if (_replaySample.exhaustFlame && !this.replayPaused) {
+      this.carRig.exhaustFlame.visible = true;
+      const flicker = 0.72 + Math.random() * 0.55;
+      this.carRig.exhaustFlame.scale.set(flicker, flicker, 0.8 + Math.random() * 0.8);
+    } else {
+      this.carRig.exhaustFlame.visible = false;
+    }
+
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    this.carHeadlight.position.set(
+      this.pos.x + _vFwd.x * 1.9,
+      this.pos.y + 0.78,
+      this.pos.z + _vFwd.z * 1.9,
+    );
+    this.carHeadlight.target.position.set(
+      this.pos.x + _vFwd.x * 26,
+      this.pos.y + 0.1 + Math.sin(-this.carSlopePitch) * 24,
+      this.pos.z + _vFwd.z * 26,
+    );
+
+    this.keyLight.position.set(this.pos.x + 42, this.pos.y + 68, this.pos.z + 32);
+    this.keyLight.target.position.copy(this.pos);
+
+    // Compute instantaneous velocity direction between replay samples for accurate tire trails
+    const dx = this.pos.x - this.replayPrevPosX;
+    const dz = this.pos.z - this.replayPrevPosZ;
+    const stepDist = Math.hypot(dx, dz);
+    const travelYaw = stepDist > 0.02 ? Math.atan2(dx, dz) : this.yaw;
+    this.replayPrevPosX = this.pos.x;
+    this.replayPrevPosZ = this.pos.z;
+
+    const slipIntensity = _replaySample.isDrifting
+      ? THREE.MathUtils.clamp((_replaySample.slipAngleDeg - 8) / 38 + (_replaySample.handbrake ? 0.3 : 0), 0.18, 1.0)
+      : 0;
+
+    if (!this.replayPaused && slipIntensity > 0.12) {
+      this.replayTrailAccum += stepDist;
+      const threshold = this.settings.graphicsQuality === 'low' ? 0.95 : 0.48;
+      if (this.replayTrailAccum > threshold) {
+        this.replayTrailAccum = 0;
+        this.smokeToggle = !this.smokeToggle;
+        const spawnSmoke = this.settings.graphicsQuality !== 'low' || this.smokeToggle;
+        for (const side of [-0.78, 0.78]) {
+          _vTrailPos.set(
+            this.pos.x - _vFwd.x * 1.28 + _vRight.x * side,
+            this.pos.y,
+            this.pos.z - _vFwd.z * 1.28 + _vRight.z * side,
+          );
+          this.effects.spawnDriftTrail(
+            _vTrailPos.x,
+            this.pos.y,
+            _vTrailPos.z,
+            travelYaw,
+            this.carSlopePitch,
+            slipIntensity,
+            spawnSmoke,
+          );
+        }
+      }
+    }
+
+    if (!this.replayPaused) {
+      this.audio.update(_replaySample.rpmRatio, _replaySample.throttle, slipIntensity);
+    }
+
+    this.updateReplayCamera(dt, travelYaw);
+
+    return {
+      speedKmh: _replaySample.speedKmh,
+      rpmRatio: _replaySample.rpmRatio,
+      gear: _replaySample.gear,
+      slipAngleDeg: _replaySample.slipAngleDeg,
+      isDrifting: _replaySample.isDrifting,
+      progressNorm: closest.sample.t,
+    };
+  }
+
+  private updateReplayCamera(dt: number, travelYaw: number): void {
+    const AUTO_ANGLES: Array<Exclude<ReplayCameraMode, 'auto'>> = [
+      'trackside',
+      'lowWheel',
+      'drone',
+      'heli',
+    ];
+    let activeAngle: Exclude<ReplayCameraMode, 'auto'>;
+    if (this.replayCameraMode === 'auto') {
+      const cutIdx = Math.floor(this.replayTime / 3.6) % AUTO_ANGLES.length;
+      activeAngle = AUTO_ANGLES[cutIdx];
+      if (cutIdx !== this.replayAutoCutIndex) {
+        this.replayAutoCutIndex = cutIdx;
+        if (activeAngle === 'trackside') {
+          this.updateTracksideAnchor(this.replayTime);
+        }
+      }
+    } else {
+      activeAngle = this.replayCameraMode;
+    }
+
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    let targetFov = 58;
+    if (activeAngle === 'trackside') {
+      const distSq = this.pos.distanceToSquared(_tracksideAnchor);
+      if (distSq > 48 * 48) {
+        this.updateTracksideAnchor(this.replayTime);
+      }
+      this.camera.position.copy(_tracksideAnchor);
+      _vLookTarget.set(this.pos.x, this.pos.y + 0.8, this.pos.z);
+      this.camera.lookAt(_vLookTarget);
+      const dist = Math.sqrt(this.pos.distanceToSquared(_tracksideAnchor));
+      targetFov = THREE.MathUtils.clamp(56 - dist * 0.35, 36, 54);
+    } else if (activeAngle === 'lowWheel') {
+      const sideSign = _replaySample.steerAngle >= 0 ? -1 : 1;
+      _vCamTarget.set(
+        this.pos.x - _vFwd.x * 2.75 + _vRight.x * sideSign * 2.05,
+        this.pos.y + 0.68,
+        this.pos.z - _vFwd.z * 2.75 + _vRight.z * sideSign * 2.05,
+      );
+      _vLookTarget.set(
+        this.pos.x + _vFwd.x * 1.4,
+        this.pos.y + 0.62,
+        this.pos.z + _vFwd.z * 1.4,
+      );
+      this.camera.position.copy(_vCamTarget);
+      this.camera.lookAt(_vLookTarget);
+      targetFov = 68;
+    } else if (activeAngle === 'heli') {
+      const orbitAngle = this.replayTime * 0.25;
+      _vCamTarget.set(
+        this.pos.x + Math.sin(orbitAngle) * 16.5,
+        this.pos.y + 11.2,
+        this.pos.z + Math.cos(orbitAngle) * 16.5,
+      );
+      _vLookTarget.set(this.pos.x, this.pos.y + 0.8, this.pos.z);
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _vCamTarget.x, 6, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _vCamTarget.y, 6, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vCamTarget.z, 6, dt);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(_vLookTarget);
+      targetFov = 50;
+    } else {
+      // FPV Drone chase offset to the outside of the drift trajectory
+      const vx = Math.sin(travelYaw);
+      const vz = Math.cos(travelYaw);
+      const sideSign = _replaySample.steerAngle >= 0 ? -1 : 1;
+      _vCamTarget.set(
+        this.pos.x - vx * 7.8 + _vRight.x * sideSign * 2.4,
+        this.pos.y + 3.2,
+        this.pos.z - vz * 7.8 + _vRight.z * sideSign * 2.4,
+      );
+      _vLookTarget.set(
+        this.pos.x + _vFwd.x * 2.8,
+        this.pos.y + 0.9,
+        this.pos.z + _vFwd.z * 2.8,
+      );
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _vCamTarget.x, 7.5, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _vCamTarget.y, 7.5, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vCamTarget.z, 7.5, dt);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(_vLookTarget);
+      targetFov = 64;
+    }
+
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 8, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const nowMs = performance.now();
+    if (!this.isSoftwareGl && this.settings.fpsLimit > 0) {
+      const minIntervalMs = 1000 / this.settings.fpsLimit;
+      if (nowMs - this.lastFrameTimeMs < minIntervalMs - 1.5) {
+        this.frameId = requestAnimationFrame(this.tick);
+        return;
+      }
+    }
+    this.lastFrameTimeMs = nowMs;
+
+    // Measure live FPS over 500ms window
+    this.fpsSampleFrames++;
+    const fpsElapsed = nowMs - this.fpsSampleStartMs;
+    if (fpsElapsed >= 500) {
+      this.measuredFps = Math.round((this.fpsSampleFrames * 1000) / fpsElapsed);
+      this.fpsSampleFrames = 0;
+      this.fpsSampleStartMs = nowMs;
+    }
+
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(rawDt, 0.05);
+    this.animTime += dt;
+
+    if (this.eventBannerTimer > 0) {
+      this.eventBannerTimer -= dt;
+      if (this.eventBannerTimer <= 0) {
+        this.lastEventText = null;
+        this.lastEventTone = null;
+      }
+    }
+
+    const phys = this.replayActive
+      ? this.stepReplay(dt)
+      : (() => {
+          const p = this.stepPhysics(dt);
+          this.updateCamera(dt, p.speedKmh);
+          return p;
+        })();
+
+    this.syncDriverState();
+    this.track.updateScenery(dt, this.pos, this.settings.graphicsQuality !== 'low');
+    this.effects.update(
+      this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
+      this.camera.quaternion,
+    );
+
+    this.renderer.render(this.scene, this.camera);
+
+    // Emit HUD updates at ~20Hz to keep React super responsive
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= 0.05) {
+      this.hudEmitTimer = 0;
+      const bestPoints = this.replayRecorder.peekBestPoints();
+      const recentDur = this.replayRecorder.getRecentDuration();
+      this.onTelemetry({
+        speedKmh: phys.speedKmh,
+        rpmRatio: phys.rpmRatio,
+        gear: phys.gear,
+        slipAngleDeg: phys.slipAngleDeg,
+        isDrifting: phys.isDrifting,
+        isParked: this.isParked,
+        activeDriftPoints: this.replayActive
+          ? _replaySample.activeDriftPoints
+          : Math.round(this.activeDriftPoints),
+        comboMultiplier: this.replayActive
+          ? _replaySample.comboMultiplier
+          : this.comboMultiplier,
+        totalScore: this.totalScore,
+        bestScore: this.bestScore,
+        lapCount: this.lapCount,
+        currentLapTime: this.currentLapTime,
+        bestLapTime: this.bestLapTime,
+        lastEventText: this.lastEventText,
+        lastEventTone: this.lastEventTone,
+        progressNorm: phys.progressNorm,
+        altitudeMeters: Math.round(this.pos.y),
+        fps: this.measuredFps,
+        replay: {
+          active: this.replayActive,
+          paused: this.replayPaused,
+          speed: this.replaySpeed,
+          currentTime: this.replayTime,
+          duration: this.replayClip?.duration ?? 0,
+          cameraMode: this.replayCameraMode,
+          clipSource: this.replayClipSource,
+          clipPoints: this.replayClip?.points ?? 0,
+          clipPeakAngle: this.replayClip?.peakAngle ?? 0,
+          clipCarName: this.replayClip?.carName ?? this.carSpec.name,
+          hasBestDrift: bestPoints > 0,
+          bestDriftPoints: bestPoints,
+          hasRecentRun: recentDur >= 1.0,
+          recentDuration: recentDur,
+          replaySteer: _replaySample.steerAnalog,
+          replayThrottle: _replaySample.throttle,
+          replayBrake: _replaySample.brake,
+          replayHandbrake: _replaySample.handbrake,
+        },
+      });
+    }
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private clearAllInputs = (): void => {
+    this.keysDown.clear();
+    this.touchInputs = {
+      throttle: false,
+      brake: false,
+      left: false,
+      right: false,
+      handbrake: false,
+      steerAnalog: undefined,
+    };
+  };
+
+  private handleWindowBlur = (): void => {
+    this.clearAllInputs();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.clearAllInputs();
+    }
+  };
+
+  private handleResize = (): void => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.applyGraphicsQuality(this.settings.graphicsQuality);
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    this.keysDown.add(e.code);
+    if (
+      (e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight') &&
+      !(document.activeElement instanceof HTMLInputElement)
+    ) {
+      e.preventDefault();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keysDown.delete(e.code);
+    if (e.code === 'Space' && !(document.activeElement instanceof HTMLInputElement)) {
+      e.preventDefault();
+    }
+  };
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.onContextStatus(true);
+  };
+
+  private handleContextRestored = (): void => {
+    this.onContextStatus(false);
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.carRig.dispose();
+    this.track.dispose();
+    this.effects.dispose();
+    this.textures.dispose();
+    this.envMapTexture.dispose();
+    this.audio.dispose();
+    this.renderer.dispose();
+
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

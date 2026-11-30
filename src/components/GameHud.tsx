@@ -1,0 +1,1638 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Film,
+  Gamepad2,
+  Maximize2,
+  Minimize2,
+  Moon,
+  Mountain,
+  Move,
+  ParkingSquare,
+  Pause,
+  Play,
+  RotateCcw,
+  Route,
+  SlidersHorizontal,
+  Smartphone,
+  Sun,
+  Volume2,
+  VolumeX,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  AtmosphereMode,
+  CameraMode,
+  CarId,
+  ControlInputs,
+  FpsLimit,
+  GameSettings,
+  GraphicsQuality,
+  HudTelemetry,
+  JAPANESE_CARS,
+  ReplayCameraMode,
+  ReplayClipSource,
+  TOUCH_LAYOUT_PRESETS,
+  TRACK_MAPS,
+  TouchButtonId,
+  TouchLayoutMap,
+  TrackMapId,
+} from '../types/game';
+import { SteeringWheelControl } from './SteeringWheelControl';
+
+interface GameHudProps {
+  isPlaying: boolean;
+  selectedMap: TrackMapId;
+  selectedCar: CarId;
+  cameraMode: CameraMode;
+  atmosphere: AtmosphereMode;
+  muted: boolean;
+  dockCollapsed: boolean;
+  settingsOpen: boolean;
+  editingLayout: boolean;
+  showTouchControls: boolean;
+  isFullscreen: boolean;
+  showPortraitPrompt: boolean;
+  contextLost: boolean;
+  settings: GameSettings;
+  touchLayout: TouchLayoutMap;
+  telemetry: HudTelemetry;
+  onStartGame: () => void;
+  onSelectMap: (mapId: TrackMapId) => void;
+  onSelectCar: (id: CarId) => void;
+  onSelectCamera: (mode: CameraMode) => void;
+  onToggleAtmosphere: () => void;
+  onToggleMute: () => void;
+  onToggleDock: () => void;
+  onToggleSettings: () => void;
+  onToggleTouch: () => void;
+  onToggleFullscreen: () => void;
+  onDismissPortraitPrompt: () => void;
+  onEnterLayoutEditor: () => void;
+  onExitLayoutEditor: () => void;
+  onResetCar: () => void;
+  onUpdateSettings: (next: GameSettings) => void;
+  onUpdateTouchLayout: (next: TouchLayoutMap) => void;
+  onTouchInput: (inputs: Partial<ControlInputs>) => void;
+  onToggleParkBrake: () => void;
+  onStartReplay: (source: ReplayClipSource) => void;
+  onStopReplay: () => void;
+  onToggleReplayPause: () => void;
+  onSelectReplaySpeed: (speed: 0.5 | 1 | 1.5) => void;
+  onSeekReplay: (timeSec: number) => void;
+  onSelectReplayCamera: (mode: ReplayCameraMode) => void;
+}
+
+const TOUCH_BUTTON_META: Record<
+  TouchButtonId,
+  { label: string; widthClass: string; colorClass: string }
+> = {
+  steering: {
+    label: 'Stereng',
+    widthClass: 'h-28 w-28 sm:h-32 sm:w-32 rounded-full',
+    colorClass: 'border-white/20 bg-[#0a0d14]/85 text-slate-100',
+  },
+  brake: {
+    label: 'Brek',
+    widthClass: 'h-16 w-16 rounded-xl',
+    colorClass: 'border-red-400/50 bg-[#1a0a0d]/92 text-red-300 active:bg-red-900/60',
+  },
+  handbrake: {
+    label: 'Drift / Park',
+    widthClass: 'h-16 px-4 rounded-xl',
+    colorClass: 'border-amber-400/50 bg-[#191408]/92 text-amber-300 active:bg-amber-900/60',
+  },
+  throttle: {
+    label: 'Gas',
+    widthClass: 'h-20 w-16 rounded-xl',
+    colorClass: 'border-emerald-400/50 bg-[#091912]/92 text-emerald-300 active:bg-emerald-900/60',
+  },
+};
+
+function formatLapTime(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  const tenths = Math.floor((seconds % 1) * 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+export const GameHud: React.FC<GameHudProps> = ({
+  isPlaying,
+  selectedMap,
+  selectedCar,
+  cameraMode,
+  atmosphere,
+  muted,
+  dockCollapsed,
+  settingsOpen,
+  editingLayout,
+  showTouchControls,
+  isFullscreen,
+  showPortraitPrompt,
+  contextLost,
+  settings,
+  touchLayout,
+  telemetry,
+  onStartGame,
+  onSelectMap,
+  onSelectCar,
+  onSelectCamera,
+  onToggleAtmosphere,
+  onToggleMute,
+  onToggleDock,
+  onToggleSettings,
+  onToggleTouch,
+  onToggleFullscreen,
+  onDismissPortraitPrompt,
+  onEnterLayoutEditor,
+  onExitLayoutEditor,
+  onResetCar,
+  onUpdateSettings,
+  onUpdateTouchLayout,
+  onTouchInput,
+  onToggleParkBrake,
+  onStartReplay,
+  onStopReplay,
+  onToggleReplayPause,
+  onSelectReplaySpeed,
+  onSeekReplay,
+  onSelectReplayCamera,
+}) => {
+  const [linkSteering, setLinkSteering] = useState(true);
+  const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
+  const [activeGas, setActiveGas] = useState(false);
+  const [activeBrake, setActiveBrake] = useState(false);
+  const [activeDrift, setActiveDrift] = useState(false);
+  const pedalPointerRef = useRef<{
+    throttle: number | null;
+    brake: number | null;
+    handbrake: number | null;
+  }>({ throttle: null, brake: null, handbrake: null });
+  const dragStateRef = useRef<{
+    id: TouchButtonId;
+    pointerId: number;
+  } | null>(null);
+
+  const activeSpec =
+    JAPANESE_CARS.find((c) => c.id === selectedCar) ?? JAPANESE_CARS[0];
+  const activeMap =
+    TRACK_MAPS.find((m) => m.id === selectedMap) ?? TRACK_MAPS[0];
+
+  const rpmSegments = 16;
+  const activeSegments = Math.round(telemetry.rpmRatio * rpmSegments);
+  const isReplay = telemetry.replay.active;
+  const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
+
+  useEffect(() => {
+    if (canShowParkButton && activeDrift) {
+      pedalPointerRef.current.handbrake = null;
+      setActiveDrift(false);
+      onTouchInput({ handbrake: false });
+    }
+  }, [canShowParkButton, activeDrift, onTouchInput]);
+
+  useEffect(() => {
+    if (!isPlaying || !showTouchControls || editingLayout || isReplay) {
+      pedalPointerRef.current = { throttle: null, brake: null, handbrake: null };
+      setActiveGas(false);
+      setActiveBrake(false);
+      setActiveDrift(false);
+      onTouchInput({ throttle: false, brake: false, handbrake: false, steerAnalog: undefined });
+    }
+  }, [isPlaying, showTouchControls, editingLayout, isReplay, onTouchInput]);
+
+  const speedLinesOpacity =
+    !editingLayout && !telemetry.isParked && (isPlaying || isReplay)
+      ? telemetry.isDrifting
+        ? Math.min(0.52, 0.24 + (telemetry.slipAngleDeg / 55) * 0.28)
+        : telemetry.speedKmh > 95
+          ? Math.min(0.42, ((telemetry.speedKmh - 95) / 110) * 0.42)
+          : 0
+      : 0;
+
+  if (contextLost) {
+    return (
+      <div className="pointer-events-auto fixed inset-0 z-20 flex items-center justify-center bg-[#080a0f] p-6">
+        <div className="max-w-md rounded-xl border border-white/10 bg-[#11151f] p-6 text-center">
+          <h2 className="font-display text-xl font-bold text-slate-100">
+            Konteks Grafik 3D Tergendala
+          </h2>
+          <p className="mt-2 text-sm text-slate-400">
+            Pelayar sedang memulihkan konteks WebGL. Sila muat semula halaman jika paparan tidak kembali.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Drag handlers for on-screen layout customizer
+  const handleEditPointerDown = (
+    id: TouchButtonId,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedEditButton(id);
+    dragStateRef.current = { id, pointerId: e.pointerId };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleEditPointerMove = (
+    id: TouchButtonId,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
+    const xPct = Math.min(95, Math.max(5, (e.clientX / window.innerWidth) * 100));
+    const yPct = Math.min(94, Math.max(15, (e.clientY / window.innerHeight) * 100));
+    onUpdateTouchLayout({
+      ...touchLayout,
+      [id]: {
+        ...touchLayout[id],
+        x: Math.round(xPct * 10) / 10,
+        y: Math.round(yPct * 10) / 10,
+      },
+    });
+  };
+
+  const handleEditPointerUp = (
+    id: TouchButtonId,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const releasePedal = (
+    pedal: 'throttle' | 'brake' | 'handbrake',
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (pedalPointerRef.current[pedal] !== e.pointerId) return;
+    pedalPointerRef.current[pedal] = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore release failure
+    }
+    if (pedal === 'throttle') {
+      setActiveGas(false);
+      onTouchInput({ throttle: false });
+    } else if (pedal === 'brake') {
+      setActiveBrake(false);
+      onTouchInput({ brake: false });
+    } else {
+      setActiveDrift(false);
+      onTouchInput({ handbrake: false });
+    }
+  };
+
+  return (
+    <div
+      onClickCapture={(e) => {
+        const btn = (e.target as HTMLElement | null)?.closest('button');
+        if (btn) {
+          btn.blur();
+        }
+      }}
+      className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between"
+    >
+      {/* Anime Radial Manga Speed-Lines Overlay at high speed or active drift */}
+      {speedLinesOpacity > 0.01 && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 1000 600"
+          preserveAspectRatio="none"
+          style={{ opacity: speedLinesOpacity }}
+          className="pointer-events-none fixed inset-0 z-0 h-full w-full transition-opacity duration-150"
+        >
+          {Array.from({ length: 36 }).map((_, i) => {
+            const angle = (i / 36) * Math.PI * 2;
+            const innerR = i % 2 === 0 ? 310 : 355;
+            const outerR = 720;
+            const x1 = 500 + Math.cos(angle) * innerR;
+            const y1 = 300 + Math.sin(angle) * (innerR * 0.68);
+            const x2 = 500 + Math.cos(angle) * outerR;
+            const y2 = 300 + Math.sin(angle) * (outerR * 0.68);
+            return (
+              <line
+                key={i}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={telemetry.isDrifting && i % 3 === 0 ? '#fbbf24' : '#e0f2fe'}
+                strokeWidth={i % 2 === 0 ? 2.6 : 1.4}
+                strokeLinecap="round"
+              />
+            );
+          })}
+        </svg>
+      )}
+
+      {/* On-Screen Layout Editor Mode Overlay */}
+      {editingLayout && (
+        <div className="pointer-events-none fixed inset-0 z-30">
+          {/* Top Editor Toolbar */}
+          <div className="pointer-events-auto mx-auto mt-3 flex max-w-[min(860px,95vw)] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2">
+              <Move className="h-4 w-4 text-amber-400 shrink-0" />
+              <span className="font-display font-bold text-slate-100">
+                Susun Atur Tombol ({TOUCH_BUTTON_META[selectedEditButton].label})
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2 text-slate-300">
+                <span>Saiz</span>
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.5}
+                  step={0.05}
+                  value={touchLayout[selectedEditButton].scale}
+                  onChange={(e) => {
+                    const nextScale = parseFloat(e.target.value);
+                    onUpdateTouchLayout({
+                      ...touchLayout,
+                      [selectedEditButton]: {
+                        ...touchLayout[selectedEditButton],
+                        scale: nextScale,
+                      },
+                    });
+                  }}
+                  className="h-1.5 w-24 cursor-pointer accent-amber-400"
+                />
+                <span className="font-mono-tabular w-10 text-right text-slate-100">
+                  {touchLayout[selectedEditButton].scale.toFixed(2)}x
+                </span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.classic))
+                }
+                className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+              >
+                Klasik
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.ergonomic))
+                }
+                className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+              >
+                Ergonomik
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.lefthanded))
+                }
+                className="rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+              >
+                Tukar Tangan
+              </button>
+              <button
+                type="button"
+                onClick={onExitLayoutEditor}
+                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 font-display font-bold text-white hover:bg-emerald-500 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Siap</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Draggable Touch Controls (Stereng, Gas, Brek & Handbrake Park) */}
+          {(Object.keys(TOUCH_BUTTON_META) as TouchButtonId[]).map((btnId) => {
+            const pos = touchLayout[btnId];
+            const meta = TOUCH_BUTTON_META[btnId];
+            const selected = selectedEditButton === btnId;
+            return (
+              <div
+                key={btnId}
+                role="button"
+                tabIndex={0}
+                onPointerDown={(e) => handleEditPointerDown(btnId, e)}
+                onPointerMove={(e) => handleEditPointerMove(btnId, e)}
+                onPointerUp={(e) => handleEditPointerUp(btnId, e)}
+                onPointerCancel={(e) => handleEditPointerUp(btnId, e)}
+                style={{
+                  left: `${pos.x}%`,
+                  top: `${pos.y}%`,
+                  transform: `translate(-50%, -50%) scale(${pos.scale})`,
+                }}
+                className={`pointer-events-auto fixed touch-none flex items-center justify-center font-display text-xs font-bold cursor-grab active:cursor-grabbing ${
+                  btnId === 'steering'
+                    ? 'rounded-full p-1'
+                    : `border-2 ${meta.widthClass} ${meta.colorClass}`
+                } ${
+                  selected
+                    ? 'ring-2 ring-amber-400 border-dashed border-amber-300'
+                    : 'border-dashed'
+                }`}
+              >
+                {btnId === 'steering' ? (
+                  <SteeringWheelControl disabled onSteerChange={() => {}} />
+                ) : (
+                  meta.label
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Non-blocking Portrait Landscape Recommendation Bar */}
+      {showPortraitPrompt && !editingLayout && (
+        <div className="pointer-events-auto fixed top-3 left-1/2 z-30 flex w-[min(420px,94vw)] -translate-x-1/2 items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-slate-200">
+            <Smartphone className="h-4 w-4 rotate-90 text-amber-400 shrink-0" />
+            <span>Putar ke landskap atau guna skrin penuh untuk kawalan terbaik.</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="rounded-lg bg-amber-400 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
+            >
+              Landskap
+            </button>
+            <button
+              type="button"
+              onClick={onDismissPortraitPrompt}
+              className="rounded-lg border border-white/15 px-2 py-1 text-slate-400 hover:text-white cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top Bar: Replay Cinema Header OR Live Driving Scoreboard */}
+      {!editingLayout && isReplay && (
+        <div className="relative z-20 flex flex-wrap items-start justify-between gap-3 p-3 sm:p-4">
+          <div className="pointer-events-auto rounded-xl border border-amber-400/40 bg-[#0a0d14]/92 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Film className="h-4 w-4 text-amber-400 shrink-0" />
+              <span className="font-display text-sm sm:text-base font-bold text-slate-100">
+                REPLAY SINEMATIK
+              </span>
+              <span className="rounded bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                {telemetry.replay.clipSource === 'best'
+                  ? `Drift Terbaik · ${telemetry.replay.clipPoints.toLocaleString()} mata · ${telemetry.replay.clipPeakAngle}°`
+                  : `Larian Semasa · ${telemetry.replay.clipPeakAngle}°`}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+              <span className="text-slate-200 font-medium">{telemetry.replay.clipCarName}</span>
+              {telemetry.replay.hasBestDrift && telemetry.replay.hasRecentRun && (
+                <div className="ml-1 flex items-center gap-1 rounded-md bg-slate-900 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onStartReplay('best')}
+                    className={`rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                      telemetry.replay.clipSource === 'best'
+                        ? 'bg-amber-400 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Drift Terbaik
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStartReplay('recent')}
+                    className={`rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                      telemetry.replay.clipSource === 'recent'
+                        ? 'bg-amber-400 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Larian Semasa
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Recorded Input & Speed Monitor */}
+          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/10 bg-[#0a0d14]/92 px-3.5 py-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+              <span
+                className={`rounded border px-2 py-0.5 font-mono-tabular ${
+                  Math.abs(telemetry.replay.replaySteer) > 0.08
+                    ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                    : 'border-white/10 bg-slate-900 text-slate-400'
+                }`}
+              >
+                {telemetry.replay.replaySteer > 0.08
+                  ? `◀ ${Math.round(telemetry.replay.replaySteer * 100)}%`
+                  : telemetry.replay.replaySteer < -0.08
+                    ? `${Math.round(-telemetry.replay.replaySteer * 100)}% ▶`
+                    : 'LURUS'}
+              </span>
+              <span
+                className={`rounded border px-2 py-0.5 ${
+                  telemetry.replay.replayThrottle
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                    : 'border-white/10 bg-slate-900 text-slate-500'
+                }`}
+              >
+                GAS
+              </span>
+              <span
+                className={`rounded border px-2 py-0.5 ${
+                  telemetry.replay.replayBrake
+                    ? 'border-red-400/60 bg-red-500/20 text-red-300'
+                    : 'border-white/10 bg-slate-900 text-slate-500'
+                }`}
+              >
+                BREK
+              </span>
+              {telemetry.replay.replayHandbrake && (
+                <span className="rounded border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-amber-300">
+                  HB
+                </span>
+              )}
+            </div>
+
+            <div className="h-6 w-px bg-white/10" />
+
+            <div className="text-right">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono-tabular text-xl font-bold leading-none text-slate-100">
+                  {telemetry.speedKmh}
+                </span>
+                <span className="text-[10px] font-semibold text-slate-400">KM/J</span>
+                <span className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded border border-white/15 bg-slate-900 font-display text-xs font-bold text-amber-400">
+                  {telemetry.gear}
+                </span>
+              </div>
+              <div className="mt-0.5 font-mono-tabular text-[11px] text-amber-300">
+                Sudut {telemetry.slipAngleDeg}°
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!editingLayout && !isReplay && (
+        <div className="relative z-20 flex items-start justify-between gap-3 p-3 sm:p-4">
+          {/* Top-Left: Clean Title & Tabular Telemetry */}
+          <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+            <div className="flex items-baseline gap-2">
+              <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
+                {activeMap.name}
+              </h1>
+              <span className="text-xs font-bold text-amber-400 whitespace-nowrap">
+                {activeSpec.jpName} · 頭文字
+              </span>
+            </div>
+
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400">
+              <span>
+                Skor{' '}
+                <strong className="font-mono-tabular text-slate-100">
+                  {telemetry.totalScore.toLocaleString()}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Rekod{' '}
+                <strong className="font-mono-tabular text-amber-400">
+                  {telemetry.bestScore.toLocaleString()}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              {selectedMap === 'mountain' ? (
+                <>
+                  <span>
+                    Ketinggian{' '}
+                    <strong className="font-mono-tabular text-sky-300">
+                      {telemetry.altitudeMeters}m
+                    </strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Puncak{' '}
+                    <strong className="font-mono-tabular text-slate-100">
+                      {Math.round(telemetry.progressNorm * 100)}%
+                    </strong>
+                  </span>
+                </>
+              ) : (
+                <span>
+                  Pusingan{' '}
+                  <strong className="font-mono-tabular text-slate-100">
+                    {telemetry.lapCount}
+                  </strong>
+                </span>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>
+                Masa{' '}
+                <strong className="font-mono-tabular text-slate-100">
+                  {formatLapTime(telemetry.currentLapTime)}
+                </strong>
+              </span>
+              {telemetry.bestLapTime !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Terbaik{' '}
+                    <strong className="font-mono-tabular text-cyan-400">
+                      {formatLapTime(telemetry.bestLapTime)}
+                    </strong>
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="font-mono-tabular text-emerald-400">
+                  {telemetry.fps}
+                </strong>{' '}
+                FPS
+              </span>
+            </div>
+          </div>
+
+          {/* Top-Center: Live Drift Points / Event Notification */}
+          <div className="flex flex-col items-center gap-2">
+            {telemetry.activeDriftPoints > 0 && (
+              <div className="rounded-xl border-2 border-amber-400/70 bg-[#080d18]/94 px-4 py-2 text-center shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+                <div className="flex items-baseline justify-center gap-2.5">
+                  <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-black tracking-wider text-white">
+                    ドリフト!!
+                  </span>
+                  <span className="font-mono-tabular text-xl sm:text-2xl font-bold text-amber-400">
+                    +{telemetry.activeDriftPoints.toLocaleString()}
+                  </span>
+                  <span className="font-display text-xs sm:text-sm font-bold text-slate-100">
+                    {telemetry.comboMultiplier}x Kombo
+                  </span>
+                  <span className="font-mono-tabular text-xs text-sky-300">
+                    {telemetry.slipAngleDeg}°
+                  </span>
+                </div>
+                <div className="mt-1 h-1.5 w-40 sm:w-48 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-amber-400 transition-[width] duration-75"
+                    style={{
+                      width: `${Math.min(100, (telemetry.slipAngleDeg / 55) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {telemetry.lastEventText && (
+              <div
+                className={`rounded-lg border px-3 py-1 text-xs font-semibold tracking-wide ${
+                  telemetry.lastEventTone === 'red'
+                    ? 'border-red-500/40 bg-[#1a0b0e]/90 text-red-300'
+                    : telemetry.lastEventTone === 'cyan'
+                      ? 'border-cyan-400/40 bg-[#08161f]/90 text-cyan-300'
+                      : 'border-amber-400/40 bg-[#171207]/90 text-amber-300'
+                }`}
+              >
+                {telemetry.lastEventText}
+              </div>
+            )}
+          </div>
+
+          {/* Top-Right: Car Spec (Idle) or Speedometer (Driving) */}
+          {!isPlaying ? (
+            <div className="pointer-events-auto hidden md:block rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-4 py-3 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+              <div className="font-display text-sm font-bold text-slate-100">
+                {activeSpec.name}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-300">
+                {activeSpec.chassis} · {activeSpec.powerLabel} · {activeSpec.weightLabel}
+              </div>
+              <div className="mt-1 text-[11px] font-semibold text-sky-300">
+                Pemandu: Baju Putih · Gaya Anime Cel-Shaded
+              </div>
+              <div className="mt-1 text-[11px] text-slate-400">
+                WASD / Anak Panah Pandu · Space/Shift Drift · P Park · V Replay · C Kamera
+              </div>
+            </div>
+          ) : (
+            <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+              <div className="rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+                <div className="flex items-baseline justify-end gap-2">
+                  <span className="font-mono-tabular text-2xl sm:text-3xl font-bold leading-none text-slate-100">
+                    {telemetry.speedKmh}
+                  </span>
+                  <span className="font-display text-xs font-semibold text-slate-400">
+                    KM/J
+                  </span>
+                  <span
+                    className={`ml-1 inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-md border font-display text-xs sm:text-sm font-bold ${
+                      telemetry.isParked
+                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
+                        : 'border-white/15 bg-slate-900 text-amber-400'
+                    }`}
+                  >
+                    {telemetry.gear}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center justify-end gap-0.5">
+                  {Array.from({ length: rpmSegments }).map((_, idx) => {
+                    const lit = idx < activeSegments;
+                    const isRedline = idx >= rpmSegments - 3;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-1.5 w-1.5 rounded-[1px] ${
+                          lit
+                            ? isRedline
+                              ? 'bg-red-500'
+                              : 'bg-amber-400'
+                            : 'bg-slate-800'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {canShowParkButton && (
+                <button
+                  type="button"
+                  onClick={onToggleParkBrake}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    telemetry.isParked
+                      ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
+                      : 'border-white/15 bg-[#0a0d14]/90 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <ParkingSquare className="h-3.5 w-3.5 text-amber-400" />
+                  <span>{telemetry.isParked ? 'Park Aktif (P)' : 'Handbrake Park (P)'}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Center Start Prompt Banner */}
+      {!isPlaying && !editingLayout && !isReplay && (
+        <div className="pointer-events-none relative z-20 flex flex-col items-center justify-end pb-2">
+          <div className="pointer-events-auto flex flex-col items-center gap-2.5 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-5 py-3.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
+            {/* Two-Map Selector directly visible on Start Card */}
+            <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg bg-slate-900/90 p-1">
+              {TRACK_MAPS.map((m) => {
+                const active = m.id === selectedMap;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onSelectMap(m.id)}
+                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    {m.id === 'mountain' ? (
+                      <Mountain className="h-3.5 w-3.5" />
+                    ) : (
+                      <Route className="h-3.5 w-3.5" />
+                    )}
+                    <span>{m.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs font-medium text-slate-300">
+              {activeMap.description} · {activeMap.jpName}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onStartGame}
+                className="rounded-lg bg-red-600 px-6 py-2 font-display text-sm font-bold tracking-wide text-white transition-colors hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Mula Memandu
+              </button>
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-900 px-4 py-2 font-display text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    <span>Keluar Skrin Penuh</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span>Skrin Penuh Landskap</span>
+                  </>
+                )}
+              </button>
+              {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartReplay(telemetry.replay.hasBestDrift ? 'best' : 'recent')
+                  }
+                  className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 px-4 py-2 font-display text-xs font-semibold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  <span>
+                    {telemetry.replay.hasBestDrift
+                      ? `Replay Terbaik (${telemetry.replay.bestDriftPoints.toLocaleString()})`
+                      : 'Tonton Replay'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Customizable Positioned On-Screen Controls: Steering Wheel, Gas, Brake + Drift / Park */}
+      {isPlaying && showTouchControls && !editingLayout && !isReplay && (
+        <div className="pointer-events-none fixed inset-0 z-10">
+          {/* Steering Wheel */}
+          <div
+            style={{
+              left: `${touchLayout.steering.x}%`,
+              top: `${touchLayout.steering.y}%`,
+              transform: `translate(-50%, -50%) scale(${touchLayout.steering.scale})`,
+            }}
+            className="pointer-events-auto fixed"
+          >
+            <SteeringWheelControl
+              onSteerChange={(analog) =>
+                onTouchInput({
+                  steerAnalog: analog,
+                  left: false,
+                  right: false,
+                })
+              }
+            />
+          </div>
+
+          {/* Gas Pedal */}
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              pedalPointerRef.current.throttle = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore capture failure
+              }
+              setActiveGas(true);
+              onTouchInput({ throttle: true });
+            }}
+            onPointerUp={(e) => releasePedal('throttle', e)}
+            onPointerCancel={(e) => releasePedal('throttle', e)}
+            onLostPointerCapture={(e) => releasePedal('throttle', e)}
+            style={{
+              left: `${touchLayout.throttle.x}%`,
+              top: `${touchLayout.throttle.y}%`,
+              transform: `translate(-50%, -50%) scale(${touchLayout.throttle.scale})`,
+            }}
+            className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-24 w-16 shadow-lg cursor-pointer transition-colors ${
+              activeGas
+                ? 'border-emerald-300 bg-emerald-600/55 text-white ring-2 ring-emerald-400/70'
+                : 'border-emerald-400/55 bg-[#091912]/92 text-emerald-200'
+            }`}
+          >
+            <div className="flex w-full flex-col gap-1 opacity-65">
+              <span className="h-0.5 w-full rounded bg-emerald-300" />
+              <span className="h-0.5 w-full rounded bg-emerald-300" />
+              <span className="h-0.5 w-full rounded bg-emerald-300" />
+            </div>
+            <span className="tracking-wider">GAS</span>
+          </button>
+
+          {/* Brake Pedal */}
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              pedalPointerRef.current.brake = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore capture failure
+              }
+              setActiveBrake(true);
+              onTouchInput({ brake: true });
+            }}
+            onPointerUp={(e) => releasePedal('brake', e)}
+            onPointerCancel={(e) => releasePedal('brake', e)}
+            onLostPointerCapture={(e) => releasePedal('brake', e)}
+            style={{
+              left: `${touchLayout.brake.x}%`,
+              top: `${touchLayout.brake.y}%`,
+              transform: `translate(-50%, -50%) scale(${touchLayout.brake.scale})`,
+            }}
+            className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-18 w-16 shadow-lg cursor-pointer transition-colors ${
+              activeBrake
+                ? 'border-red-300 bg-red-600/55 text-white ring-2 ring-red-400/70'
+                : 'border-red-400/55 bg-[#1a0a0d]/92 text-red-200'
+            }`}
+          >
+            <div className="flex w-full flex-col gap-1 opacity-65">
+              <span className="h-0.5 w-full rounded bg-red-300" />
+              <span className="h-0.5 w-full rounded bg-red-300" />
+            </div>
+            <span className="tracking-wider">BREK</span>
+          </button>
+
+          {/* Dual-Mode Drift E-Brake (while moving) / Handbrake Park (when stopped) */}
+          {canShowParkButton ? (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDrift(false);
+                onTouchInput({ handbrake: false });
+                onToggleParkBrake();
+              }}
+              style={{
+                left: `${touchLayout.handbrake.x}%`,
+                top: `${touchLayout.handbrake.y}%`,
+                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale})`,
+              }}
+              className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-3.5 py-2 font-display shadow-lg cursor-pointer transition-colors ${
+                telemetry.isParked
+                  ? 'border-amber-300 bg-amber-500/40 text-white ring-2 ring-amber-400/60'
+                  : 'border-amber-400/60 bg-[#191408]/92 text-amber-300 active:bg-amber-900/60'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-xs font-bold">
+                <ParkingSquare className="h-4 w-4" />
+                <span>{telemetry.isParked ? 'PARK (P)' : 'HANDBRAKE'}</span>
+              </div>
+              <span className="text-[9px] font-medium tracking-wide opacity-85">
+                {telemetry.isParked ? 'TEKAN LEPAS' : 'TEKAN PARK'}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                pedalPointerRef.current.handbrake = e.pointerId;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore capture failure
+                }
+                setActiveDrift(true);
+                onTouchInput({ handbrake: true });
+              }}
+              onPointerUp={(e) => releasePedal('handbrake', e)}
+              onPointerCancel={(e) => releasePedal('handbrake', e)}
+              onLostPointerCapture={(e) => releasePedal('handbrake', e)}
+              style={{
+                left: `${touchLayout.handbrake.x}%`,
+                top: `${touchLayout.handbrake.y}%`,
+                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale})`,
+              }}
+              className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-4 py-2 font-display shadow-lg cursor-pointer transition-colors ${
+                activeDrift
+                  ? 'border-amber-200 bg-amber-500/60 text-white ring-2 ring-amber-300/80'
+                  : 'border-amber-400/70 bg-[#1a1306]/92 text-amber-300'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-xs font-black tracking-wide">
+                <Zap className="h-4 w-4" />
+                <span>DRIFT</span>
+              </div>
+              <span className="text-[9px] font-semibold tracking-wider opacity-85">
+                TAHAN E-BRAKE
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Cinematic Replay Playback Control Dock */}
+      {!editingLayout && isReplay && (
+        <div className="pointer-events-none relative z-20 flex flex-col items-center pb-3 px-3">
+          <div className="pointer-events-auto flex w-[min(920px,96vw)] flex-col gap-2.5 rounded-xl border border-amber-400/35 bg-[#0a0d14]/94 p-3 text-xs">
+            {/* Scrubber Row */}
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={onToggleReplayPause}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer shrink-0"
+                aria-label={telemetry.replay.paused ? 'Mainkan Replay' : 'Jeda Replay'}
+              >
+                {telemetry.replay.paused ? (
+                  <Play className="h-4 w-4 fill-current" />
+                ) : (
+                  <Pause className="h-4 w-4 fill-current" />
+                )}
+              </button>
+
+              <span className="font-mono-tabular w-12 text-right text-slate-200 shrink-0">
+                {formatLapTime(telemetry.replay.currentTime)}
+              </span>
+
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0.1, telemetry.replay.duration)}
+                step={0.05}
+                value={telemetry.replay.currentTime}
+                onChange={(e) => onSeekReplay(parseFloat(e.target.value))}
+                className="h-1.5 flex-1 cursor-pointer accent-amber-400"
+              />
+
+              <span className="font-mono-tabular w-12 text-slate-400 shrink-0">
+                {formatLapTime(telemetry.replay.duration)}
+              </span>
+
+              <div className="flex items-center gap-1 rounded-lg bg-slate-900 p-0.5 shrink-0">
+                {([0.5, 1, 1.5] as const).map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => onSelectReplaySpeed(spd)}
+                    className={`rounded px-2 py-1 font-mono-tabular text-[11px] font-semibold cursor-pointer ${
+                      telemetry.replay.speed === spd
+                        ? 'bg-slate-100 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Camera Angles + Exit Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <Camera className="mr-1 h-3.5 w-3.5 text-amber-400 shrink-0" />
+                {(
+                  [
+                    { id: 'auto', label: 'Sinematik Auto' },
+                    { id: 'trackside', label: 'Tepi Litar' },
+                    { id: 'lowWheel', label: 'Sudut Tayar' },
+                    { id: 'drone', label: 'Drone Drift' },
+                    { id: 'heli', label: 'Helikopter' },
+                  ] as Array<{ id: ReplayCameraMode; label: string }>
+                ).map((cam) => (
+                  <button
+                    key={cam.id}
+                    type="button"
+                    onClick={() => onSelectReplayCamera(cam.id)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                      telemetry.replay.cameraMode === cam.id
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {cam.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="flex items-center justify-center rounded-lg border border-white/10 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
+                  aria-label={muted ? 'Buka Bunyi' : 'Bisukan Bunyi'}
+                >
+                  {muted ? (
+                    <VolumeX className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-emerald-400" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onStopReplay}
+                  className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-1.5 font-display text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Tamat Replay</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Unified Bottom Control Dock */}
+      {!editingLayout && !isReplay && (
+        <div className="pointer-events-none relative z-20 flex flex-col items-center pb-3 px-3">
+          <div
+            className={`pointer-events-auto flex flex-col items-center transition-transform duration-200 ease-out ${
+              dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
+            }`}
+          >
+            {/* Settings Drawer directly anchored above bottom dock */}
+            {settingsOpen && !dockCollapsed && (
+              <div className="mb-2 max-h-[65dvh] w-[min(680px,95vw)] overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/95 p-4 text-xs text-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                  <span className="font-display text-sm font-bold text-slate-100">
+                    Tetapan Stereng, Tombol Skrin, Grafik & FPS
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono-tabular text-slate-400">
+                      Semasa:{' '}
+                      <strong className="text-emerald-400">{telemetry.fps} FPS</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({
+                          steerSensitivityLeft: 1.0,
+                          steerSensitivityRight: 1.0,
+                          graphicsQuality: 'medium',
+                          fpsLimit: 60,
+                        });
+                        onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.classic));
+                      }}
+                      className="rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+                    >
+                      Set Semula Semua
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {/* Column 1: Steering Left & Right Sensitivity + Touch Layout Customizer */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-200">
+                        Sensitiviti Stereng Kiri & Kanan
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextLink = !linkSteering;
+                          setLinkSteering(nextLink);
+                          if (nextLink) {
+                            onUpdateSettings({
+                              ...settings,
+                              steerSensitivityRight: settings.steerSensitivityLeft,
+                            });
+                          }
+                        }}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                          linkSteering
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'border border-white/15 bg-slate-900 text-slate-300'
+                        }`}
+                      >
+                        {linkSteering ? 'Segerak: Ya' : 'Segerak: Bebas'}
+                      </button>
+                    </div>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-[11px] text-slate-400">
+                        <span>Sensitiviti Kiri (A / ◀)</span>
+                        <span className="font-mono-tabular text-slate-100">
+                          {settings.steerSensitivityLeft.toFixed(2)}x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={1.8}
+                        step={0.05}
+                        value={settings.steerSensitivityLeft}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value);
+                          onUpdateSettings({
+                            ...settings,
+                            steerSensitivityLeft: val,
+                            steerSensitivityRight: linkSteering
+                              ? val
+                              : settings.steerSensitivityRight,
+                          });
+                        }}
+                        className="h-1.5 w-full cursor-pointer accent-amber-400"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <div className="flex justify-between text-[11px] text-slate-400">
+                        <span>Sensitiviti Kanan (D / ▶)</span>
+                        <span className="font-mono-tabular text-slate-100">
+                          {settings.steerSensitivityRight.toFixed(2)}x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={1.8}
+                        step={0.05}
+                        value={settings.steerSensitivityRight}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value);
+                          onUpdateSettings({
+                            ...settings,
+                            steerSensitivityRight: val,
+                            steerSensitivityLeft: linkSteering
+                              ? val
+                              : settings.steerSensitivityLeft,
+                          });
+                        }}
+                        className="h-1.5 w-full cursor-pointer accent-amber-400"
+                      />
+                    </label>
+
+                    {/* Touch Button Layout Controls */}
+                    <div className="border-t border-white/10 pt-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-200">
+                          Susun Atur Tombol Skrin
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onToggleTouch}
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium cursor-pointer ${
+                            showTouchControls
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'
+                              : 'border border-white/15 bg-slate-900 text-slate-400'
+                          }`}
+                        >
+                          {showTouchControls ? 'Tombol: Aktif' : 'Tombol: Tutup'}
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={onEnterLayoutEditor}
+                          className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                        >
+                          <Move className="h-3.5 w-3.5" />
+                          <span>Susun Tombol di Skrin</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateTouchLayout(
+                              structuredClone(TOUCH_LAYOUT_PRESETS.classic),
+                            )
+                          }
+                          className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
+                        >
+                          Klasik
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateTouchLayout(
+                              structuredClone(TOUCH_LAYOUT_PRESETS.lefthanded),
+                            )
+                          }
+                          className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
+                        >
+                          Kidal
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Column 2: Graphics Quality, FPS Limit & Fullscreen Landscape */}
+                  <div className="flex flex-col gap-3">
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="font-semibold text-slate-200">Kualiti Grafik</span>
+                        <span className="text-[11px] text-slate-400">
+                          {settings.graphicsQuality === 'low'
+                            ? 'Tiada bayang · Resolusi ringan'
+                            : settings.graphicsQuality === 'medium'
+                              ? 'Bayang 1024p · Seimbang'
+                              : 'Bayang 2048p · Penuh'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1">
+                        {(
+                          [
+                            { id: 'low', label: 'Rendah' },
+                            { id: 'medium', label: 'Sederhana' },
+                            { id: 'high', label: 'Tinggi' },
+                          ] as Array<{ id: GraphicsQuality; label: string }>
+                        ).map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ ...settings, graphicsQuality: g.id })
+                            }
+                            className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                              settings.graphicsQuality === g.id
+                                ? 'bg-slate-100 font-semibold text-slate-950'
+                                : 'text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {g.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="font-semibold text-slate-200">Had FPS</span>
+                        <span className="text-[11px] text-slate-400">
+                          Elak tersekat & haba GPU
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-900 p-1">
+                        {(
+                          [
+                            { val: 30, label: '30' },
+                            { val: 60, label: '60' },
+                            { val: 120, label: '120' },
+                            { val: 0, label: 'Maks' },
+                          ] as Array<{ val: FpsLimit; label: string }>
+                        ).map((f) => (
+                          <button
+                            key={f.val}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({ ...settings, fpsLimit: f.val })
+                            }
+                            className={`rounded-md py-1.5 font-mono-tabular text-xs font-medium transition-colors cursor-pointer ${
+                              settings.fpsLimit === f.val
+                                ? 'bg-amber-400 font-semibold text-slate-950'
+                                : 'text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-white/10 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={onToggleFullscreen}
+                        className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-slate-900 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800 cursor-pointer"
+                      >
+                        {isFullscreen ? (
+                          <>
+                            <Minimize2 className="h-3.5 w-3.5 text-amber-400" />
+                            <span>Keluar Mod Skrin Penuh</span>
+                          </>
+                        ) : (
+                          <>
+                            <Maximize2 className="h-3.5 w-3.5 text-amber-400" />
+                            <span>Aktifkan Skrin Penuh Landskap (F)</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Collapse/Expand Drawer Handle */}
+            <button
+              type="button"
+              onClick={onToggleDock}
+              className="flex items-center gap-1.5 rounded-t-lg border border-b-0 border-white/12 bg-[#0a0d14]/92 px-3.5 py-1 text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
+            >
+              {dockCollapsed ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  <span>Papar Kawalan (H)</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  <span>Sembunyi Kawalan (H)</span>
+                </>
+              )}
+            </button>
+
+            {/* Main Dock Bar */}
+            <div className="flex max-w-[min(1140px,96vw)] flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2.5 py-2">
+              {/* Two-Map Selection Segmented Buttons */}
+              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+                {TRACK_MAPS.map((m) => {
+                  const active = m.id === selectedMap;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onSelectMap(m.id)}
+                      className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {m.id === 'mountain' ? (
+                        <Mountain className="h-3.5 w-3.5" />
+                      ) : (
+                        <Route className="h-3.5 w-3.5" />
+                      )}
+                      <span>{m.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="hidden h-5 w-px bg-white/10 sm:block" />
+
+              {/* Car Selection Segmented Buttons */}
+              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+                {JAPANESE_CARS.map((car) => {
+                  const active = car.id === selectedCar;
+                  return (
+                    <button
+                      key={car.id}
+                      type="button"
+                      onClick={() => onSelectCar(car.id)}
+                      className={`rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-slate-100 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {car.id === 'ae86'
+                        ? 'AE86'
+                        : car.id === 's15'
+                          ? 'Silvia S15'
+                          : car.id === 'fd3s'
+                            ? 'RX-7'
+                            : 'GT-R R34'}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="hidden h-5 w-px bg-white/10 sm:block" />
+
+              {/* Camera Preset Selector */}
+              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+                <Camera className="ml-1 mr-0.5 h-3.5 w-3.5 text-slate-400 shrink-0" />
+                {(
+                  [
+                    { id: 'chase', label: 'Kejar' },
+                    { id: 'drift', label: 'Drift' },
+                    { id: 'hood', label: 'Bonet' },
+                  ] as const
+                ).map((cam) => (
+                  <button
+                    key={cam.id}
+                    type="button"
+                    onClick={() => onSelectCamera(cam.id)}
+                    className={`rounded-md px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      cameraMode === cam.id
+                        ? 'bg-amber-400 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    {cam.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="hidden h-5 w-px bg-white/10 sm:block" />
+
+              {/* Atmosphere, Settings, Audio, Touch, Fullscreen & Reset */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onToggleAtmosphere}
+                  className="flex items-center gap-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Tukar Suasana"
+                >
+                  {atmosphere === 'night' ? (
+                    <>
+                      <Moon className="h-3.5 w-3.5 text-indigo-300" />
+                      <span>Malam</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sun className="h-3.5 w-3.5 text-pink-300" />
+                      <span>Sakura</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleSettings}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    settingsOpen
+                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  title="Tetapan Stereng, Tombol Skrin, Grafik & FPS"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Tetapan</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  className={`flex items-center justify-center rounded-lg border p-1.5 cursor-pointer ${
+                    isFullscreen
+                      ? 'border-amber-400/50 bg-amber-400/15 text-amber-300'
+                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  aria-label="Skrin Penuh Landskap"
+                  title="Skrin Penuh Landskap (F)"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-4 w-4" />
+                  ) : (
+                    <Maximize2 className="h-4 w-4" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="flex items-center justify-center rounded-lg border border-white/10 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
+                  aria-label={muted ? 'Buka Bunyi' : 'Bisukan Bunyi'}
+                  title={muted ? 'Buka Bunyi' : 'Bisukan Bunyi'}
+                >
+                  {muted ? (
+                    <VolumeX className="h-4 w-4 text-slate-400" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-emerald-400" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleTouch}
+                  className={`flex items-center justify-center rounded-lg border p-1.5 cursor-pointer ${
+                    showTouchControls
+                      ? 'border-amber-400/50 bg-amber-400/15 text-amber-300'
+                      : 'border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                  aria-label="Kawalan Sentuh"
+                  title="Kawalan Sentuh"
+                >
+                  <Gamepad2 className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartReplay(telemetry.replay.hasBestDrift ? 'best' : 'recent')
+                  }
+                  disabled={!telemetry.replay.hasBestDrift && !telemetry.replay.hasRecentRun}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                    telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun
+                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 cursor-pointer'
+                      : 'border-white/10 bg-slate-900/60 text-slate-500 cursor-not-allowed'
+                  }`}
+                  title="Tonton Replay Drift Sinematik"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  <span>
+                    {telemetry.replay.hasBestDrift
+                      ? `Replay (${telemetry.replay.bestDriftPoints.toLocaleString()})`
+                      : 'Replay'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onResetCar}
+                  className="flex items-center gap-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Reset Kereta (R)"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

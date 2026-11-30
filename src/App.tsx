@@ -1,0 +1,407 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DriftGameEngine } from './engine/DriftGameEngine';
+import { GameHud } from './components/GameHud';
+import {
+  AtmosphereMode,
+  CameraMode,
+  CarId,
+  ControlInputs,
+  DEFAULT_GAME_SETTINGS,
+  GameSettings,
+  HudTelemetry,
+  ReplayCameraMode,
+  ReplayClipSource,
+  TOUCH_LAYOUT_PRESETS,
+  TouchLayoutMap,
+  TrackMapId,
+} from './types/game';
+
+const SETTINGS_STORAGE_KEY = 'touge_drift_settings_v1';
+const TOUCH_LAYOUT_STORAGE_KEY = 'touge_drift_touch_layout_v3';
+
+const INITIAL_TELEMETRY: HudTelemetry = {
+  speedKmh: 0,
+  rpmRatio: 0.16,
+  gear: 'N',
+  slipAngleDeg: 0,
+  isDrifting: false,
+  isParked: false,
+  activeDriftPoints: 0,
+  comboMultiplier: 1,
+  totalScore: 0,
+  bestScore: 0,
+  lapCount: 1,
+  currentLapTime: 0,
+  bestLapTime: null,
+  lastEventText: null,
+  lastEventTone: null,
+  progressNorm: 0,
+  altitudeMeters: 0,
+  fps: 60,
+  replay: {
+    active: false,
+    paused: false,
+    speed: 1,
+    currentTime: 0,
+    duration: 0,
+    cameraMode: 'auto',
+    clipSource: 'best',
+    clipPoints: 0,
+    clipPeakAngle: 0,
+    clipCarName: 'Sprinter Trueno AE86',
+    hasBestDrift: false,
+    bestDriftPoints: 0,
+    hasRecentRun: false,
+    recentDuration: 0,
+    replaySteer: 0,
+    replayThrottle: false,
+    replayBrake: false,
+    replayHandbrake: false,
+  },
+};
+
+function loadSavedSettings(): GameSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_GAME_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return {
+      steerSensitivityLeft:
+        typeof parsed.steerSensitivityLeft === 'number'
+          ? parsed.steerSensitivityLeft
+          : DEFAULT_GAME_SETTINGS.steerSensitivityLeft,
+      steerSensitivityRight:
+        typeof parsed.steerSensitivityRight === 'number'
+          ? parsed.steerSensitivityRight
+          : DEFAULT_GAME_SETTINGS.steerSensitivityRight,
+      graphicsQuality:
+        parsed.graphicsQuality === 'low' ||
+        parsed.graphicsQuality === 'medium' ||
+        parsed.graphicsQuality === 'high'
+          ? parsed.graphicsQuality
+          : DEFAULT_GAME_SETTINGS.graphicsQuality,
+      fpsLimit:
+        parsed.fpsLimit === 30 ||
+        parsed.fpsLimit === 60 ||
+        parsed.fpsLimit === 120 ||
+        parsed.fpsLimit === 0
+          ? parsed.fpsLimit
+          : DEFAULT_GAME_SETTINGS.fpsLimit,
+    };
+  } catch {
+    return { ...DEFAULT_GAME_SETTINGS };
+  }
+}
+
+function loadSavedTouchLayout(): TouchLayoutMap {
+  try {
+    const raw = localStorage.getItem(TOUCH_LAYOUT_STORAGE_KEY);
+    if (!raw) return structuredClone(TOUCH_LAYOUT_PRESETS.classic);
+    const parsed = JSON.parse(raw) as Partial<TouchLayoutMap>;
+    const base = structuredClone(TOUCH_LAYOUT_PRESETS.classic);
+    for (const key of Object.keys(base) as Array<keyof TouchLayoutMap>) {
+      const item = parsed[key];
+      if (
+        item &&
+        typeof item.x === 'number' &&
+        typeof item.y === 'number' &&
+        typeof item.scale === 'number'
+      ) {
+        base[key] = {
+          x: Math.min(95, Math.max(5, item.x)),
+          y: Math.min(94, Math.max(15, item.y)),
+          scale: Math.min(1.5, Math.max(0.75, item.scale)),
+        };
+      }
+    }
+    return base;
+  } catch {
+    return structuredClone(TOUCH_LAYOUT_PRESETS.classic);
+  }
+}
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<DriftGameEngine | null>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [selectedMap, setSelectedMap] = useState<TrackMapId>('circuit');
+  const [selectedCar, setSelectedCar] = useState<CarId>('ae86');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
+  const [atmosphere, setAtmosphere] = useState<AtmosphereMode>('night');
+  const [muted, setMuted] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingLayout, setEditingLayout] = useState(false);
+  const [settings, setSettings] = useState<GameSettings>(loadSavedSettings);
+  const [touchLayout, setTouchLayout] = useState<TouchLayoutMap>(loadSavedTouchLayout);
+  const [showTouchControls, setShowTouchControls] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
+  const [portraitDismissed, setPortraitDismissed] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const [telemetry, setTelemetry] = useState<HudTelemetry>(INITIAL_TELEMETRY);
+
+  useEffect(() => {
+    const mount = canvasMountRef.current;
+    if (!mount) return;
+
+    const engine = new DriftGameEngine(
+      mount,
+      (nextTelemetry) => setTelemetry(nextTelemetry),
+      (lost) => setContextLost(lost),
+    );
+    engine.updateSettings(loadSavedSettings());
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Track Fullscreen & Portrait orientation state
+  useEffect(() => {
+    const updateOrientation = () => {
+      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 820;
+      setIsPortraitMobile(portrait);
+    };
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+
+    updateOrientation();
+    window.addEventListener('resize', updateOrientation);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        const orientation = screen.orientation as unknown as {
+          lock?: (mode: string) => Promise<void>;
+        };
+        if (orientation?.lock) {
+          await orientation.lock('landscape').catch(() => {});
+        }
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial in restricted iframes
+    }
+  }, []);
+
+  // Global keyboard shortcuts: Camera (C), Reset (R), Hide Dock (H), Mute (M), Fullscreen (F), Park (P), Replay (V)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.code === 'KeyC') {
+        setCameraMode((prev) => {
+          const next: CameraMode =
+            prev === 'chase' ? 'drift' : prev === 'drift' ? 'hood' : 'chase';
+          engineRef.current?.setCameraMode(next);
+          return next;
+        });
+      } else if (e.code === 'KeyR') {
+        engineRef.current?.resetCarToTrack();
+      } else if (e.code === 'KeyH') {
+        setDockCollapsed((prev) => !prev);
+      } else if (e.code === 'KeyM') {
+        setMuted((prev) => {
+          const next = !prev;
+          engineRef.current?.setMuted(next);
+          return next;
+        });
+      } else if (e.code === 'KeyF') {
+        void handleToggleFullscreen();
+      } else if (e.code === 'KeyP') {
+        engineRef.current?.toggleParkBrake();
+      } else if (e.code === 'KeyV') {
+        if (telemetry.replay.active) {
+          engineRef.current?.stopReplay();
+        } else {
+          setSettingsOpen(false);
+          setEditingLayout(false);
+          engineRef.current?.startReplay(telemetry.replay.hasBestDrift ? 'best' : 'recent');
+        }
+      } else if (e.code === 'Escape') {
+        setSettingsOpen(false);
+        setEditingLayout(false);
+        engineRef.current?.stopReplay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleToggleFullscreen, telemetry.replay.active, telemetry.replay.hasBestDrift]);
+
+  const handleStartGame = useCallback(() => {
+    setIsPlaying(true);
+    setSettingsOpen(false);
+    setEditingLayout(false);
+    engineRef.current?.setPlaying(true);
+  }, []);
+
+  const handleSelectCar = useCallback((id: CarId) => {
+    setSelectedCar(id);
+    engineRef.current?.selectCar(id);
+  }, []);
+
+  const handleSelectMap = useCallback((mapId: TrackMapId) => {
+    setSelectedMap(mapId);
+    engineRef.current?.selectMap(mapId);
+  }, []);
+
+  const handleSelectCamera = useCallback((mode: CameraMode) => {
+    setCameraMode(mode);
+    engineRef.current?.setCameraMode(mode);
+  }, []);
+
+  const handleToggleAtmosphere = useCallback(() => {
+    setAtmosphere((prev) => {
+      const next: AtmosphereMode = prev === 'night' ? 'sakura' : 'night';
+      engineRef.current?.setAtmosphere(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      engineRef.current?.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetCar = useCallback(() => {
+    engineRef.current?.resetCarToTrack();
+  }, []);
+
+  const handleUpdateSettings = useCallback((next: GameSettings) => {
+    setSettings(next);
+    engineRef.current?.updateSettings(next);
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleUpdateTouchLayout = useCallback((next: TouchLayoutMap) => {
+    setTouchLayout(next);
+    try {
+      localStorage.setItem(TOUCH_LAYOUT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleEnterLayoutEditor = useCallback(() => {
+    setShowTouchControls(true);
+    setSettingsOpen(false);
+    setEditingLayout(true);
+    engineRef.current?.setTouchInputs({
+      throttle: false,
+      brake: false,
+      handbrake: false,
+      steerAnalog: undefined,
+    });
+  }, []);
+
+  const handleTouchInput = useCallback((inputs: Partial<ControlInputs>) => {
+    engineRef.current?.setTouchInputs(inputs);
+  }, []);
+
+  const handleToggleParkBrake = useCallback(() => {
+    engineRef.current?.toggleParkBrake();
+  }, []);
+
+  const handleStartReplay = useCallback((source: ReplayClipSource) => {
+    setSettingsOpen(false);
+    setEditingLayout(false);
+    engineRef.current?.startReplay(source);
+  }, []);
+
+  const handleStopReplay = useCallback(() => {
+    engineRef.current?.stopReplay();
+  }, []);
+
+  const handleToggleReplayPause = useCallback(() => {
+    engineRef.current?.setReplayPaused(!telemetry.replay.paused);
+  }, [telemetry.replay.paused]);
+
+  const handleSelectReplaySpeed = useCallback((speed: 0.5 | 1 | 1.5) => {
+    engineRef.current?.setReplaySpeed(speed);
+  }, []);
+
+  const handleSeekReplay = useCallback((timeSec: number) => {
+    engineRef.current?.seekReplay(timeSec);
+  }, []);
+
+  const handleSelectReplayCamera = useCallback((mode: ReplayCameraMode) => {
+    engineRef.current?.setReplayCameraMode(mode);
+  }, []);
+
+  return (
+    <main className="relative h-dvh w-screen overflow-hidden bg-[#080a0f]">
+      {/* Dedicated isolated WebGL canvas mount */}
+      <div
+        ref={canvasMountRef}
+        className="absolute inset-0 h-full w-full"
+        aria-label="Paparan 3D Permainan Drift Kereta Jepun"
+      />
+
+      {/* Semantic HUD Overlay */}
+      <GameHud
+        isPlaying={isPlaying}
+        selectedMap={selectedMap}
+        selectedCar={selectedCar}
+        cameraMode={cameraMode}
+        atmosphere={atmosphere}
+        muted={muted}
+        dockCollapsed={dockCollapsed}
+        settingsOpen={settingsOpen}
+        editingLayout={editingLayout}
+        showTouchControls={showTouchControls}
+        isFullscreen={isFullscreen}
+        showPortraitPrompt={isPortraitMobile && !portraitDismissed}
+        contextLost={contextLost}
+        settings={settings}
+        touchLayout={touchLayout}
+        telemetry={telemetry}
+        onStartGame={handleStartGame}
+        onSelectMap={handleSelectMap}
+        onSelectCar={handleSelectCar}
+        onSelectCamera={handleSelectCamera}
+        onToggleAtmosphere={handleToggleAtmosphere}
+        onToggleMute={handleToggleMute}
+        onToggleDock={() => setDockCollapsed((v) => !v)}
+        onToggleSettings={() => setSettingsOpen((v) => !v)}
+        onToggleTouch={() => setShowTouchControls((v) => !v)}
+        onToggleFullscreen={() => void handleToggleFullscreen()}
+        onDismissPortraitPrompt={() => setPortraitDismissed(true)}
+        onEnterLayoutEditor={handleEnterLayoutEditor}
+        onExitLayoutEditor={() => setEditingLayout(false)}
+        onResetCar={handleResetCar}
+        onUpdateSettings={handleUpdateSettings}
+        onUpdateTouchLayout={handleUpdateTouchLayout}
+        onTouchInput={handleTouchInput}
+        onToggleParkBrake={handleToggleParkBrake}
+        onStartReplay={handleStartReplay}
+        onStopReplay={handleStopReplay}
+        onToggleReplayPause={handleToggleReplayPause}
+        onSelectReplaySpeed={handleSelectReplaySpeed}
+        onSeekReplay={handleSeekReplay}
+        onSelectReplayCamera={handleSelectReplayCamera}
+      />
+    </main>
+  );
+}

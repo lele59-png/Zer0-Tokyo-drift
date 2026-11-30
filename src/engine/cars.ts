@@ -1,0 +1,605 @@
+import * as THREE from 'three';
+import { CarSpec } from '../types/game';
+import { ProceduralTextures } from './textures';
+import { attachAnimeOutline } from './animeToon';
+import { AnimeDriverRig, buildAnimeDriver } from './driver';
+
+export interface CarModelRig {
+  root: THREE.Group;
+  chassisGroup: THREE.Group;
+  frontWheelSteerPivots: [THREE.Group, THREE.Group]; // [FL, FR]
+  wheelSpinMeshes: THREE.Group[]; // [FL, FR, RL, RR]
+  brakeLightMaterial: THREE.MeshToonMaterial;
+  headlightMaterial: THREE.MeshToonMaterial;
+  exhaustFlame: THREE.Mesh;
+  driver: AnimeDriverRig;
+  dispose: () => void;
+}
+
+function makeExtrudedProfile(
+  points: Array<[number, number]>,
+  width: number,
+  bevelSize = 0.04,
+): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) {
+    shape.lineTo(points[i][0], points[i][1]);
+  }
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    steps: 1,
+    depth: width,
+    bevelEnabled: true,
+    bevelThickness: bevelSize,
+    bevelSize,
+    bevelSegments: 3,
+  });
+  geo.translate(0, 0, -width / 2);
+  geo.rotateY(-Math.PI / 2); // +X becomes +Z (front), -X becomes -Z (rear)
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export function buildJapaneseCar(
+  spec: CarSpec,
+  textures: ProceduralTextures,
+  isSoftwareGl: boolean,
+): CarModelRig {
+  const disposables: Array<{ dispose: () => void }> = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const root = new THREE.Group();
+  const chassisGroup = new THREE.Group();
+  root.add(chassisGroup);
+
+  // Anime Cel-Shaded Materials (4-band toon gradient + crisp ink outlines)
+  const paintMat = track(
+    new THREE.MeshToonMaterial({
+      color: spec.primaryColor,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const trimMat = track(
+    new THREE.MeshToonMaterial({
+      color: spec.secondaryColor,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const carbonMat = track(
+    new THREE.MeshToonMaterial({
+      map: textures.carbonMap,
+      color: 0x3b4252,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const glassMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0x163252,
+      gradientMap: textures.toonGradientMap,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.56 : 0.44,
+      depthWrite: false,
+    }),
+  );
+
+  const chromeMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xe2e8f0,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const darkMetalMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0x141821,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const tireMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0x1a1e26,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const rimMat = track(
+    new THREE.MeshToonMaterial({
+      color: spec.rimColor,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const caliperMat = track(
+    new THREE.MeshToonMaterial({
+      color: spec.caliperColor,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const brakeLightMaterial = track(
+    new THREE.MeshToonMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.5,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const amberTurnMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.65,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const headlightMaterial = track(
+    new THREE.MeshToonMaterial({
+      color: 0xfefce8,
+      emissive: 0xfef08a,
+      emissiveIntensity: 2.4,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const plateMat = track(
+    new THREE.MeshToonMaterial({
+      map: textures.plateMap,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const intercoolerMat = track(
+    new THREE.MeshToonMaterial({
+      map: textures.intercoolerMap,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  // Sculpted silhouettes per iconic JDM model (raised slightly above wheel center so tires never clip body)
+  let bodyProfile: Array<[number, number]>;
+  let cabinProfile: Array<[number, number]>;
+  const bodyWidth = spec.id === 'r34' ? 1.72 : 1.66;
+
+  if (spec.id === 'ae86') {
+    bodyProfile = [
+      [-2.04, 0.32],
+      [-2.07, 0.72],
+      [-1.35, 0.78],
+      [-0.25, 0.82],
+      [0.82, 0.80],
+      [1.96, 0.64],
+      [2.04, 0.44],
+      [1.95, 0.28],
+      [-1.92, 0.28],
+    ];
+    cabinProfile = [
+      [-1.74, 0.75],
+      [-0.95, 1.24],
+      [0.26, 1.25],
+      [0.84, 0.78],
+    ];
+  } else if (spec.id === 'fd3s') {
+    bodyProfile = [
+      [-2.08, 0.30],
+      [-2.11, 0.72],
+      [-1.40, 0.78],
+      [-0.35, 0.77],
+      [0.82, 0.75],
+      [2.04, 0.56],
+      [2.11, 0.36],
+      [1.98, 0.26],
+      [-1.98, 0.26],
+    ];
+    cabinProfile = [
+      [-1.52, 0.75],
+      [-0.75, 1.18],
+      [0.22, 1.18],
+      [0.84, 0.74],
+    ];
+  } else if (spec.id === 's15') {
+    bodyProfile = [
+      [-2.14, 0.30],
+      [-2.11, 0.78],
+      [-1.45, 0.82],
+      [-0.25, 0.82],
+      [0.85, 0.79],
+      [2.07, 0.62],
+      [2.13, 0.38],
+      [2.00, 0.27],
+      [-2.00, 0.27],
+    ];
+    cabinProfile = [
+      [-1.30, 0.80],
+      [-0.78, 1.23],
+      [0.20, 1.23],
+      [0.83, 0.78],
+    ];
+  } else {
+    bodyProfile = [
+      [-2.20, 0.30],
+      [-2.18, 0.84],
+      [-1.52, 0.87],
+      [-0.28, 0.86],
+      [0.86, 0.84],
+      [2.13, 0.68],
+      [2.19, 0.38],
+      [2.05, 0.27],
+      [-2.05, 0.27],
+    ];
+    cabinProfile = [
+      [-1.34, 0.84],
+      [-0.82, 1.29],
+      [0.22, 1.29],
+      [0.85, 0.82],
+    ];
+  }
+
+  // Part 1: Main Sculpted Body (slightly narrower than outer wheel face for clean stance)
+  const bodyGeo = track(makeExtrudedProfile(bodyProfile, bodyWidth - 0.12, 0.05));
+  const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
+  bodyMesh.castShadow = !isSoftwareGl;
+  bodyMesh.receiveShadow = true;
+  attachAnimeOutline(bodyMesh, 0.022, disposables);
+  chassisGroup.add(bodyMesh);
+
+  // Part 2: Side Skirts strictly BETWEEN front & rear wheels (zero wheel clipping!)
+  const sideSkirtGeo = track(new THREE.BoxGeometry(bodyWidth + 0.06, 0.14, 1.84));
+  const sideSkirt = new THREE.Mesh(sideSkirtGeo, trimMat);
+  sideSkirt.position.set(0, 0.27, 0.01);
+  sideSkirt.castShadow = !isSoftwareGl;
+  attachAnimeOutline(sideSkirt, 0.015, disposables);
+  chassisGroup.add(sideSkirt);
+
+  // Front & Rear Bumper Lower Valances
+  const frontBumperGeo = track(new THREE.BoxGeometry(bodyWidth + 0.06, 0.15, 0.34));
+  const frontBumper = new THREE.Mesh(frontBumperGeo, trimMat);
+  frontBumper.position.set(0, 0.27, 1.92);
+  attachAnimeOutline(frontBumper, 0.015, disposables);
+  chassisGroup.add(frontBumper);
+
+  const rearBumperGeo = track(new THREE.BoxGeometry(bodyWidth + 0.06, 0.15, 0.34));
+  const rearBumper = new THREE.Mesh(rearBumperGeo, trimMat);
+  rearBumper.position.set(0, 0.27, -1.90);
+  attachAnimeOutline(rearBumper, 0.015, disposables);
+  chassisGroup.add(rearBumper);
+
+  // Front Carbon Aero Splitter & Rear Diffuser Fins
+  const splitterGeo = track(new THREE.BoxGeometry(bodyWidth + 0.12, 0.04, 0.36));
+  const splitterMesh = new THREE.Mesh(splitterGeo, carbonMat);
+  splitterMesh.position.set(0, 0.19, 2.04);
+  chassisGroup.add(splitterMesh);
+
+  const diffuserFinGeo = track(new THREE.BoxGeometry(0.03, 0.12, 0.28));
+  for (const fx of [-0.42, -0.14, 0.14, 0.42]) {
+    const fin = new THREE.Mesh(diffuserFinGeo, carbonMat);
+    fin.position.set(fx, 0.22, -2.02);
+    chassisGroup.add(fin);
+  }
+
+  // Part 3: Sculpted Fender Flares + Dark Wheel Wells around all 4 wheels
+  const wheelZPositions = [1.32, -1.30];
+  const archGeo = track(
+    new THREE.TorusGeometry(0.39, 0.065, 8, 16, Math.PI),
+  );
+  archGeo.rotateY(Math.PI / 2);
+
+  const wellGeo = track(
+    new THREE.CylinderGeometry(0.38, 0.38, 0.32, 16, 1, false, 0, Math.PI),
+  );
+  wellGeo.rotateZ(Math.PI / 2);
+
+  for (const wz of wheelZPositions) {
+    for (const side of [-1, 1]) {
+      const flare = new THREE.Mesh(archGeo, spec.id === 'ae86' ? trimMat : paintMat);
+      flare.position.set(side * (bodyWidth / 2 - 0.02), 0.34, wz);
+      attachAnimeOutline(flare, 0.014, disposables);
+      chassisGroup.add(flare);
+
+      const well = new THREE.Mesh(wellGeo, darkMetalMat);
+      well.position.set(side * (bodyWidth / 2 - 0.14), 0.34, wz);
+      well.rotation.x = -Math.PI / 2;
+      chassisGroup.add(well);
+    }
+  }
+
+  // Part 4: Cabin & Greenhouse + Roof Panel + Anime Driver Seated Inside
+  const cabinGeo = track(makeExtrudedProfile(cabinProfile, bodyWidth - 0.36, 0.035));
+  const cabinMesh = new THREE.Mesh(cabinGeo, glassMat);
+  cabinMesh.renderOrder = 2;
+  attachAnimeOutline(cabinMesh, 0.017, disposables);
+  chassisGroup.add(cabinMesh);
+
+  const roofCapGeo = track(new THREE.BoxGeometry(bodyWidth - 0.38, 0.05, 0.98));
+  const roofCap = new THREE.Mesh(roofCapGeo, spec.id === 'ae86' ? paintMat : carbonMat);
+  roofCap.position.set(0, spec.id === 'r34' ? 1.31 : spec.id === 'fd3s' ? 1.20 : 1.25, -0.26);
+  attachAnimeOutline(roofCap, 0.014, disposables);
+  chassisGroup.add(roofCap);
+
+  // Subtle B-pillar structural divider for crisp anime window framing
+  const bPillarGeo = track(new THREE.BoxGeometry(bodyWidth - 0.33, 0.40, 0.07));
+  const bPillar = new THREE.Mesh(bPillarGeo, trimMat);
+  bPillar.position.set(0, 1.02, -0.35);
+  chassisGroup.add(bPillar);
+
+  // Part 5: Carbon Hood / Hood Vents
+  if (spec.id === 'ae86') {
+    const hoodGeo = track(new THREE.BoxGeometry(bodyWidth - 0.26, 0.035, 1.0));
+    const hood = new THREE.Mesh(hoodGeo, carbonMat);
+    hood.position.set(0, 0.77, 1.38);
+    hood.rotation.x = 0.13;
+    chassisGroup.add(hood);
+  } else {
+    const ventGeo = track(new THREE.BoxGeometry(0.46, 0.03, 0.32));
+    const vent = new THREE.Mesh(ventGeo, darkMetalMat);
+    vent.position.set(0, 0.79, 1.32);
+    vent.rotation.x = 0.1;
+    chassisGroup.add(vent);
+  }
+
+  // Part 6: Rear GT Wing / Spoiler
+  if (spec.id === 'ae86') {
+    const duckGeo = track(new THREE.BoxGeometry(bodyWidth - 0.10, 0.11, 0.22));
+    const duck = new THREE.Mesh(duckGeo, trimMat);
+    duck.position.set(0, 0.80, -2.02);
+    duck.rotation.x = -0.35;
+    attachAnimeOutline(duck, 0.014, disposables);
+    chassisGroup.add(duck);
+  } else {
+    const wingY = spec.id === 'r34' ? 1.12 : 1.16;
+    const wingZ = -2.04;
+    const bladeGeo = track(new THREE.BoxGeometry(bodyWidth + 0.16, 0.042, 0.30));
+    const blade = new THREE.Mesh(bladeGeo, spec.id === 'r34' ? paintMat : carbonMat);
+    blade.position.set(0, wingY, wingZ);
+    blade.rotation.x = 0.08;
+    blade.castShadow = !isSoftwareGl;
+    attachAnimeOutline(blade, 0.014, disposables);
+    chassisGroup.add(blade);
+
+    const endplateGeo = track(new THREE.BoxGeometry(0.03, 0.18, 0.34));
+    for (const side of [-1, 1]) {
+      const ep = new THREE.Mesh(endplateGeo, carbonMat);
+      ep.position.set(side * (bodyWidth / 2 + 0.08), wingY, wingZ);
+      attachAnimeOutline(ep, 0.01, disposables);
+      chassisGroup.add(ep);
+
+      const strutGeo = track(new THREE.BoxGeometry(0.04, 0.32, 0.10));
+      const strut = new THREE.Mesh(strutGeo, trimMat);
+      strut.position.set(side * 0.48, wingY - 0.17, wingZ + 0.04);
+      chassisGroup.add(strut);
+    }
+  }
+
+  // Part 7: Front Intercooler Intake + Headlights
+  const intakeRecess = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.92, 0.20, 0.07)),
+    darkMetalMat,
+  );
+  intakeRecess.position.set(0, 0.38, 2.09);
+  chassisGroup.add(intakeRecess);
+
+  const intercooler = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(0.82, 0.15)),
+    intercoolerMat,
+  );
+  intercooler.position.set(0, 0.38, 2.13);
+  chassisGroup.add(intercooler);
+
+  if (spec.id === 'ae86' || spec.id === 'fd3s') {
+    const podGeo = track(new THREE.BoxGeometry(0.32, 0.13, 0.24));
+    const lensGeo = track(new THREE.BoxGeometry(0.28, 0.085, 0.04));
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Mesh(podGeo, paintMat);
+      pod.position.set(side * 0.56, 0.67, 1.92);
+      pod.rotation.x = -0.18;
+      chassisGroup.add(pod);
+
+      const lens = new THREE.Mesh(lensGeo, headlightMaterial);
+      lens.position.set(side * 0.56, 0.66, 2.04);
+      chassisGroup.add(lens);
+    }
+  } else {
+    const lensGeo = track(new THREE.BoxGeometry(0.40, 0.10, 0.08));
+    for (const side of [-1, 1]) {
+      const lens = new THREE.Mesh(lensGeo, headlightMaterial);
+      lens.position.set(side * 0.56, 0.58, 2.10);
+      lens.rotation.y = side * -0.15;
+      chassisGroup.add(lens);
+    }
+  }
+
+  // Part 8: Taillights + Amber Turn Indicators
+  if (spec.id === 'r34') {
+    const ringGeo = track(new THREE.CylinderGeometry(0.082, 0.082, 0.05, 16));
+    ringGeo.rotateX(Math.PI / 2);
+    const innerRingGeo = track(new THREE.CylinderGeometry(0.054, 0.054, 0.06, 16));
+    innerRingGeo.rotateX(Math.PI / 2);
+    for (const side of [-1, 1]) {
+      const outer = new THREE.Mesh(ringGeo, brakeLightMaterial);
+      outer.position.set(side * 0.62, 0.68, -2.18);
+      chassisGroup.add(outer);
+
+      const inner = new THREE.Mesh(innerRingGeo, brakeLightMaterial);
+      inner.position.set(side * 0.42, 0.68, -2.18);
+      chassisGroup.add(inner);
+    }
+  } else {
+    const tailBarGeo = track(new THREE.BoxGeometry(0.46, 0.10, 0.06));
+    const turnGeo = track(new THREE.BoxGeometry(0.11, 0.10, 0.06));
+    for (const side of [-1, 1]) {
+      const tail = new THREE.Mesh(tailBarGeo, brakeLightMaterial);
+      tail.position.set(side * 0.50, 0.64, -2.11);
+      chassisGroup.add(tail);
+
+      const turn = new THREE.Mesh(turnGeo, amberTurnMat);
+      turn.position.set(side * 0.78, 0.64, -2.10);
+      chassisGroup.add(turn);
+    }
+  }
+
+  // Part 9: Japanese License Plates (Front + Rear)
+  const plateGeo = track(new THREE.PlaneGeometry(0.36, 0.18));
+  const rearPlate = new THREE.Mesh(plateGeo, plateMat);
+  rearPlate.position.set(0, 0.46, -2.16);
+  rearPlate.rotation.y = Math.PI;
+  chassisGroup.add(rearPlate);
+
+  const frontPlate = new THREE.Mesh(plateGeo, plateMat);
+  frontPlate.position.set(0.36, 0.35, 2.13);
+  chassisGroup.add(frontPlate);
+
+  // Part 10: Twin Titanium/Chrome Exhausts + Exhaust Backfire Flame + Side Mirrors
+  const pipeGeo = track(new THREE.CylinderGeometry(0.054, 0.062, 0.24, 14));
+  pipeGeo.rotateX(Math.PI / 2);
+  const boreGeo = track(new THREE.CircleGeometry(0.044, 12));
+  boreGeo.rotateY(Math.PI);
+  for (const offset of [-0.52, -0.37]) {
+    const pipe = new THREE.Mesh(pipeGeo, chromeMat);
+    pipe.position.set(offset, 0.22, -2.16);
+    chassisGroup.add(pipe);
+
+    const bore = new THREE.Mesh(boreGeo, darkMetalMat);
+    bore.position.set(offset, 0.22, -2.285);
+    chassisGroup.add(bore);
+  }
+
+  const flameGeo = track(new THREE.ConeGeometry(0.075, 0.42, 10));
+  flameGeo.rotateX(-Math.PI / 2);
+  const flameMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfb923c,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const exhaustFlame = new THREE.Mesh(flameGeo, flameMat);
+  exhaustFlame.position.set(-0.45, 0.22, -2.42);
+  exhaustFlame.visible = false;
+  chassisGroup.add(exhaustFlame);
+
+  const mirrorGeo = track(new THREE.BoxGeometry(0.18, 0.09, 0.12));
+  for (const side of [-1, 1]) {
+    const mirror = new THREE.Mesh(mirrorGeo, paintMat);
+    mirror.position.set(side * (bodyWidth / 2 + 0.04), 0.87, 0.68);
+    attachAnimeOutline(mirror, 0.011, disposables);
+    chassisGroup.add(mirror);
+  }
+
+  // Part 11: 4 Deep-Dish Alloy Wheel Assemblies positioned cleanly outside chassis sill
+  const wheelRadius = 0.33;
+  const wheelWidth = 0.24;
+  const tireGeo = track(new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 24));
+  tireGeo.rotateZ(Math.PI / 2);
+
+  const lipGeo = track(new THREE.CylinderGeometry(0.23, 0.23, wheelWidth + 0.01, 20));
+  lipGeo.rotateZ(Math.PI / 2);
+
+  const rimGeo = track(new THREE.CylinderGeometry(0.20, 0.20, wheelWidth + 0.016, 18));
+  rimGeo.rotateZ(Math.PI / 2);
+
+  const spokeGeo = track(new THREE.BoxGeometry(wheelWidth + 0.022, 0.38, 0.042));
+  const discGeo = track(new THREE.CylinderGeometry(0.16, 0.16, 0.04, 16));
+  discGeo.rotateZ(Math.PI / 2);
+  const caliperGeo = track(new THREE.BoxGeometry(0.07, 0.12, 0.08));
+
+  const wheelX = bodyWidth / 2 + 0.01;
+  const wheelPositions: Array<{ x: number; z: number; isFront: boolean }> = [
+    { x: wheelX, z: 1.32, isFront: true },   // FL
+    { x: -wheelX, z: 1.32, isFront: true },  // FR
+    { x: wheelX, z: -1.30, isFront: false }, // RL
+    { x: -wheelX, z: -1.30, isFront: false }, // RR
+  ];
+
+  const frontWheelSteerPivots: THREE.Group[] = [];
+  const wheelSpinMeshes: THREE.Group[] = [];
+
+  for (const wp of wheelPositions) {
+    const steerPivot = new THREE.Group();
+    steerPivot.position.set(wp.x, wheelRadius, wp.z);
+    root.add(steerPivot);
+
+    const disc = new THREE.Mesh(discGeo, chromeMat);
+    steerPivot.add(disc);
+    const caliper = new THREE.Mesh(caliperGeo, caliperMat);
+    caliper.position.set(wp.x > 0 ? -0.02 : 0.02, 0.05, -0.10);
+    steerPivot.add(caliper);
+
+    const spinGroup = new THREE.Group();
+    steerPivot.add(spinGroup);
+
+    const tire = new THREE.Mesh(tireGeo, tireMat);
+    tire.castShadow = !isSoftwareGl;
+    attachAnimeOutline(tire, 0.013, disposables);
+    spinGroup.add(tire);
+
+    const lip = new THREE.Mesh(lipGeo, chromeMat);
+    spinGroup.add(lip);
+
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    spinGroup.add(rim);
+
+    for (let s = 0; s < 3; s++) {
+      const spoke = new THREE.Mesh(spokeGeo, rimMat);
+      spoke.rotation.x = (s * Math.PI) / 3;
+      spinGroup.add(spoke);
+    }
+
+    if (wp.isFront) {
+      frontWheelSteerPivots.push(steerPivot);
+    }
+    wheelSpinMeshes.push(spinGroup);
+  }
+
+  // Part 12: White-Shirt Anime Driver Rig (standing beside car when idle/parked, seated inside when driving)
+  const driver = buildAnimeDriver(textures);
+  driver.setMode('outside');
+  root.add(driver.standingGroup);
+  chassisGroup.add(driver.seatedGroup);
+
+  // Part 13: Contact Shadow Plane directly beneath car (y = 0.032 above road y = 0.02)
+  const contactShadowGeo = track(new THREE.PlaneGeometry(2.6, 5.0));
+  contactShadowGeo.rotateX(-Math.PI / 2);
+  const contactShadowMat = track(
+    new THREE.MeshBasicMaterial({
+      map: textures.shadowMap,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  contactShadow.position.y = 0.032;
+  root.add(contactShadow);
+
+  return {
+    root,
+    chassisGroup,
+    frontWheelSteerPivots: [frontWheelSteerPivots[0], frontWheelSteerPivots[1]],
+    wheelSpinMeshes,
+    brakeLightMaterial,
+    headlightMaterial,
+    exhaustFlame,
+    driver,
+    dispose: () => {
+      driver.dispose();
+      for (const d of disposables) {
+        d.dispose();
+      }
+    },
+  };
+}
