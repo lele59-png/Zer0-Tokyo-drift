@@ -17,8 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # versionCode WAJIB naik setiap build, supaya Android terima sebagai update.
-      # run_number = nombor run GitHub Actions, sentiasa bertambah.
       APP_VERSION_CODE: ${{ github.run_number }}
       APP_VERSION_NAME: "1.0.${{ github.run_number }}"
       APK_NAME: "Touge-Drift-1.0.${{ github.run_number }}.apk"
@@ -66,17 +64,29 @@ jobs:
           ./gradlew assembleRelease --no-daemon
 
       - name: Sign APK
-        id: sign
-        uses: r0adkll/sign-android-release@v1
-        with:
-          releaseDirectory: android/app/build/outputs/apk/release
-          signingKeyBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          alias: ${{ secrets.ANDROID_KEY_ALIAS }}
-          keyStorePassword: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Guna build-tools: $BT"
+          OUT=android/app/build/outputs/apk/release
+          UNSIGNED=$(ls "$OUT"/*-unsigned.apk | head -1)
 
-      - name: Rename APK
-        run: cp "${{ steps.sign.outputs.signedReleaseFile }}" "$APK_NAME"
+          echo "$KEYSTORE_B64" | base64 -d > release.jks
+          "$BT/zipalign" -f -p 4 "$UNSIGNED" aligned.apk
+          "$BT/apksigner" sign \
+            --ks release.jks \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASS \
+            --key-pass env:KEY_PASS \
+            --out "$APK_NAME" \
+            aligned.apk
+
+          rm -f release.jks aligned.apk
+          ls -l "$APK_NAME"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
