@@ -75,6 +75,8 @@ const INITIAL_TELEMETRY: HudTelemetry = {
     difficultyLabel: BOT_TIERS[0].difficultyLabel,
     phase: 'idle',
     countdownSec: 0,
+    countdownProgress: 0,
+    goBannerActive: false,
     playerPosition: 1,
     gapMeters: 0,
     playerRaceProgress: 0,
@@ -172,7 +174,7 @@ function loadSavedTouchLayout(): TouchLayoutMap {
         base[key] = {
           x: Math.min(95, Math.max(5, item.x)),
           y: Math.min(94, Math.max(15, item.y)),
-          scale: Math.min(1.5, Math.max(0.75, item.scale)),
+          scale: Math.min(1.75, Math.max(0.75, item.scale)),
         };
       }
     }

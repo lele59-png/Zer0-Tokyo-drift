@@ -358,6 +358,7 @@ export class DriftGameEngine {
   private botSmokeAccum = 0;
   private racePhase: RacePhase = 'idle';
   private raceCountdownTimer = 0;
+  private raceGoTimer = 0;
   private raceLastBeep = 4;
   private raceElapsedTime = 0;
   private playerRaceLap = 1;
@@ -591,7 +592,8 @@ export class DriftGameEngine {
       this.audio.unlock();
       if (this.gameMode === 'race' && this.racePhase === 'idle') {
         this.racePhase = 'countdown';
-        this.raceCountdownTimer = 2.7;
+        this.raceCountdownTimer = 3.0;
+        this.raceGoTimer = 0;
         this.raceLastBeep = 4;
       }
     } else {
@@ -608,7 +610,8 @@ export class DriftGameEngine {
       this.resetCarToStart();
       if (this.isPlaying) {
         this.racePhase = 'countdown';
-        this.raceCountdownTimer = 2.7;
+        this.raceCountdownTimer = 3.0;
+        this.raceGoTimer = 0;
         this.raceLastBeep = 4;
       }
       const tier = this.getActiveBotTier();
@@ -616,6 +619,7 @@ export class DriftGameEngine {
     } else {
       if (this.botRig) this.botRig.root.visible = false;
       this.racePhase = 'idle';
+      this.raceGoTimer = 0;
       if (!this.isPlaying) {
         this.resetCarToStart();
       }
@@ -631,7 +635,8 @@ export class DriftGameEngine {
       this.resetCarToStart();
       if (this.isPlaying) {
         this.racePhase = 'countdown';
-        this.raceCountdownTimer = 2.7;
+        this.raceCountdownTimer = 3.0;
+        this.raceGoTimer = 0;
         this.raceLastBeep = 4;
       }
     }
@@ -650,7 +655,8 @@ export class DriftGameEngine {
     this.isPlaying = true;
     this.audio.unlock();
     this.racePhase = 'countdown';
-    this.raceCountdownTimer = 2.7;
+    this.raceCountdownTimer = 3.0;
+    this.raceGoTimer = 0;
     this.raceLastBeep = 4;
   }
 
@@ -702,7 +708,8 @@ export class DriftGameEngine {
     this.resetCarToStart();
     if (this.gameMode === 'race' && this.isPlaying) {
       this.racePhase = 'countdown';
-      this.raceCountdownTimer = 2.7;
+      this.raceCountdownTimer = 3.0;
+      this.raceGoTimer = 0;
       this.raceLastBeep = 4;
     }
     const spec = TRACK_MAPS.find((m) => m.id === nextMapId);
@@ -1222,6 +1229,7 @@ export class DriftGameEngine {
 
     this.racePhase = 'idle';
     this.raceCountdownTimer = 0;
+    this.raceGoTimer = 0;
     this.raceLastBeep = 4;
     this.raceElapsedTime = 0;
     this.playerRaceLap = 1;
@@ -1409,6 +1417,10 @@ export class DriftGameEngine {
           steerAnalog: 0,
         };
 
+    if (this.raceGoTimer > 0) {
+      this.raceGoTimer = Math.max(0, this.raceGoTimer - dt);
+    }
+
     const isCountingDown =
       this.isPlaying && this.gameMode === 'race' && this.racePhase === 'countdown';
     if (isCountingDown) {
@@ -1420,6 +1432,7 @@ export class DriftGameEngine {
       }
       if (this.raceCountdownTimer <= 0) {
         this.racePhase = 'racing';
+        this.raceGoTimer = 0.9;
         this.audio.playRaceTone(true);
         const tier = this.getActiveBotTier();
         this.triggerEvent(`MULA!! VS ${tier.name.toUpperCase()}`, 'cyan');
@@ -1457,19 +1470,21 @@ export class DriftGameEngine {
           ? this.settings.steerSensitivityRight
           : 1.0;
 
-    // At high speed on straights, reduce max steering lock slightly for realistic stability,
-    // while keeping full lock available when drifting or counter-steering
-    const baseMaxLock = 0.56;
-    const highSpeedReduction = THREE.MathUtils.clamp(speed / 55, 0, 0.22);
+    // Responsive speed-progressive steering with independent Left / Right sensitivity + Analog Wheel
+    const baseMaxLock = 0.62;
+    const highSpeedReduction = THREE.MathUtils.clamp(speed / 68, 0, 0.16);
     const maxSteerAngle = baseMaxLock * (1 - highSpeedReduction);
 
     const targetSteerAngle = THREE.MathUtils.clamp(
       rawSteerDir * maxSteerAngle * activeSensitivity,
-      -0.66,
-      0.66,
+      -0.76,
+      0.76,
     );
+    const isAnalogInput = Math.abs(digitalSteer) <= 0.01 && Math.abs(analogSteer) > 0.01;
     const steerResponseLambda =
-      rawSteerDir === 0 ? 13 : 8.5 * activeSensitivity;
+      rawSteerDir === 0
+        ? 18
+        : (isAnalogInput ? 16.5 : 13.5) * Math.max(0.75, activeSensitivity);
 
     this.steerAngle = THREE.MathUtils.damp(
       this.steerAngle,
@@ -1524,18 +1539,19 @@ export class DriftGameEngine {
       lateralGrip = THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor) * wSpec.gripMultiplier;
     }
 
-    // Yaw rate: steering authority + realistic sensitivity scaling + handbrake kick
+    // Yaw rate: crisp turn-in authority + realistic sensitivity scaling + handbrake kick
     const dirSign = vForward >= -0.5 ? 1 : -1;
-    const speedSteerScale = THREE.MathUtils.clamp(speed / 8, 0, 1);
+    const speedSteerScale = THREE.MathUtils.clamp(speed / 4.5, 0, 1);
     const driftYawBoost = inputs.handbrake
-      ? 1.48
+      ? 1.52
       : isPowerOversteer || slipAngleDeg > 12
-        ? 1.16
+        ? 1.2
         : 1.0;
-    const weatherTurnAuthority = 0.86 + 0.14 * wSpec.gripMultiplier;
+    const weatherTurnAuthority = 0.88 + 0.12 * wSpec.gripMultiplier;
     const desiredAngularVel =
       (this.steerAngle / baseMaxLock) *
       this.carSpec.steerResponse *
+      1.22 *
       weatherTurnAuthority *
       speedSteerScale *
       dirSign *
@@ -1544,13 +1560,13 @@ export class DriftGameEngine {
     // Natural drift counter-steer assist (subtler on snow/rain so slides flow naturally)
     const selfAlignTorque =
       -slipAngleRad *
-      1.15 *
+      1.05 *
       (0.65 + 0.35 * wSpec.gripMultiplier) *
-      (inputs.handbrake ? 0.25 : inputs.throttle ? 0.38 : 0.75);
+      (inputs.handbrake ? 0.22 : inputs.throttle ? 0.34 : 0.7);
     this.angularVel = THREE.MathUtils.damp(
       this.angularVel,
       desiredAngularVel + selfAlignTorque,
-      inputs.handbrake ? 8.5 : 9.5,
+      inputs.handbrake ? 11.5 : 12.5,
       dt,
     );
 
@@ -2896,7 +2912,16 @@ export class DriftGameEngine {
           botAccentHex: activeTier.accentHex,
           difficultyLabel: activeTier.difficultyLabel,
           phase: this.racePhase,
-          countdownSec: Math.ceil(this.raceCountdownTimer),
+          countdownSec: Math.max(0, Math.ceil(this.raceCountdownTimer)),
+          countdownProgress:
+            this.racePhase === 'countdown' && this.raceCountdownTimer > 0
+              ? THREE.MathUtils.clamp(
+                  Math.ceil(this.raceCountdownTimer) - this.raceCountdownTimer,
+                  0,
+                  1,
+                )
+              : 0,
+          goBannerActive: this.raceGoTimer > 0,
           playerPosition,
           gapMeters,
           playerRaceProgress: this.playerRaceProgress,

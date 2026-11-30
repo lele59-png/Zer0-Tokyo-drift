@@ -212,8 +212,8 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type FpsLimit = 30 | 60 | 120 | 0; // 0 = unlimited / native vsync
 
 export interface GameSettings {
-  steerSensitivityLeft: number;  // 0.4 .. 1.8
-  steerSensitivityRight: number; // 0.4 .. 1.8
+  steerSensitivityLeft: number;  // 0.5 .. 2.5
+  steerSensitivityRight: number; // 0.5 .. 2.5
   graphicsQuality: GraphicsQuality;
   fpsLimit: FpsLimit;
   tireSmokeEnabled: boolean;
@@ -443,6 +443,8 @@ export interface RaceTelemetry {
   difficultyLabel: string;
   phase: RacePhase;
   countdownSec: number;
+  countdownProgress: number;
+  goBannerActive: boolean;
   playerPosition: 1 | 2;
   gapMeters: number;
   playerRaceProgress: number;
@@ -522,20 +524,20 @@ export type TouchButtonId = 'steering' | 'brake' | 'handbrake' | 'throttle';
 export interface TouchButtonPosition {
   x: number;     // percentage of viewport width (5..95)
   y: number;     // percentage of viewport height (15..94)
-  scale: number; // 0.75..1.5
+  scale: number; // 0.75..1.75
 }
 
 export type TouchLayoutMap = Record<TouchButtonId, TouchButtonPosition>;
 
 export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded', TouchLayoutMap> = {
   classic: {
-    steering: { x: 13, y: 70, scale: 1.05 },
+    steering: { x: 15, y: 69, scale: 1.08 },
     handbrake: { x: 64, y: 72, scale: 0.96 },
     brake: { x: 77, y: 73, scale: 1.0 },
     throttle: { x: 90, y: 70, scale: 1.08 },
   },
   ergonomic: {
-    steering: { x: 14, y: 68, scale: 1.12 },
+    steering: { x: 16, y: 67, scale: 1.15 },
     handbrake: { x: 67, y: 63, scale: 0.96 },
     brake: { x: 78, y: 74, scale: 1.0 },
     throttle: { x: 91, y: 69, scale: 1.12 },
@@ -544,7 +546,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
     throttle: { x: 10, y: 70, scale: 1.08 },
     brake: { x: 23, y: 73, scale: 1.0 },
     handbrake: { x: 36, y: 72, scale: 0.96 },
-    steering: { x: 87, y: 70, scale: 1.05 },
+    steering: { x: 85, y: 69, scale: 1.08 },
   },
 };
 

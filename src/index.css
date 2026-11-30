@@ -24,3 +24,25 @@
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes race-countdown-pop {
+  0% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-race-pop {
+  animation: race-countdown-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-race-pop {
+    animation: none;
+  }
+}
+

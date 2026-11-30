@@ -135,7 +135,7 @@ const TOUCH_BUTTON_META: Record<
 > = {
   steering: {
     label: 'Stereng',
-    widthClass: 'h-28 w-28 sm:h-32 sm:w-32 rounded-full',
+    widthClass: 'h-36 w-36 sm:h-44 sm:w-44 md:h-48 md:w-48 rounded-full',
     colorClass: 'border-white/20 bg-[#0a0d14]/85 text-slate-100',
   },
   brake: {
@@ -455,7 +455,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <input
                   type="range"
                   min={0.75}
-                  max={1.5}
+                  max={1.75}
                   step={0.05}
                   value={touchLayout[selectedEditButton].scale}
                   onChange={(e) => {
@@ -1148,6 +1148,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                       ? `${Math.round(telemetry.race.playerRaceProgress * 100)}% Puncak`
                       : `Pusingan ${telemetry.race.playerLap}/${telemetry.race.totalLapsRequired}`}
                   </span>
+                  {telemetry.race.phase === 'racing' && (
+                    <button
+                      type="button"
+                      onClick={onRestartRace}
+                      className="flex items-center gap-1 rounded-md border border-white/15 bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                      title="Mula Semula Perlumbaan (3-2-1)"
+                    >
+                      <RotateCcw className="h-3 w-3 text-amber-400" />
+                      <span>Ulang</span>
+                    </button>
+                  )}
                 </div>
                 <div className="relative h-2 w-56 sm:w-64 rounded-full bg-slate-800">
                   <div
@@ -1292,27 +1303,114 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Race Start Countdown Overlay */}
+      {/* Race Start Visual 3-2-1-GO Countdown Sequence */}
       {isPlaying &&
         !editingLayout &&
         !isReplay &&
         !isPhoto &&
         gameMode === 'race' &&
-        telemetry.race.phase === 'countdown' && (
-          <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
-            <div className="rounded-2xl border-2 border-amber-400/70 bg-[#080d18]/92 px-8 py-4 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
-              <div className="font-display text-xs font-bold tracking-widest text-amber-300 uppercase">
-                Lumba vs {telemetry.race.botName} (Lv.{telemetry.race.botLevel} · {telemetry.race.difficultyLabel})
-              </div>
-              <div className="mt-1 font-display text-6xl font-black text-white">
-                {Math.max(1, telemetry.race.countdownSec)}
-              </div>
-              <div className="mt-1 text-[11px] text-slate-300">
-                Tekan GAS untuk bersedia berlepas!
+        (telemetry.race.phase === 'countdown' || telemetry.race.goBannerActive) && (() => {
+          const isGo = telemetry.race.goBannerActive && telemetry.race.phase !== 'countdown';
+          const countNum = Math.min(3, Math.max(1, telemetry.race.countdownSec || 1));
+          const litCount = isGo ? 3 : 4 - countNum; // 3 -> 1 light, 2 -> 2 lights, 1 -> 3 lights, GO -> 3 green lights
+          const stepKey = isGo ? 'go' : `step-${countNum}`;
+
+          const frameBorder = isGo
+            ? 'border-emerald-400/90'
+            : countNum === 3
+              ? 'border-red-500/85'
+              : countNum === 2
+                ? 'border-amber-400/85'
+                : 'border-yellow-300/90';
+
+          const digitColor = isGo
+            ? 'text-emerald-300'
+            : countNum === 3
+              ? 'text-red-400'
+              : countNum === 2
+                ? 'text-amber-300'
+                : 'text-yellow-200';
+
+          const barColor = isGo
+            ? 'bg-emerald-400'
+            : countNum === 3
+              ? 'bg-red-500'
+              : countNum === 2
+                ? 'bg-amber-400'
+                : 'bg-yellow-300';
+
+          return (
+            <div
+              role="status"
+              aria-live="assertive"
+              aria-label={isGo ? 'Perlumbaan bermula' : `Kiraan mula ${countNum}`}
+              className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center p-4"
+            >
+              <div
+                className={`flex min-w-[260px] sm:min-w-[330px] flex-col items-center rounded-2xl border-2 ${frameBorder} bg-[#080d18]/94 px-7 py-5 text-center shadow-[0_14px_38px_rgba(2,6,23,0.85)]`}
+              >
+                {/* Opponent Header */}
+                <div className="font-display text-xs font-bold tracking-wider text-slate-300">
+                  Lumba vs <span className="text-amber-300">{telemetry.race.botName}</span> · Lv.{telemetry.race.botLevel} ({telemetry.race.difficultyLabel})
+                </div>
+
+                {/* 3-Stage Starting Signal Lights */}
+                <div
+                  aria-hidden="true"
+                  className="mt-3 flex items-center gap-3 rounded-xl border border-white/10 bg-slate-950/95 px-4 py-2"
+                >
+                  {[1, 2, 3].map((idx) => {
+                    const active = idx <= litCount;
+                    const lampStyle = isGo
+                      ? 'bg-emerald-400 border-emerald-200 shadow-[0_0_16px_rgba(52,211,153,0.9)]'
+                      : active
+                        ? countNum === 1
+                          ? 'bg-amber-400 border-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.85)]'
+                          : 'bg-red-500 border-red-300 shadow-[0_0_14px_rgba(239,68,68,0.85)]'
+                        : 'bg-slate-800 border-slate-700';
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-5 w-5 sm:h-6 sm:w-6 rounded-full border-2 transition-colors duration-150 ${lampStyle}`}
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Central Animated 3 - 2 - 1 - MULA! Display */}
+                <div
+                  key={stepKey}
+                  className={`animate-race-pop mt-2 font-display font-black leading-none tracking-tight tabular-nums ${
+                    isGo ? 'text-5xl sm:text-6xl' : 'text-7xl sm:text-8xl'
+                  } ${digitColor}`}
+                >
+                  {isGo ? 'MULA!' : countNum}
+                </div>
+
+                {/* Per-Second Beat Progress Bar */}
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className={`h-full origin-left ${barColor}`}
+                    style={{
+                      transform: `scaleX(${
+                        isGo ? 1 : Math.max(0.04, 1 - telemetry.race.countdownProgress)
+                      })`,
+                    }}
+                  />
+                </div>
+
+                {/* Launch Instruction */}
+                <div className="mt-2.5 text-xs font-medium text-slate-300">
+                  {isGo
+                    ? 'Pecut sekarang ke garisan penamat!'
+                    : countNum === 1
+                      ? 'Sedia berlepas di garisan mula!'
+                      : 'Tekan GAS untuk rev enjin sebelum mula'}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
       {/* Race Finish Result Card */}
       {isPlaying &&
@@ -2274,8 +2372,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
                       <input
                         type="range"
-                        min={0.4}
-                        max={1.8}
+                        min={0.5}
+                        max={2.5}
                         step={0.05}
                         value={settings.steerSensitivityLeft}
                         onChange={(e) => {
@@ -2301,8 +2399,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
                       <input
                         type="range"
-                        min={0.4}
-                        max={1.8}
+                        min={0.5}
+                        max={2.5}
                         step={0.05}
                         value={settings.steerSensitivityRight}
                         onChange={(e) => {
