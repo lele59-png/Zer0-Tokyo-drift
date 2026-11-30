@@ -14,6 +14,9 @@ import {
   GameSettings,
   HudTelemetry,
   JAPANESE_CARS,
+  PHOTO_FILTERS,
+  PhotoFilterId,
+  PhotoModeState,
   RacePhase,
   ReplayCameraMode,
   ReplayClipSource,
@@ -184,6 +187,36 @@ export class DriftGameEngine {
   private previewOrbitAngle = -0.55;
   private animTime = 0;
 
+  // Handbrake-Parked & Photo Mode interactive orbit state
+  private isLandscapeRotated = false;
+  private readonly orbitPointers = new Map<number, { x: number; y: number }>();
+  private parkOrbitYaw = 0;
+  private parkOrbitPitch = 0.28;
+  private parkOrbitDist = 6.6;
+  private parkOrbitTargetYaw = 0;
+  private parkOrbitTargetPitch = 0.28;
+  private parkOrbitTargetDist = 6.6;
+
+  private photoModeActive = false;
+  private photoOrbitYaw = 0;
+  private photoOrbitPitch = 0.25;
+  private photoOrbitDist = 6.8;
+  private photoTargetYaw = 0;
+  private photoTargetPitch = 0.25;
+  private photoTargetDist = 6.8;
+  private photoZoomFov = 58;
+  private photoExposure = 1.1;
+  private photoRollDeg = 0;
+  private photoFilter: PhotoFilterId = 'none';
+  private photoFrozenPhys = {
+    speedKmh: 0,
+    rpmRatio: 0.16,
+    gear: 'N',
+    slipAngleDeg: 0,
+    isDrifting: false,
+    progressNorm: 0,
+  };
+
   // Race vs Bot AI state
   private gameMode: GameMode = 'solo';
   private botLevel: BotLevel = 1;
@@ -277,10 +310,16 @@ export class DriftGameEngine {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
+    this.renderer.domElement.addEventListener('pointerdown', this.handleCanvasPointerDown);
+    this.renderer.domElement.addEventListener('pointermove', this.handleCanvasPointerMove);
+    this.renderer.domElement.addEventListener('pointerup', this.handleCanvasPointerUp);
+    this.renderer.domElement.addEventListener('pointercancel', this.handleCanvasPointerUp);
+    this.renderer.domElement.addEventListener('wheel', this.handleCanvasWheel, { passive: false });
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
@@ -633,21 +672,136 @@ export class DriftGameEngine {
     this.audio.setMuted(muted);
   }
 
+  public setLandscapeRotated(rotated: boolean): void {
+    this.isLandscapeRotated = rotated;
+  }
+
   public setTouchInputs(inputs: Partial<ControlInputs>): void {
     this.touchInputs = { ...this.touchInputs, ...inputs };
   }
 
+  public enterPhotoMode(): void {
+    if (this.photoModeActive) return;
+    this.photoModeActive = true;
+    this.clearAllInputs();
+    this.orbitPointers.clear();
+
+    const dx = this.camera.position.x - this.pos.x;
+    const dz = this.camera.position.z - this.pos.z;
+    const dy = this.camera.position.y - (this.pos.y + 0.95);
+    const horiz = Math.hypot(dx, dz) || 0.01;
+    const dist = THREE.MathUtils.clamp(Math.hypot(dx, dy, dz), 3.2, 15.0);
+
+    this.photoOrbitYaw = this.photoTargetYaw = Math.atan2(dx, dz);
+    this.photoOrbitPitch = this.photoTargetPitch = THREE.MathUtils.clamp(
+      Math.atan2(dy, horiz),
+      -0.05,
+      1.15,
+    );
+    this.photoOrbitDist = this.photoTargetDist = dist;
+    this.photoZoomFov = Math.round(THREE.MathUtils.clamp(this.camera.fov, 26, 82));
+    this.photoExposure = 1.1;
+    this.photoRollDeg = 0;
+    this.photoFilter = 'none';
+
+    this.audio.update(0.16, false, 0, this.weather);
+    this.hudEmitTimer = 1;
+  }
+
+  public exitPhotoMode(): void {
+    if (!this.photoModeActive) return;
+    this.photoModeActive = false;
+    this.orbitPointers.clear();
+    this.renderer.toneMappingExposure = 1.1;
+    this.camera.up.set(0, 1, 0);
+    this.clock.getDelta();
+    this.hudEmitTimer = 1;
+  }
+
+  public updatePhotoSettings(
+    patch: Partial<Omit<PhotoModeState, 'active'>>,
+  ): void {
+    if (typeof patch.zoomFov === 'number') {
+      this.photoZoomFov = THREE.MathUtils.clamp(patch.zoomFov, 26, 82);
+    }
+    if (typeof patch.distance === 'number') {
+      const clamped = THREE.MathUtils.clamp(patch.distance, 3.2, 15.0);
+      this.photoTargetDist = clamped;
+    }
+    if (typeof patch.exposure === 'number') {
+      this.photoExposure = THREE.MathUtils.clamp(patch.exposure, 0.45, 2.1);
+      if (this.photoModeActive) {
+        this.renderer.toneMappingExposure = this.photoExposure;
+      }
+    }
+    if (typeof patch.rollDeg === 'number') {
+      this.photoRollDeg = THREE.MathUtils.clamp(patch.rollDeg, -20, 20);
+    }
+    if (patch.filter) {
+      this.photoFilter = patch.filter;
+    }
+    this.hudEmitTimer = 1;
+  }
+
+  public resetPhotoCamera(): void {
+    this.photoZoomFov = 58;
+    this.photoTargetDist = 6.8;
+    this.photoTargetPitch = 0.25;
+    this.photoTargetYaw = this.yaw - 0.55;
+    this.photoExposure = 1.1;
+    this.photoRollDeg = 0;
+    this.photoFilter = 'none';
+    if (this.photoModeActive) {
+      this.renderer.toneMappingExposure = 1.1;
+    }
+    this.hudEmitTimer = 1;
+  }
+
+  public capturePhotoDataUrl(): string | null {
+    const srcCanvas = this.renderer.domElement;
+    this.renderer.render(this.scene, this.camera);
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = srcCanvas.width;
+    outCanvas.height = srcCanvas.height;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return null;
+
+    const filterSpec =
+      PHOTO_FILTERS.find((f) => f.id === this.photoFilter) ?? PHOTO_FILTERS[0];
+    if (filterSpec.cssFilter !== 'none' && 'filter' in ctx) {
+      ctx.filter = filterSpec.cssFilter;
+    }
+    ctx.drawImage(srcCanvas, 0, 0, outCanvas.width, outCanvas.height);
+
+    this.triggerEvent('FOTO DISIMPAN!', 'cyan');
+    return outCanvas.toDataURL('image/png');
+  }
+
   public toggleParkBrake(): void {
-    if (this.replayActive) return;
+    if (this.replayActive || this.photoModeActive) return;
     const speedKmh = this.vel.length() * 3.6;
     if (this.isParked) {
       this.isParked = false;
+      this.orbitPointers.clear();
       this.triggerEvent('HANDBRAKE PARK DILEPASKAN', 'cyan');
     } else if (speedKmh <= 6.5) {
       this.isParked = true;
       this.vel.set(0, 0, 0);
       this.angularVel = 0;
-      this.triggerEvent('KERETA PARK (HANDBRAKE P)', 'amber');
+      const dx = this.camera.position.x - this.pos.x;
+      const dz = this.camera.position.z - this.pos.z;
+      const dy = this.camera.position.y - (this.pos.y + 0.95);
+      const horiz = Math.hypot(dx, dz) || 0.01;
+      const dist = THREE.MathUtils.clamp(Math.hypot(dx, dy, dz), 3.6, 13.5);
+      this.parkOrbitYaw = this.parkOrbitTargetYaw = Math.atan2(dx, dz);
+      this.parkOrbitPitch = this.parkOrbitTargetPitch = THREE.MathUtils.clamp(
+        Math.atan2(dy, horiz),
+        0.04,
+        1.05,
+      );
+      this.parkOrbitDist = this.parkOrbitTargetDist = dist;
+      this.triggerEvent('PARK AKTIF · SERET SKRIN GERAK KAMERA', 'amber');
     } else {
       this.triggerEvent('BERHENTI DAHULU UNTUK PARK', 'red');
     }
@@ -1691,6 +1845,53 @@ export class DriftGameEngine {
     _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
+    if (this.isPlaying && this.isParked) {
+      // Interactive free orbit camera around the parked car & white-shirt driver
+      this.parkOrbitYaw = THREE.MathUtils.damp(this.parkOrbitYaw, this.parkOrbitTargetYaw, 12, dt);
+      this.parkOrbitPitch = THREE.MathUtils.damp(
+        this.parkOrbitPitch,
+        this.parkOrbitTargetPitch,
+        12,
+        dt,
+      );
+      this.parkOrbitDist = THREE.MathUtils.damp(
+        this.parkOrbitDist,
+        this.parkOrbitTargetDist,
+        12,
+        dt,
+      );
+
+      const cosP = Math.cos(this.parkOrbitPitch);
+      const sinP = Math.sin(this.parkOrbitPitch);
+      _vCamTarget.set(
+        this.pos.x + Math.sin(this.parkOrbitYaw) * cosP * this.parkOrbitDist,
+        Math.max(this.pos.y + 0.45, this.pos.y + 0.95 + sinP * this.parkOrbitDist),
+        this.pos.z + Math.cos(this.parkOrbitYaw) * cosP * this.parkOrbitDist,
+      );
+      _vLookTarget.set(
+        this.pos.x - _vRight.x * 0.35,
+        this.pos.y + 0.95,
+        this.pos.z - _vRight.z * 0.35,
+      );
+
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _vCamTarget.x, 12, dt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _vCamTarget.y, 12, dt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vCamTarget.z, 12, dt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _vLookTarget.x, 14, dt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vLookTarget.y, 14, dt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vLookTarget.z, 14, dt);
+
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, 56, 8, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
     if (!this.isPlaying) {
       // Smooth showcase orbit framing both the JDM car and the white-shirt anime driver beside it
       this.previewOrbitAngle += dt * 0.22;
@@ -2077,28 +2278,38 @@ export class DriftGameEngine {
       }
     }
 
-    const phys = this.replayActive
-      ? this.stepReplay(dt)
-      : (() => {
-          const p = this.stepPhysics(dt);
-          this.stepBotAi(dt);
-          this.updateCamera(dt, p.speedKmh);
-          return p;
-        })();
+    let phys = this.photoFrozenPhys;
+    if (this.photoModeActive) {
+      this.updatePhotoCamera(dt);
+      this.track.updateScenery(0, this.pos, false);
+      this.weatherEffects.update(0, this.pos, Math.sin(this.yaw), Math.cos(this.yaw), 0);
+      this.effects.update(0, this.camera.quaternion);
+      this.audio.update(0.16, false, 0, this.weather);
+    } else {
+      phys = this.replayActive
+        ? this.stepReplay(dt)
+        : (() => {
+            const p = this.stepPhysics(dt);
+            this.stepBotAi(dt);
+            this.updateCamera(dt, p.speedKmh);
+            return p;
+          })();
+      this.photoFrozenPhys = phys;
 
-    this.syncDriverState();
-    this.track.updateScenery(dt, this.pos, this.settings.graphicsQuality !== 'low');
-    this.weatherEffects.update(
-      this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
-      this.pos,
-      Math.sin(this.yaw),
-      Math.cos(this.yaw),
-      this.vel.length(),
-    );
-    this.effects.update(
-      this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
-      this.camera.quaternion,
-    );
+      this.syncDriverState();
+      this.track.updateScenery(dt, this.pos, this.settings.graphicsQuality !== 'low');
+      this.weatherEffects.update(
+        this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
+        this.pos,
+        Math.sin(this.yaw),
+        Math.cos(this.yaw),
+        this.vel.length(),
+      );
+      this.effects.update(
+        this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
+        this.camera.quaternion,
+      );
+    }
 
     this.renderer.render(this.scene, this.camera);
 
@@ -2151,6 +2362,14 @@ export class DriftGameEngine {
         altitudeMeters: Math.round(this.pos.y),
         fps: this.measuredFps,
         weather: this.weather,
+        photo: {
+          active: this.photoModeActive,
+          zoomFov: Math.round(this.photoZoomFov),
+          distance: Math.round(this.photoTargetDist * 10) / 10,
+          exposure: Math.round(this.photoExposure * 100) / 100,
+          rollDeg: Math.round(this.photoRollDeg),
+          filter: this.photoFilter,
+        },
         replay: {
           active: this.replayActive,
           paused: this.replayPaused,
@@ -2540,6 +2759,138 @@ export class DriftGameEngine {
     }
   };
 
+  private updatePhotoCamera(dt: number): void {
+    this.photoOrbitYaw = THREE.MathUtils.damp(this.photoOrbitYaw, this.photoTargetYaw, 14, dt);
+    this.photoOrbitPitch = THREE.MathUtils.damp(
+      this.photoOrbitPitch,
+      this.photoTargetPitch,
+      14,
+      dt,
+    );
+    this.photoOrbitDist = THREE.MathUtils.damp(
+      this.photoOrbitDist,
+      this.photoTargetDist,
+      14,
+      dt,
+    );
+
+    const cosP = Math.cos(this.photoOrbitPitch);
+    const sinP = Math.sin(this.photoOrbitPitch);
+    _vCamTarget.set(
+      this.pos.x + Math.sin(this.photoOrbitYaw) * cosP * this.photoOrbitDist,
+      Math.max(this.pos.y + 0.35, this.pos.y + 0.95 + sinP * this.photoOrbitDist),
+      this.pos.z + Math.cos(this.photoOrbitYaw) * cosP * this.photoOrbitDist,
+    );
+    _vLookTarget.set(this.pos.x, this.pos.y + 0.95, this.pos.z);
+
+    this.camera.position.copy(_vCamTarget);
+    _vFwd.subVectors(_vLookTarget, _vCamTarget).normalize();
+    this.camera.up.set(0, 1, 0).applyAxisAngle(_vFwd, THREE.MathUtils.degToRad(this.photoRollDeg));
+    this.camera.lookAt(_vLookTarget);
+
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, this.photoZoomFov, 14, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.renderer.toneMappingExposure = this.photoExposure;
+  }
+
+  private canOrbitCameraNow(): boolean {
+    return (
+      this.photoModeActive ||
+      (this.isParked && this.isPlaying && !this.replayActive)
+    );
+  }
+
+  private handleCanvasPointerDown = (e: PointerEvent): void => {
+    if (!this.canOrbitCameraNow()) return;
+    this.orbitPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore capture failure
+    }
+  };
+
+  private handleCanvasPointerMove = (e: PointerEvent): void => {
+    if (!this.canOrbitCameraNow()) return;
+    const prev = this.orbitPointers.get(e.pointerId);
+    if (!prev) return;
+
+    if (this.orbitPointers.size === 1) {
+      const rawDx = e.clientX - prev.x;
+      const rawDy = e.clientY - prev.y;
+      const dx = this.isLandscapeRotated ? rawDy : rawDx;
+      const dy = this.isLandscapeRotated ? -rawDx : rawDy;
+
+      if (this.photoModeActive) {
+        this.photoTargetYaw -= dx * 0.0065;
+        this.photoTargetPitch = THREE.MathUtils.clamp(
+          this.photoTargetPitch + dy * 0.0052,
+          -0.05,
+          1.15,
+        );
+      } else if (this.isParked) {
+        this.parkOrbitTargetYaw -= dx * 0.0065;
+        this.parkOrbitTargetPitch = THREE.MathUtils.clamp(
+          this.parkOrbitTargetPitch + dy * 0.0052,
+          0.04,
+          1.05,
+        );
+      }
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+    } else if (this.orbitPointers.size === 2) {
+      const entries = Array.from(this.orbitPointers.entries());
+      const other = entries.find(([id]) => id !== e.pointerId)?.[1];
+      if (other) {
+        const prevDist = Math.hypot(prev.x - other.x, prev.y - other.y);
+        prev.x = e.clientX;
+        prev.y = e.clientY;
+        const nextDist = Math.hypot(prev.x - other.x, prev.y - other.y);
+        const pinchDelta = (prevDist - nextDist) * 0.02;
+        if (this.photoModeActive) {
+          this.photoTargetDist = THREE.MathUtils.clamp(
+            this.photoTargetDist + pinchDelta,
+            3.2,
+            15.0,
+          );
+          this.hudEmitTimer = 1;
+        } else if (this.isParked) {
+          this.parkOrbitTargetDist = THREE.MathUtils.clamp(
+            this.parkOrbitTargetDist + pinchDelta,
+            3.6,
+            13.5,
+          );
+        }
+      }
+    }
+  };
+
+  private handleCanvasPointerUp = (e: PointerEvent): void => {
+    this.orbitPointers.delete(e.pointerId);
+    try {
+      if (this.renderer.domElement.hasPointerCapture(e.pointerId)) {
+        this.renderer.domElement.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore release failure
+    }
+  };
+
+  private handleCanvasWheel = (e: WheelEvent): void => {
+    if (!this.canOrbitCameraNow()) return;
+    e.preventDefault();
+    const delta = e.deltaY * 0.006;
+    if (this.photoModeActive) {
+      this.photoTargetDist = THREE.MathUtils.clamp(this.photoTargetDist + delta, 3.2, 15.0);
+      this.hudEmitTimer = 1;
+    } else if (this.isParked) {
+      this.parkOrbitTargetDist = THREE.MathUtils.clamp(this.parkOrbitTargetDist + delta, 3.6, 13.5);
+    }
+  };
+
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
     this.onContextStatus(true);
@@ -2562,6 +2913,11 @@ export class DriftGameEngine {
 
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+    this.renderer.domElement.removeEventListener('pointermove', this.handleCanvasPointerMove);
+    this.renderer.domElement.removeEventListener('pointerup', this.handleCanvasPointerUp);
+    this.renderer.domElement.removeEventListener('pointercancel', this.handleCanvasPointerUp);
+    this.renderer.domElement.removeEventListener('wheel', this.handleCanvasWheel);
 
     this.carRig.dispose();
     this.botRig?.dispose();

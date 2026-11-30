@@ -12,6 +12,8 @@ import {
   GameMode,
   GameSettings,
   HudTelemetry,
+  PHOTO_FILTERS,
+  PhotoModeState,
   ReplayCameraMode,
   ReplayClipSource,
   TOUCH_LAYOUT_PRESETS,
@@ -85,6 +87,14 @@ const INITIAL_TELEMETRY: HudTelemetry = {
     playerFinishTime: null,
     botFinishTime: null,
     highestBotBeaten: 0,
+  },
+  photo: {
+    active: false,
+    zoomFov: 58,
+    distance: 6.8,
+    exposure: 1.1,
+    rollDeg: 0,
+    filter: 'none',
   },
 };
 
@@ -173,6 +183,9 @@ export default function App() {
   );
   const [contextLost, setContextLost] = useState(false);
   const [telemetry, setTelemetry] = useState<HudTelemetry>(INITIAL_TELEMETRY);
+  const [photoHudHidden, setPhotoHudHidden] = useState(false);
+  const [lastPhotoUrl, setLastPhotoUrl] = useState<string | null>(null);
+  const photoPreviewTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -184,9 +197,13 @@ export default function App() {
       (lost) => setContextLost(lost),
     );
     engine.updateSettings(loadSavedSettings());
+    engine.setLandscapeRotated(window.innerHeight > window.innerWidth);
     engineRef.current = engine;
 
     return () => {
+      if (photoPreviewTimerRef.current !== null) {
+        window.clearTimeout(photoPreviewTimerRef.current);
+      }
       engine.dispose();
       engineRef.current = null;
     };
@@ -242,8 +259,9 @@ export default function App() {
     };
   }, [lockLandscapeOrientation]);
 
-  // Ensure Three.js canvas matches rotated landscape container dimensions immediately
+  // Ensure Three.js canvas and pointer orbit match rotated landscape container dimensions
   useEffect(() => {
+    engineRef.current?.setLandscapeRotated(isLandscapeRotated);
     const raf = requestAnimationFrame(() => {
       window.dispatchEvent(new Event('resize'));
     });
@@ -275,14 +293,25 @@ export default function App() {
     }
   }, [enterLandscapeFullscreen]);
 
-  // Global keyboard shortcuts: Camera (C), Reset (R), Hide Dock (H), Mute (M), Fullscreen (F), Park (P), Replay (V)
+  // Global keyboard shortcuts: Camera (C), Reset (R), Hide HUD/Dock (H), Mute (M), Fullscreen (F), Park (P), Replay (V), Photo Mode (O)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
-      if (e.code === 'KeyC') {
+      if (e.code === 'KeyO') {
+        if (telemetry.photo.active) {
+          setPhotoHudHidden(false);
+          engineRef.current?.exitPhotoMode();
+        } else {
+          setSettingsOpen(false);
+          setEditingLayout(false);
+          setPhotoHudHidden(false);
+          engineRef.current?.enterPhotoMode();
+        }
+      } else if (e.code === 'KeyC') {
+        if (telemetry.photo.active) return;
         setCameraMode((prev) => {
           const next: CameraMode =
             prev === 'chase' ? 'drift' : prev === 'drift' ? 'hood' : 'chase';
@@ -290,9 +319,17 @@ export default function App() {
           return next;
         });
       } else if (e.code === 'KeyR') {
-        engineRef.current?.resetCarToTrack();
+        if (telemetry.photo.active) {
+          engineRef.current?.resetPhotoCamera();
+        } else {
+          engineRef.current?.resetCarToTrack();
+        }
       } else if (e.code === 'KeyH') {
-        setDockCollapsed((prev) => !prev);
+        if (telemetry.photo.active) {
+          setPhotoHudHidden((prev) => !prev);
+        } else {
+          setDockCollapsed((prev) => !prev);
+        }
       } else if (e.code === 'KeyM') {
         setMuted((prev) => {
           const next = !prev;
@@ -304,6 +341,7 @@ export default function App() {
       } else if (e.code === 'KeyP') {
         engineRef.current?.toggleParkBrake();
       } else if (e.code === 'KeyV') {
+        if (telemetry.photo.active) return;
         if (telemetry.replay.active) {
           engineRef.current?.stopReplay();
         } else {
@@ -312,14 +350,24 @@ export default function App() {
           engineRef.current?.startReplay(telemetry.replay.hasBestDrift ? 'best' : 'recent');
         }
       } else if (e.code === 'Escape') {
-        setSettingsOpen(false);
-        setEditingLayout(false);
-        engineRef.current?.stopReplay();
+        if (telemetry.photo.active) {
+          setPhotoHudHidden(false);
+          engineRef.current?.exitPhotoMode();
+        } else {
+          setSettingsOpen(false);
+          setEditingLayout(false);
+          engineRef.current?.stopReplay();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleFullscreen, telemetry.replay.active, telemetry.replay.hasBestDrift]);
+  }, [
+    handleToggleFullscreen,
+    telemetry.photo.active,
+    telemetry.replay.active,
+    telemetry.replay.hasBestDrift,
+  ]);
 
   const handleStartGame = useCallback(() => {
     setIsPlaying(true);
@@ -468,6 +516,58 @@ export default function App() {
     engineRef.current?.setReplayCameraMode(mode);
   }, []);
 
+  const handleEnterPhotoMode = useCallback(() => {
+    setSettingsOpen(false);
+    setEditingLayout(false);
+    setPhotoHudHidden(false);
+    engineRef.current?.enterPhotoMode();
+  }, []);
+
+  const handleExitPhotoMode = useCallback(() => {
+    setPhotoHudHidden(false);
+    engineRef.current?.exitPhotoMode();
+  }, []);
+
+  const handleUpdatePhotoSettings = useCallback(
+    (patch: Partial<Omit<PhotoModeState, 'active'>>) => {
+      engineRef.current?.updatePhotoSettings(patch);
+    },
+    [],
+  );
+
+  const handleResetPhotoCamera = useCallback(() => {
+    engineRef.current?.resetPhotoCamera();
+  }, []);
+
+  const handleCapturePhoto = useCallback(() => {
+    const dataUrl = engineRef.current?.capturePhotoDataUrl();
+    if (!dataUrl) return;
+
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+      .slice(0, 19);
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `tokyo-zer0-drift-${stamp}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    setLastPhotoUrl(dataUrl);
+    if (photoPreviewTimerRef.current !== null) {
+      window.clearTimeout(photoPreviewTimerRef.current);
+    }
+    photoPreviewTimerRef.current = window.setTimeout(() => {
+      setLastPhotoUrl(null);
+      photoPreviewTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  const activePhotoFilterCss = telemetry.photo.active
+    ? (PHOTO_FILTERS.find((f) => f.id === telemetry.photo.filter)?.cssFilter ?? 'none')
+    : 'none';
+
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-[#080a0f]">
       {/* Always-Landscape Stage (rotates 90deg seamlessly if device is held upright) */}
@@ -481,6 +581,7 @@ export default function App() {
         {/* Dedicated isolated WebGL canvas mount */}
         <div
           ref={canvasMountRef}
+          style={activePhotoFilterCss !== 'none' ? { filter: activePhotoFilterCss } : undefined}
           className="absolute inset-0 h-full w-full"
           aria-label="Paparan 3D Permainan Drift Kereta Jepun"
         />
@@ -507,6 +608,8 @@ export default function App() {
           settings={settings}
           touchLayout={touchLayout}
           telemetry={telemetry}
+          photoHudHidden={photoHudHidden}
+          lastPhotoUrl={lastPhotoUrl}
           onStartGame={handleStartGame}
           onSelectGameMode={handleSelectGameMode}
           onSelectBotLevel={handleSelectBotLevel}
@@ -537,6 +640,12 @@ export default function App() {
           onSelectReplaySpeed={handleSelectReplaySpeed}
           onSeekReplay={handleSeekReplay}
           onSelectReplayCamera={handleSelectReplayCamera}
+          onEnterPhotoMode={handleEnterPhotoMode}
+          onExitPhotoMode={handleExitPhotoMode}
+          onTogglePhotoHud={() => setPhotoHudHidden((v) => !v)}
+          onUpdatePhotoSettings={handleUpdatePhotoSettings}
+          onResetPhotoCamera={handleResetPhotoCamera}
+          onCapturePhoto={handleCapturePhoto}
         />
       </div>
     </main>

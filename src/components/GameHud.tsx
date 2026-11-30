@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Aperture,
   Camera,
   Check,
   ChevronDown,
   ChevronUp,
   CloudFog,
   CloudRain,
+  Download,
   Eye,
+  EyeOff,
   Film,
   Gamepad2,
   Maximize2,
@@ -43,6 +46,8 @@ import {
   GraphicsQuality,
   HudTelemetry,
   JAPANESE_CARS,
+  PHOTO_FILTERS,
+  PhotoModeState,
   ReplayCameraMode,
   ReplayClipSource,
   TOUCH_LAYOUT_PRESETS,
@@ -78,6 +83,8 @@ interface GameHudProps {
   settings: GameSettings;
   touchLayout: TouchLayoutMap;
   telemetry: HudTelemetry;
+  photoHudHidden: boolean;
+  lastPhotoUrl: string | null;
   onStartGame: () => void;
   onSelectGameMode: (mode: GameMode) => void;
   onSelectBotLevel: (level: BotLevel) => void;
@@ -108,6 +115,12 @@ interface GameHudProps {
   onSelectReplaySpeed: (speed: 0.5 | 1 | 1.5) => void;
   onSeekReplay: (timeSec: number) => void;
   onSelectReplayCamera: (mode: ReplayCameraMode) => void;
+  onEnterPhotoMode: () => void;
+  onExitPhotoMode: () => void;
+  onTogglePhotoHud: () => void;
+  onUpdatePhotoSettings: (patch: Partial<Omit<PhotoModeState, 'active'>>) => void;
+  onResetPhotoCamera: () => void;
+  onCapturePhoto: () => void;
 }
 
 const TOUCH_BUTTON_META: Record<
@@ -164,6 +177,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   settings,
   touchLayout,
   telemetry,
+  photoHudHidden,
+  lastPhotoUrl,
   onStartGame,
   onSelectGameMode,
   onSelectBotLevel,
@@ -194,6 +209,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   onSelectReplaySpeed,
   onSeekReplay,
   onSelectReplayCamera,
+  onEnterPhotoMode,
+  onExitPhotoMode,
+  onTogglePhotoHud,
+  onUpdatePhotoSettings,
+  onResetPhotoCamera,
+  onCapturePhoto,
 }) => {
   const [linkSteering, setLinkSteering] = useState(true);
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
@@ -220,13 +241,14 @@ export const GameHud: React.FC<GameHudProps> = ({
   const rpmSegments = 16;
   const activeSegments = Math.round(telemetry.rpmRatio * rpmSegments);
   const isReplay = telemetry.replay.active;
+  const isPhoto = telemetry.photo.active;
   const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
 
   useEffect(() => {
-    if (settingsOpen || dockCollapsed || editingLayout || isReplay) {
+    if (settingsOpen || dockCollapsed || editingLayout || isReplay || isPhoto) {
       setAtmosphereOpen(false);
     }
-  }, [settingsOpen, dockCollapsed, editingLayout, isReplay]);
+  }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto]);
 
   useEffect(() => {
     if (canShowParkButton && activeDrift) {
@@ -237,17 +259,17 @@ export const GameHud: React.FC<GameHudProps> = ({
   }, [canShowParkButton, activeDrift, onTouchInput]);
 
   useEffect(() => {
-    if (!isPlaying || !showTouchControls || editingLayout || isReplay) {
+    if (!isPlaying || !showTouchControls || editingLayout || isReplay || isPhoto) {
       pedalPointerRef.current = { throttle: null, brake: null, handbrake: null };
       setActiveGas(false);
       setActiveBrake(false);
       setActiveDrift(false);
       onTouchInput({ throttle: false, brake: false, handbrake: false, steerAnalog: undefined });
     }
-  }, [isPlaying, showTouchControls, editingLayout, isReplay, onTouchInput]);
+  }, [isPlaying, showTouchControls, editingLayout, isReplay, isPhoto, onTouchInput]);
 
   const speedLinesOpacity =
-    !editingLayout && !telemetry.isParked && (isPlaying || isReplay)
+    !editingLayout && !isPhoto && !telemetry.isParked && (isPlaying || isReplay)
       ? telemetry.isDrifting
         ? Math.min(0.52, 0.24 + (telemetry.slipAngleDeg / 55) * 0.28)
         : telemetry.speedKmh > 95
@@ -508,7 +530,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Non-blocking Portrait Landscape Recommendation Bar */}
-      {showPortraitPrompt && !editingLayout && (
+      {showPortraitPrompt && !editingLayout && !isPhoto && (
         <div className="pointer-events-auto fixed top-3 left-1/2 z-30 flex w-[min(420px,94vw)] -translate-x-1/2 items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3.5 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-slate-200">
             <Smartphone className="h-4 w-4 rotate-90 text-amber-400 shrink-0" />
@@ -533,8 +555,241 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
+      {/* Photo Mode Studio Overlay (HUD stripped, scene frozen, orbit + camera sliders + filters + screenshot) */}
+      {!editingLayout && isPhoto && (
+        <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-3 sm:p-4">
+          {!photoHudHidden && (
+            <>
+              {/* Subtle Viewfinder Corner Frame */}
+              <div className="pointer-events-none fixed inset-5 border border-white/10" aria-hidden="true">
+                <div className="absolute -top-px -left-px h-4 w-4 border-t-2 border-l-2 border-sky-400/70" />
+                <div className="absolute -top-px -right-px h-4 w-4 border-t-2 border-r-2 border-sky-400/70" />
+                <div className="absolute -bottom-px -left-px h-4 w-4 border-b-2 border-l-2 border-sky-400/70" />
+                <div className="absolute -bottom-px -right-px h-4 w-4 border-b-2 border-r-2 border-sky-400/70" />
+              </div>
+
+              {/* Photo Mode Top Header */}
+              <div className="relative z-10 flex flex-wrap items-start justify-between gap-2">
+                <div className="pointer-events-auto rounded-xl border border-sky-400/40 bg-[#080d18]/92 px-3.5 py-2 text-xs shadow-lg">
+                  <div className="flex items-center gap-2">
+                    <Aperture className="h-4 w-4 text-sky-400 shrink-0" />
+                    <span className="font-display text-sm font-bold tracking-wide text-slate-100">
+                      MOD FOTO · ADEGAN BEKU
+                    </span>
+                    <span className="rounded bg-sky-400/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-sky-300">
+                      {activeSpec.name}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-300">
+                    Seret skrin untuk pusing kamera · Tatal / cubit 2 jari untuk zum
+                  </div>
+                </div>
+
+                <div className="pointer-events-auto flex flex-col items-end gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onTogglePhotoHud}
+                      className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#080d18]/92 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                      title="Sembunyi UI Foto (H)"
+                    >
+                      <EyeOff className="h-3.5 w-3.5 text-sky-300" />
+                      <span>Sembunyi UI (H)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onResetPhotoCamera}
+                      className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#080d18]/92 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                      title="Reset Sudut & Tetapan Kamera (R)"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Reset</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onExitPhotoMode}
+                      className="flex items-center gap-1 rounded-lg bg-red-600 px-3.5 py-1.5 font-display text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
+                      title="Keluar Mod Foto (Esc)"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>Keluar (Esc)</span>
+                    </button>
+                  </div>
+
+                  {lastPhotoUrl && (
+                    <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-[#080d18]/95 p-1.5 text-xs text-emerald-200 shadow-lg">
+                      <img
+                        src={lastPhotoUrl}
+                        alt="Pratonton tangkapan skrin"
+                        className="h-10 w-16 rounded border border-white/15 object-cover"
+                      />
+                      <div className="pr-1.5">
+                        <div className="font-display text-[11px] font-bold text-emerald-300">
+                          Foto Disimpan!
+                        </div>
+                        <div className="text-[10px] text-slate-400">Fail PNG dimuat turun</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Photo Mode Bottom Camera Controls */}
+              <div className="relative z-10 mx-auto w-[min(900px,96vw)] pointer-events-auto rounded-xl border border-sky-400/35 bg-[#080d18]/94 p-3 text-xs text-slate-200 shadow-2xl">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[11px] text-slate-300">
+                      <span>Zum Lensa (FOV)</span>
+                      <span className="font-mono-tabular font-semibold text-sky-300">
+                        {Math.round(telemetry.photo.zoomFov)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={26}
+                      max={82}
+                      step={1}
+                      value={telemetry.photo.zoomFov}
+                      onChange={(e) =>
+                        onUpdatePhotoSettings({ zoomFov: parseFloat(e.target.value) })
+                      }
+                      className="h-1.5 w-full cursor-pointer accent-sky-400"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[11px] text-slate-300">
+                      <span>Jarak Kamera</span>
+                      <span className="font-mono-tabular font-semibold text-sky-300">
+                        {telemetry.photo.distance.toFixed(1)}m
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={3.2}
+                      max={15}
+                      step={0.2}
+                      value={telemetry.photo.distance}
+                      onChange={(e) =>
+                        onUpdatePhotoSettings({ distance: parseFloat(e.target.value) })
+                      }
+                      className="h-1.5 w-full cursor-pointer accent-sky-400"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[11px] text-slate-300">
+                      <span>Pendedahan (Exposure)</span>
+                      <span className="font-mono-tabular font-semibold text-amber-300">
+                        {telemetry.photo.exposure.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.45}
+                      max={2.1}
+                      step={0.05}
+                      value={telemetry.photo.exposure}
+                      onChange={(e) =>
+                        onUpdatePhotoSettings({ exposure: parseFloat(e.target.value) })
+                      }
+                      className="h-1.5 w-full cursor-pointer accent-amber-400"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[11px] text-slate-300">
+                      <span>Miring (Roll)</span>
+                      <span className="font-mono-tabular font-semibold text-amber-300">
+                        {telemetry.photo.rollDeg > 0
+                          ? `+${Math.round(telemetry.photo.rollDeg)}°`
+                          : `${Math.round(telemetry.photo.rollDeg)}°`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-20}
+                      max={20}
+                      step={1}
+                      value={telemetry.photo.rollDeg}
+                      onChange={(e) =>
+                        onUpdatePhotoSettings({ rollDeg: parseFloat(e.target.value) })
+                      }
+                      className="h-1.5 w-full cursor-pointer accent-amber-400"
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {PHOTO_FILTERS.map((f) => {
+                      const active = telemetry.photo.filter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => onUpdatePhotoSettings({ filter: f.id })}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-amber-400 text-slate-950 font-bold'
+                              : 'border border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onCapturePhoto}
+                    className="flex items-center gap-2 rounded-lg bg-sky-400 px-4 py-2 font-display text-xs font-black tracking-wide text-slate-950 hover:bg-sky-300 cursor-pointer shrink-0"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Tangkap Gambar (PNG)</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {photoHudHidden && (
+            <div className="mt-auto flex items-end justify-between">
+              <div>
+                {lastPhotoUrl && (
+                  <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-[#080d18]/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300">
+                    <span>Foto PNG disimpan!</span>
+                  </div>
+                )}
+              </div>
+              <div className="pointer-events-auto flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onCapturePhoto}
+                  className="flex items-center gap-1.5 rounded-lg bg-sky-400/90 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-sky-300 cursor-pointer"
+                  title="Tangkap Gambar (PNG)"
+                >
+                  <Aperture className="h-3.5 w-3.5" />
+                  <span>Tangkap</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onTogglePhotoHud}
+                  className="flex items-center gap-1.5 rounded-lg border border-white/20 bg-[#080d18]/85 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800 cursor-pointer"
+                  title="Papar UI Foto (H)"
+                >
+                  <Eye className="h-3.5 w-3.5 text-sky-300" />
+                  <span>Papar UI (H)</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Top Bar: Replay Cinema Header OR Live Driving Scoreboard */}
-      {!editingLayout && isReplay && (
+      {!editingLayout && isReplay && !isPhoto && (
         <div className="relative z-20 flex flex-wrap items-start justify-between gap-3 p-3 sm:p-4">
           <div className="pointer-events-auto rounded-xl border border-amber-400/40 bg-[#0a0d14]/92 px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -640,7 +895,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {!editingLayout && !isReplay && (
+      {!editingLayout && !isReplay && !isPhoto && (
         <div className="relative z-20 flex items-start justify-between gap-3 p-3 sm:p-4">
           {/* Top-Left: Clean Title & Tabular Telemetry */}
           <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
@@ -879,18 +1134,25 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
 
               {canShowParkButton && (
-                <button
-                  type="button"
-                  onClick={onToggleParkBrake}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
-                    telemetry.isParked
-                      ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
-                      : 'border-white/15 bg-[#0a0d14]/90 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  <ParkingSquare className="h-3.5 w-3.5 text-amber-400" />
-                  <span>{telemetry.isParked ? 'Park Aktif (P)' : 'Handbrake Park (P)'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={onToggleParkBrake}
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                      telemetry.isParked
+                        ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
+                        : 'border-white/15 bg-[#0a0d14]/90 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <ParkingSquare className="h-3.5 w-3.5 text-amber-400" />
+                    <span>{telemetry.isParked ? 'Park Aktif (P)' : 'Handbrake Park (P)'}</span>
+                  </button>
+                  {telemetry.isParked && (
+                    <div className="rounded-lg border border-amber-400/40 bg-[#0a0d14]/90 px-2.5 py-1 text-[10px] font-medium text-amber-200">
+                      Seret skrin gerak kamera · Tatal/Cubit untuk zum
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -901,6 +1163,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {isPlaying &&
         !editingLayout &&
         !isReplay &&
+        !isPhoto &&
         gameMode === 'race' &&
         telemetry.race.phase === 'countdown' && (
           <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
@@ -922,6 +1185,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {isPlaying &&
         !editingLayout &&
         !isReplay &&
+        !isPhoto &&
         gameMode === 'race' &&
         telemetry.race.phase === 'finished' && (
           <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center p-4">
@@ -997,7 +1261,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
 
       {/* Center Start Prompt Banner */}
-      {!isPlaying && !editingLayout && !isReplay && (
+      {!isPlaying && !editingLayout && !isReplay && !isPhoto && (
         <div className="pointer-events-none relative z-20 flex flex-col items-center justify-end pb-2">
           <div className="pointer-events-auto flex max-w-[min(640px,95vw)] flex-col items-center gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-4 py-3 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
             {/* Mode + Map Selector Row */}
@@ -1145,7 +1409,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Customizable Positioned On-Screen Controls: Steering Wheel, Gas, Brake + Drift / Park */}
-      {isPlaying && showTouchControls && !editingLayout && !isReplay && (
+      {isPlaying && showTouchControls && !editingLayout && !isReplay && !isPhoto && (
         <div className="pointer-events-none fixed inset-0 z-10">
           {/* Steering Wheel */}
           <div
@@ -1311,7 +1575,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Cinematic Replay Playback Control Dock */}
-      {!editingLayout && isReplay && (
+      {!editingLayout && isReplay && !isPhoto && (
         <div className="pointer-events-none relative z-20 flex flex-col items-center pb-3 px-3">
           <div className="pointer-events-auto flex w-[min(920px,96vw)] flex-col gap-2.5 rounded-xl border border-amber-400/35 bg-[#0a0d14]/94 p-3 text-xs">
             {/* Scrubber Row */}
@@ -1396,6 +1660,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
+                  onClick={onEnterPhotoMode}
+                  className="flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1.5 font-display text-xs font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                  title="Ambil Foto Adegan Ini (O)"
+                >
+                  <Aperture className="h-3.5 w-3.5" />
+                  <span>Mod Foto</span>
+                </button>
+                <button
+                  type="button"
                   onClick={onToggleMute}
                   className="flex items-center justify-center rounded-lg border border-white/10 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
                   aria-label={muted ? 'Buka Bunyi' : 'Bisukan Bunyi'}
@@ -1421,7 +1694,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Collapsible Unified Bottom Control Dock */}
-      {!editingLayout && !isReplay && (
+      {!editingLayout && !isReplay && !isPhoto && (
         <div className="pointer-events-none relative z-20 flex flex-col items-center pb-3 px-3">
           <div
             className={`pointer-events-auto flex flex-col items-center transition-transform duration-200 ease-out ${
@@ -2088,6 +2361,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                   title="Kawalan Sentuh"
                 >
                   <Gamepad2 className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onEnterPhotoMode}
+                  className="flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Mod Foto — Beku Adegan & Tangkap Gambar (O)"
+                >
+                  <Aperture className="h-3.5 w-3.5" />
+                  <span>Foto</span>
                 </button>
 
                 <button

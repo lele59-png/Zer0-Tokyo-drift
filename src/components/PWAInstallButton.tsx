@@ -57,7 +57,7 @@ export const PWAInstallButton: React.FC = () => {
                     className="h-10 w-10 rounded-lg border border-white/15 object-cover"
                   />
                   <h3 className="font-display text-base font-bold">
-                    Pasang Touge Drift
+                    Pasang Tokyo Zer0 drift
                   </h3>
                 </div>
                 <button

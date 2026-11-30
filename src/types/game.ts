@@ -234,6 +234,52 @@ export interface ReplayPlaybackState {
   replayHandbrake: boolean;
 }
 
+export type PhotoFilterId = 'none' | 'initiald' | 'neon' | 'cold' | 'sakura' | 'mono';
+
+export interface PhotoFilterSpec {
+  id: PhotoFilterId;
+  label: string;
+  cssFilter: string;
+}
+
+export const PHOTO_FILTERS: PhotoFilterSpec[] = [
+  { id: 'none', label: 'Asli', cssFilter: 'none' },
+  {
+    id: 'initiald',
+    label: 'Touge 90an',
+    cssFilter: 'contrast(1.16) saturate(1.15) sepia(0.14) brightness(0.98)',
+  },
+  {
+    id: 'neon',
+    label: 'Anime Neon',
+    cssFilter: 'contrast(1.22) saturate(1.45) hue-rotate(-6deg)',
+  },
+  {
+    id: 'cold',
+    label: 'Malam Sejuk',
+    cssFilter: 'contrast(1.14) saturate(0.92) hue-rotate(14deg) brightness(0.96)',
+  },
+  {
+    id: 'sakura',
+    label: 'Sakura Hangat',
+    cssFilter: 'contrast(1.08) saturate(1.25) sepia(0.18) brightness(1.04)',
+  },
+  {
+    id: 'mono',
+    label: 'Manga B&W',
+    cssFilter: 'grayscale(1) contrast(1.38) brightness(1.03)',
+  },
+];
+
+export interface PhotoModeState {
+  active: boolean;
+  zoomFov: number;   // 26 .. 82 degrees
+  distance: number;  // 3.2 .. 15.0 meters
+  exposure: number;  // 0.45 .. 2.10
+  rollDeg: number;   // -20 .. +20 degrees
+  filter: PhotoFilterId;
+}
+
 export type GameMode = 'solo' | 'race';
 
 export type BotLevel = 1 | 2 | 3 | 4 | 5;
@@ -396,6 +442,7 @@ export interface HudTelemetry {
   altitudeMeters: number;
   fps: number;
   weather: WeatherMode;
+  photo: PhotoModeState;
   replay: ReplayPlaybackState;
   race: RaceTelemetry;
 }
