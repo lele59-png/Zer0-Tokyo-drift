@@ -583,7 +583,8 @@ export function buildJapaneseCar(
     }),
   );
   const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-  contactShadow.position.y = 0.032;
+  contactShadow.position.y = 0.045;
+  contactShadow.renderOrder = 3;
   root.add(contactShadow);
 
   return {

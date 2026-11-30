@@ -1,6 +1,6 @@
 export type CarId = 'ae86' | 's15' | 'fd3s' | 'r34';
 
-export type TrackMapId = 'circuit' | 'mountain' | 'city';
+export type TrackMapId = 'circuit' | 'mountain' | 'city' | 'f1';
 
 export interface TrackMapSpec {
   id: TrackMapId;
@@ -34,6 +34,14 @@ export const TRACK_MAPS: TrackMapSpec[] = [
     shortLabel: 'Jalan Bandar',
     jpName: '東京シティ · 首都高',
     description: 'Litar jalan bandar bercahaya neon dengan selekoh 90° & lebuh raya lurus',
+    isPointToPoint: false,
+  },
+  {
+    id: 'f1',
+    name: 'Suzuka GP · Litar F1',
+    shortLabel: 'Litar F1',
+    jpName: '鈴鹿F1サーキット',
+    description: 'Litar lumba F1 berkelajuan tinggi dengan selekoh S, chicane & trek lurus DRS',
     isPointToPoint: false,
   },
 ];
@@ -208,6 +216,7 @@ export interface GameSettings {
   steerSensitivityRight: number; // 0.4 .. 1.8
   graphicsQuality: GraphicsQuality;
   fpsLimit: FpsLimit;
+  tireSmokeEnabled: boolean;
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
@@ -215,6 +224,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   steerSensitivityRight: 1.0,
   graphicsQuality: 'medium',
   fpsLimit: 60,
+  tireSmokeEnabled: true,
 };
 
 export type ReplayCameraMode = 'auto' | 'trackside' | 'lowWheel' | 'drone' | 'heli';
@@ -406,6 +416,23 @@ export const BOT_TIERS: BotTierSpec[] = [
 
 export type RacePhase = 'idle' | 'countdown' | 'racing' | 'finished';
 
+export interface RaceMinimapPoint {
+  x: number;
+  y: number;
+}
+
+export interface RaceMinimapState {
+  mapId: TrackMapId;
+  isClosed: boolean;
+  points: RaceMinimapPoint[];
+  startPos: RaceMinimapPoint;
+  finishPos: RaceMinimapPoint;
+  playerPos: RaceMinimapPoint;
+  playerYaw: number;
+  botPos: RaceMinimapPoint;
+  botYaw: number;
+}
+
 export interface RaceTelemetry {
   mode: GameMode;
   botLevel: BotLevel;
@@ -428,6 +455,7 @@ export interface RaceTelemetry {
   playerFinishTime: number | null;
   botFinishTime: number | null;
   highestBotBeaten: number;
+  minimap: RaceMinimapState;
 }
 
 export interface CareerRecordEntry {

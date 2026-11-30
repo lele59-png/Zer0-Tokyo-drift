@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TrackMapId } from '../types/game';
+import { RaceMinimapPoint, TrackMapId } from '../types/game';
 import { ProceduralTextures } from './textures';
 import { attachAnimeOutline } from './animeToon';
 
@@ -50,6 +50,10 @@ export interface TougeTrack {
     slopeGradZ: number;
     distSq: number;
   };
+  minimapPoints: RaceMinimapPoint[];
+  minimapStartPos: RaceMinimapPoint;
+  minimapFinishPos: RaceMinimapPoint;
+  projectToMinimap: (x: number, z: number) => RaceMinimapPoint;
   updateScenery: (dt: number, carPos: THREE.Vector3, animatePetals: boolean) => void;
   dispose: () => void;
 }
@@ -71,6 +75,7 @@ export function buildTougeTrack(
   // Map 1 ('circuit'): Closed-loop Hakone flat circuit
   // Map 2 ('mountain'): Point-to-point Akina uphill climb with switchback hairpins (y: 0m -> 88m)
   // Map 3 ('city'): Closed-loop Tokyo urban avenue & Shuto expressway street circuit
+  // Map 4 ('f1'): Closed-loop high-speed FIA Grade 1 Grand Prix circuit (Suzuka-inspired flow)
   const controlPoints =
     mapId === 'circuit'
       ? [
@@ -104,23 +109,42 @@ export function buildTougeTrack(
             new THREE.Vector3(215, 0, -235), // Northern urban loop corner
             new THREE.Vector3(95, 0, -245),  // Backstraight approaching main avenue
           ]
-        : [
-            new THREE.Vector3(0, 0, -320),      // Valley start plaza
-            new THREE.Vector3(0, 1.2, -230),    // Launch straight
-            new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
-            new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
-            new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
-            new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
-            new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
-            new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
-            new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
-            new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
-            new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
-            new THREE.Vector3(65, 76.5, 240),   // Ridge approach
-            new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
-            new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
-            new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
-          ];
+        : mapId === 'f1'
+          ? [
+              new THREE.Vector3(0, 0, -205),    // Start/Finish Pit Straight Entry
+              new THREE.Vector3(0, 0, -35),     // Main DRS Straight Mid
+              new THREE.Vector3(0, 0, 125),     // Turn 1 Braking Zone
+              new THREE.Vector3(60, 0, 210),    // Turn 1-2 Sweeping Right
+              new THREE.Vector3(145, 0, 225),   // Esses Sector Entry
+              new THREE.Vector3(210, 0, 160),   // Esses Right Apex
+              new THREE.Vector3(175, 0, 85),    // Esses Left Exit
+              new THREE.Vector3(245, 0, 15),    // Dunlop Sweeper
+              new THREE.Vector3(285, 0, -75),   // Degner Double Apex
+              new THREE.Vector3(215, 0, -140),  // Hairpin Entry
+              new THREE.Vector3(135, 0, -95),   // Hairpin Apex
+              new THREE.Vector3(180, 0, -205),  // 200R Fast Bend
+              new THREE.Vector3(115, 0, -285),  // Spoon Curve Exit
+              new THREE.Vector3(-15, 0, -295),  // Back Straight / 130R Flat-out
+              new THREE.Vector3(-55, 0, -255),  // Casio Triangle Chicane Left
+              new THREE.Vector3(-8, 0, -245),   // Casio Triangle Exit onto Main Straight
+            ]
+          : [
+              new THREE.Vector3(0, 0, -320),      // Valley start plaza
+              new THREE.Vector3(0, 1.2, -230),    // Launch straight
+              new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
+              new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
+              new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
+              new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
+              new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
+              new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
+              new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
+              new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
+              new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
+              new THREE.Vector3(65, 76.5, 240),   // Ridge approach
+              new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
+              new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
+              new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
+            ];
 
   const curve = new THREE.CatmullRomCurve3(controlPoints, isClosed, 'catmullrom', 0.45);
   const totalLength = curve.getLength();
@@ -212,8 +236,9 @@ export function buildTougeTrack(
         const b = vIdx + 1;
         const c = vIdx + 2;
         const d = vIdx + 3;
-        indices.push(a, c, b);
-        indices.push(b, c, d);
+        // s.right = flatTangent × up, so (p1 - p0) × (next - curr) points +Y upward
+        indices.push(a, b, c);
+        indices.push(b, d, c);
       }
     }
 
@@ -285,7 +310,7 @@ export function buildTougeTrack(
   );
   const roadMat = track(
     new THREE.MeshToonMaterial({
-      map: textures.asphaltMap,
+      map: mapId === 'f1' ? textures.f1AsphaltMap : textures.asphaltMap,
       normalMap: textures.asphaltNormalMap,
       normalScale: new THREE.Vector2(0.25, 0.25),
       gradientMap: textures.toonGradientMap,
@@ -330,10 +355,10 @@ export function buildTougeTrack(
   rightKerb.receiveShadow = true;
   group.add(leftKerb, rightKerb);
 
-  // 3. Gravel Shoulder Strip (or Urban Concrete Sidewalk on City map)
+  // 3. Gravel Shoulder Strip (Urban Concrete Sidewalk on City map, FIA Run-off Apron on F1 map)
   const shoulderMat = track(
     new THREE.MeshToonMaterial({
-      color: mapId === 'city' ? 0x334155 : 0x253244,
+      color: mapId === 'city' ? 0x334155 : mapId === 'f1' ? 0x0f4d3b : 0x253244,
       gradientMap: textures.toonGradientMap,
     }),
   );
@@ -365,6 +390,97 @@ export function buildTougeTrack(
     shoulderMat,
   );
   group.add(leftShoulder, rightShoulder);
+
+  if (mapId === 'f1') {
+    // Outer gravel / asphalt run-off trap outside FIA barriers
+    const gravelMat = track(
+      new THREE.MeshToonMaterial({
+        color: 0x3b4252,
+        gradientMap: textures.toonGradientMap,
+      }),
+    );
+    const leftGravel = new THREE.Mesh(
+      track(
+        createRibbonGeometry(
+          -(GUARDRAIL_HALF_WIDTH + 5.8),
+          -(GUARDRAIL_HALF_WIDTH + 0.4),
+          -0.02,
+          -0.02,
+          14,
+        ),
+      ),
+      gravelMat,
+    );
+    const rightGravel = new THREE.Mesh(
+      track(
+        createRibbonGeometry(
+          GUARDRAIL_HALF_WIDTH + 0.4,
+          GUARDRAIL_HALF_WIDTH + 5.8,
+          -0.02,
+          -0.02,
+          14,
+        ),
+      ),
+      gravelMat,
+    );
+    group.add(leftGravel, rightGravel);
+
+    // Painted F1 Staggered Starting Grid Boxes (aligned behind startLineSample)
+    const gridCanvas = document.createElement('canvas');
+    gridCanvas.width = 128;
+    gridCanvas.height = 192;
+    const gctx = gridCanvas.getContext('2d')!;
+    gctx.clearRect(0, 0, 128, 192);
+    gctx.strokeStyle = 'rgba(248, 250, 252, 0.94)';
+    gctx.lineWidth = 12;
+    gctx.beginPath();
+    gctx.moveTo(14, 72);
+    gctx.lineTo(14, 14);
+    gctx.lineTo(114, 14);
+    gctx.lineTo(114, 72);
+    gctx.stroke();
+    const gridTex = track(new THREE.CanvasTexture(gridCanvas));
+    gridTex.colorSpace = THREE.SRGBColorSpace;
+    const gridBoxMat = track(
+      new THREE.MeshBasicMaterial({
+        map: gridTex,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    );
+    const gridBoxGeo = track(new THREE.PlaneGeometry(2.6, 4.4));
+    for (let row = 0; row < 5; row++) {
+      const idxLeft = (startIndex - row * 4 + SAMPLE_COUNT) % SAMPLE_COUNT;
+      const sL = samples[idxLeft];
+      const boxL = new THREE.Mesh(gridBoxGeo, gridBoxMat);
+      boxL.position.set(
+        sL.point.x - sL.right.x * 2.35,
+        sL.point.y + 0.042,
+        sL.point.z - sL.right.z * 2.35,
+      );
+      boxL.rotation.order = 'YXZ';
+      boxL.rotation.y = Math.atan2(sL.flatTangent.x, sL.flatTangent.z);
+      boxL.rotation.x = -Math.PI / 2;
+      group.add(boxL);
+
+      const idxRight = (startIndex - row * 4 - 1 + SAMPLE_COUNT) % SAMPLE_COUNT;
+      const sR = samples[idxRight];
+      const boxR = new THREE.Mesh(gridBoxGeo, gridBoxMat);
+      boxR.position.set(
+        sR.point.x + sR.right.x * 2.35,
+        sR.point.y + 0.042,
+        sR.point.z + sR.right.z * 2.35,
+      );
+      boxR.rotation.order = 'YXZ';
+      boxR.rotation.y = Math.atan2(sR.flatTangent.x, sR.flatTangent.z);
+      boxR.rotation.x = -Math.PI / 2;
+      group.add(boxR);
+    }
+  }
 
   if (mapId === 'city') {
     const sidewalkCurbMat = track(
@@ -408,94 +524,134 @@ export function buildTougeTrack(
     }
   }
 
-  // 3b. Mountain Cliff Slope / Embankment Skirts for uphill map (prevents floating highway!)
+  // 3b. Mountain Roadside Embankment Cliffs (height-clamped against neighboring switchbacks)
+  const getLowestNearbyTrackY = (
+    x: number,
+    z: number,
+    radius: number,
+    fallbackY: number,
+    excludeIndex?: number,
+  ): number => {
+    const r2 = radius * radius;
+    let minY = fallbackY;
+    for (let j = 0; j < SAMPLE_COUNT; j += 2) {
+      if (excludeIndex !== undefined && Math.abs(j - excludeIndex) <= 18) continue;
+      const sp = samples[j].point;
+      const dx = x - sp.x;
+      const dz = z - sp.z;
+      if (dx * dx + dz * dz < r2 && sp.y < minY) {
+        minY = sp.y;
+      }
+    }
+    return minY;
+  };
+
   if (mapId === 'mountain') {
     const cliffMat = track(
       new THREE.MeshToonMaterial({
         color: 0x1a2833,
         gradientMap: textures.toonGradientMap,
-        side: THREE.DoubleSide,
-      }),
-    );
-    const outerSlopeMat = track(
-      new THREE.MeshToonMaterial({
-        color: 0x132227,
-        gradientMap: textures.toonGradientMap,
-        side: THREE.DoubleSide,
       }),
     );
 
-    // Steep rocky drop immediately beside left & right guardrails
-    const leftCliff = new THREE.Mesh(
-      track(
-        createRibbonGeometry(
-          -(GUARDRAIL_HALF_WIDTH + 34),
-          -(GUARDRAIL_HALF_WIDTH + 0.35),
-          -24,
-          -0.02,
-          20,
-        ),
-      ),
-      cliffMat,
-    );
-    const rightCliff = new THREE.Mesh(
-      track(
-        createRibbonGeometry(
-          GUARDRAIL_HALF_WIDTH + 0.35,
-          GUARDRAIL_HALF_WIDTH + 34,
-          -0.02,
-          -24,
-          20,
-        ),
-      ),
-      cliffMat,
-    );
-    // Extended mountain forest skirt down to valley floor
-    const leftValleySkirt = new THREE.Mesh(
-      track(
-        createRibbonGeometry(
-          -(GUARDRAIL_HALF_WIDTH + 110),
-          -(GUARDRAIL_HALF_WIDTH + 33.5),
-          -92,
-          -24,
-          36,
-        ),
-      ),
-      outerSlopeMat,
-    );
-    const rightValleySkirt = new THREE.Mesh(
-      track(
-        createRibbonGeometry(
-          GUARDRAIL_HALF_WIDTH + 33.5,
-          GUARDRAIL_HALF_WIDTH + 110,
-          -24,
-          -92,
-          36,
-        ),
-      ),
-      outerSlopeMat,
-    );
-    group.add(leftCliff, rightCliff, leftValleySkirt, rightValleySkirt);
+    const createMountainCliffGeometry = (sideSign: -1 | 1): THREE.BufferGeometry => {
+      const geo = new THREE.BufferGeometry();
+      const stepCount = SAMPLE_COUNT - 1;
+      const vertCount = (stepCount + 1) * 2;
+      const positions = new Float32Array(vertCount * 3);
+      const uvs = new Float32Array(vertCount * 2);
+      const indices: number[] = [];
+
+      const innerOff = sideSign * (GUARDRAIL_HALF_WIDTH + 0.35);
+      const outerOff = sideSign * (GUARDRAIL_HALF_WIDTH + 22);
+      const lowOff = Math.min(innerOff, outerOff);
+      const highOff = Math.max(innerOff, outerOff);
+
+      for (let i = 0; i <= stepCount; i++) {
+        const s = samples[i];
+        const vCoord = (i / stepCount) * (totalLength / 20);
+
+        const computeVertex = (off: number): [number, number, number] => {
+          const px = s.point.x + s.right.x * off;
+          const pz = s.point.z + s.right.z * off;
+          const isOuter = Math.abs(off) > GUARDRAIL_HALF_WIDTH + 2;
+          let py = isOuter ? s.point.y - 18 : s.point.y - 0.04;
+          if (isOuter) {
+            const nearbyMinY = getLowestNearbyTrackY(
+              px,
+              pz,
+              GUARDRAIL_HALF_WIDTH + 16,
+              py + 2.0,
+              i,
+            );
+            py = Math.min(py, nearbyMinY - 2.0);
+          }
+          py = Math.max(py, -2.6);
+          return [px, py, pz];
+        };
+
+        const [p0x, p0y, p0z] = computeVertex(lowOff);
+        const [p1x, p1y, p1z] = computeVertex(highOff);
+
+        const vIdx = i * 2;
+        positions[vIdx * 3] = p0x;
+        positions[vIdx * 3 + 1] = p0y;
+        positions[vIdx * 3 + 2] = p0z;
+
+        positions[(vIdx + 1) * 3] = p1x;
+        positions[(vIdx + 1) * 3 + 1] = p1y;
+        positions[(vIdx + 1) * 3 + 2] = p1z;
+
+        uvs[vIdx * 2] = 0;
+        uvs[vIdx * 2 + 1] = vCoord;
+        uvs[(vIdx + 1) * 2] = 1;
+        uvs[(vIdx + 1) * 2 + 1] = vCoord;
+
+        if (i < stepCount) {
+          const a = vIdx;
+          const b = vIdx + 1;
+          const c = vIdx + 2;
+          const d = vIdx + 3;
+          indices.push(a, b, c);
+          indices.push(b, d, c);
+        }
+      }
+
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const leftCliff = new THREE.Mesh(track(createMountainCliffGeometry(-1)), cliffMat);
+    const rightCliff = new THREE.Mesh(track(createMountainCliffGeometry(1)), cliffMat);
+    leftCliff.receiveShadow = true;
+    rightCliff.receiveShadow = true;
+    group.add(leftCliff, rightCliff);
   }
 
-  // 4. Anime Steel Guardrails + Top Ink Trim
+  // 4. Anime Steel Guardrails (or FIA TecPro White/Red Racing Barriers on F1 map) + Top Trim
   const railMat = track(
     new THREE.MeshToonMaterial({
-      color: 0xcbd5e1,
+      color: mapId === 'f1' ? 0xe2e8f0 : 0xcbd5e1,
       gradientMap: textures.toonGradientMap,
       side: THREE.DoubleSide,
     }),
   );
   const railInkMat = track(
-    new THREE.MeshBasicMaterial({ color: 0x07090f, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({
+      color: mapId === 'f1' ? 0xdc2626 : 0x07090f,
+      side: THREE.DoubleSide,
+    }),
   );
   for (const sideOffset of [-GUARDRAIL_HALF_WIDTH, GUARDRAIL_HALF_WIDTH]) {
     const upperRail = new THREE.Mesh(
-      track(createVerticalRailGeometry(sideOffset, 0.46, 0.78)),
+      track(createVerticalRailGeometry(sideOffset, mapId === 'f1' ? 0.12 : 0.46, 0.78)),
       railMat,
     );
     const inkLip = new THREE.Mesh(
-      track(createVerticalRailGeometry(sideOffset, 0.77, 0.82)),
+      track(createVerticalRailGeometry(sideOffset, 0.77, mapId === 'f1' ? 0.92 : 0.82)),
       railInkMat,
     );
     group.add(upperRail, inkLip);
@@ -546,26 +702,28 @@ export function buildTougeTrack(
     }
   }
 
-  // 4b. Reflective Road Cat's-Eye Studs along center line (sloped cleanly with road)
-  const studStep = 8;
-  const studCount = Math.floor(SAMPLE_COUNT / studStep);
-  const studGeo = track(new THREE.BoxGeometry(0.18, 0.04, 0.24));
-  const studMat = track(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
-  const studMesh = new THREE.InstancedMesh(studGeo, studMat, studCount);
-  for (let i = 0; i < studCount; i++) {
-    const s = samples[(i * studStep) % SAMPLE_COUNT];
-    dummy.position.set(s.point.x, s.point.y + 0.036, s.point.z);
-    dummy.rotation.order = 'YXZ';
-    dummy.rotation.set(s.slopePitch, Math.atan2(s.flatTangent.x, s.flatTangent.z), 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    studMesh.setMatrixAt(i, dummy.matrix);
+  // 4b. Reflective Road Cat's-Eye Studs along center line (Touge/City roads only)
+  if (mapId !== 'f1') {
+    const studStep = 8;
+    const studCount = Math.floor(SAMPLE_COUNT / studStep);
+    const studGeo = track(new THREE.BoxGeometry(0.18, 0.04, 0.24));
+    const studMat = track(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+    const studMesh = new THREE.InstancedMesh(studGeo, studMat, studCount);
+    for (let i = 0; i < studCount; i++) {
+      const s = samples[(i * studStep) % SAMPLE_COUNT];
+      dummy.position.set(s.point.x, s.point.y + 0.036, s.point.z);
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(s.slopePitch, Math.atan2(s.flatTangent.x, s.flatTangent.z), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      studMesh.setMatrixAt(i, dummy.matrix);
+    }
+    studMesh.instanceMatrix.needsUpdate = true;
+    studMesh.computeBoundingSphere();
+    group.add(studMesh);
   }
-  studMesh.instanceMatrix.needsUpdate = true;
-  studMesh.computeBoundingSphere();
-  group.add(studMesh);
 
-  // 4c. Japanese Curve Warning Chevron Signs at sharp hairpins
+  // 4c. Corner Warning Chevron Signs (or FIA 100m Braking Boards on F1 map)
   const chevronSpecs =
     mapId === 'circuit'
       ? [132, 138, 144, 224, 232, 240, 390, 398, 406, 488, 496].map((idx, i) => ({
@@ -577,17 +735,22 @@ export function buildTougeTrack(
             idx,
             side: i < 5 ? -1 : 1,
           }))
-        : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
-            idx,
-            side: i % 6 < 3 ? 1 : -1,
-          }));
+        : mapId === 'f1'
+          ? [100, 185, 290, 365, 445, 545].map((idx, i) => ({
+              idx,
+              side: i % 2 === 0 ? -1 : 1,
+            }))
+          : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
+              idx,
+              side: i % 6 < 3 ? 1 : -1,
+            }));
 
   const chevGeo = track(new THREE.BoxGeometry(1.4, 1.4, 0.08));
   const chevPostGeo = track(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6));
   const chevSignMat = track(
     new THREE.MeshToonMaterial({
-      map: textures.chevronMap,
-      emissive: 0x713f12,
+      map: mapId === 'f1' ? textures.f1BoardMap : textures.chevronMap,
+      emissive: mapId === 'f1' ? 0x334155 : 0x713f12,
       emissiveIntensity: 0.3,
       gradientMap: textures.toonGradientMap,
     }),
@@ -678,7 +841,12 @@ export function buildTougeTrack(
 
   const signFaceMat = track(
     new THREE.MeshToonMaterial({
-      map: mapId === 'city' ? textures.citySignMap : textures.signMap,
+      map:
+        mapId === 'city'
+          ? textures.citySignMap
+          : mapId === 'f1'
+            ? textures.f1SignMap
+            : textures.signMap,
       gradientMap: textures.toonGradientMap,
     }),
   );
@@ -689,6 +857,28 @@ export function buildTougeTrack(
   signMesh.position.set(0, 7.35, 0.15);
   attachAnimeOutline(signMesh, 0.04, disposables);
   gantryGroup.add(signMesh);
+
+  if (mapId === 'f1') {
+    // FIA 5-Light Red Start Signal Pods mounted under the Start/Finish Gantry
+    const podHousingMat = track(
+      new THREE.MeshToonMaterial({ color: 0x0f172a, gradientMap: textures.toonGradientMap }),
+    );
+    const podLightMat = track(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    const podGeo = track(new THREE.BoxGeometry(0.55, 1.05, 0.35));
+    const lensGeo = track(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12));
+    lensGeo.rotateX(Math.PI / 2);
+    for (let i = -2; i <= 2; i++) {
+      const px = i * 1.35;
+      const pod = new THREE.Mesh(podGeo, podHousingMat);
+      pod.position.set(px, 5.45, 0.08);
+      gantryGroup.add(pod);
+      for (const ly of [5.22, 5.66]) {
+        const lens = new THREE.Mesh(lensGeo, podLightMat);
+        lens.position.set(px, ly, -0.11);
+        gantryGroup.add(lens);
+      }
+    }
+  }
 
   // On mountain climb, also place a Summit Checkered Finish Strip at finishIndex
   if (!isClosed) {
@@ -704,8 +894,9 @@ export function buildTougeTrack(
     group.add(finStrip);
   }
 
-  // 6. Landmark Portal Gate: Neon Expressway Overpass on City map, Vermilion Torii Gate on Touge maps
-  const toriiSample = samples[isClosed ? 165 : finishIndex];
+  // 6. Landmark Portal Gate: Neon Expressway Overpass on City map, F1 Sponsor Bridge on F1 map, Vermilion Torii Gate on Touge maps
+  const toriiSample =
+    samples[mapId === 'f1' ? 505 : isClosed ? 165 : finishIndex];
   const toriiGroup = new THREE.Group();
   toriiGroup.position.copy(toriiSample.point);
   toriiGroup.rotation.y = Math.atan2(toriiSample.flatTangent.x, toriiSample.flatTangent.z);
@@ -754,6 +945,48 @@ export function buildTougeTrack(
     neonBoard.position.set(0, 10.6, 0);
     attachAnimeOutline(neonBoard, 0.04, disposables);
     toriiGroup.add(neonBoard);
+  } else if (mapId === 'f1') {
+    const f1SteelMat = track(
+      new THREE.MeshToonMaterial({ color: 0xf1f5f9, gradientMap: textures.toonGradientMap }),
+    );
+    const f1RedMat = track(
+      new THREE.MeshToonMaterial({ color: 0xe11d48, gradientMap: textures.toonGradientMap }),
+    );
+    const f1DarkMat = track(
+      new THREE.MeshToonMaterial({ color: 0x0f172a, gradientMap: textures.toonGradientMap }),
+    );
+    const colGeo = track(new THREE.BoxGeometry(1.0, 9.2, 1.8));
+    for (const side of [-1, 1]) {
+      const col = new THREE.Mesh(colGeo, f1SteelMat);
+      col.position.set(side * (TRACK_HALF_WIDTH + 2.3), 4.6, 0);
+      attachAnimeOutline(col, 0.045, disposables);
+      toriiGroup.add(col);
+
+      const stripe = new THREE.Mesh(track(new THREE.BoxGeometry(1.06, 1.4, 1.86)), f1RedMat);
+      stripe.position.set(side * (TRACK_HALF_WIDTH + 2.3), 7.4, 0);
+      toriiGroup.add(stripe);
+    }
+    const bridgeDeck = new THREE.Mesh(
+      track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 3.4) * 2, 2.1, 3.0)),
+      f1DarkMat,
+    );
+    bridgeDeck.position.set(0, 8.6, 0);
+    attachAnimeOutline(bridgeDeck, 0.05, disposables);
+    toriiGroup.add(bridgeDeck);
+
+    const sponsorBanner = new THREE.Mesh(
+      track(new THREE.BoxGeometry(12.2, 2.4, 0.32)),
+      [f1DarkMat, f1DarkMat, f1DarkMat, f1DarkMat, signFaceMat, signFaceMat],
+    );
+    sponsorBanner.position.set(0, 8.75, 1.56);
+    toriiGroup.add(sponsorBanner);
+
+    const sponsorBannerBack = new THREE.Mesh(
+      track(new THREE.BoxGeometry(12.2, 2.4, 0.32)),
+      [f1DarkMat, f1DarkMat, f1DarkMat, f1DarkMat, signFaceMat, signFaceMat],
+    );
+    sponsorBannerBack.position.set(0, 8.75, -1.56);
+    toriiGroup.add(sponsorBannerBack);
   } else {
     const toriiRedMat = track(
       new THREE.MeshToonMaterial({ color: 0xdc2626, gradientMap: textures.toonGradientMap }),
@@ -854,18 +1087,89 @@ export function buildTougeTrack(
   lampBulbs.computeBoundingSphere();
   group.add(lampPoles, lampArms, lampBulbs);
 
-  // 8. Ground Terrain + Distant Ridges (or Distant City Skyline) + Mt. Fuji Silhouette
+  // 8. Ground Terrain + Sculpted Mountain Massif + Distant Ridges (or City Skyline) + Mt. Fuji Silhouette
   const groundMat = track(
     new THREE.MeshToonMaterial({
-      color: mapId === 'city' ? 0x121826 : 0x162624,
+      color: mapId === 'city' ? 0x121826 : mapId === 'f1' ? 0x13281f : 0x162624,
       gradientMap: textures.toonGradientMap,
     }),
   );
   const groundPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(2600, 2600)), groundMat);
   groundPlane.rotation.x = -Math.PI / 2;
-  groundPlane.position.y = mapId === 'mountain' ? -1.8 : -0.14;
+  groundPlane.position.y = mapId === 'mountain' ? -2.8 : -0.14;
   groundPlane.receiveShadow = true;
   group.add(groundPlane);
+
+  if (mapId === 'mountain') {
+    // Single-valued heightfield mountain massif sculpted strictly below all switchback roads
+    const terrainGeo = track(new THREE.PlaneGeometry(1080, 1120, 96, 100));
+    terrainGeo.rotateX(-Math.PI / 2);
+    terrainGeo.translate(20, 0, 55);
+    const tPos = terrainGeo.attributes.position as THREE.BufferAttribute;
+
+    for (let vi = 0; vi < tPos.count; vi++) {
+      const wx = tPos.getX(vi);
+      const wz = tPos.getZ(vi);
+
+      let bestDistSq = Infinity;
+      let bestSampleIdx = 0;
+      for (let j = 0; j < SAMPLE_COUNT; j += 2) {
+        const sp = samples[j].point;
+        const dx = wx - sp.x;
+        const dz = wz - sp.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestSampleIdx = j;
+        }
+      }
+
+      const nearestDist = Math.sqrt(bestDistSq);
+      const nearestY = samples[bestSampleIdx].point.y;
+      const ridgeNoise =
+        Math.sin(wx * 0.024) * Math.cos(wz * 0.022) * 5.2 +
+        Math.sin(wx * 0.055 + wz * 0.045) * 2.1;
+      const slopeDrop = Math.max(0, nearestDist - (GUARDRAIL_HALF_WIDTH + 3.5)) * 0.34;
+      const noiseMask = THREE.MathUtils.clamp((nearestDist - 18) / 28, 0, 1);
+
+      let h = nearestY - 0.7 - Math.min(34, slopeDrop) + ridgeNoise * noiseMask;
+
+      // Carve Lake Ashinoko valley basin cleanly so water never clips terrain
+      const lakeDist = Math.hypot(wx + 340, wz + 290);
+      if (lakeDist < 235) {
+        const basinDepth = THREE.MathUtils.clamp((235 - lakeDist) / 45, 0, 1);
+        h = THREE.MathUtils.lerp(h, -3.6, basinDepth);
+      } else {
+        h = Math.max(h, -2.5);
+      }
+
+      // Strictly clamp terrain below EVERY track sample within corridor to guarantee zero clipping
+      const clampRadius = GUARDRAIL_HALF_WIDTH + 18;
+      const clampRadiusSq = clampRadius * clampRadius;
+      for (let j = 0; j < SAMPLE_COUNT; j += 2) {
+        const sp = samples[j].point;
+        const dx = wx - sp.x;
+        const dz = wz - sp.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < clampRadiusSq) {
+          const d = Math.sqrt(d2);
+          const ceilY =
+            d <= GUARDRAIL_HALF_WIDTH + 3.5
+              ? sp.y - 0.65
+              : sp.y - 0.65 - (d - (GUARDRAIL_HALF_WIDTH + 3.5)) * 0.14;
+          if (h > ceilY) h = ceilY;
+        }
+      }
+
+      tPos.setY(vi, h);
+    }
+    tPos.needsUpdate = true;
+    terrainGeo.computeVertexNormals();
+
+    const mountainTerrain = new THREE.Mesh(terrainGeo, groundMat);
+    mountainTerrain.receiveShadow = true;
+    group.add(mountainTerrain);
+  }
 
   if (mapId === 'city') {
     const distantBuildingGeo = track(new THREE.BoxGeometry(1, 1, 1));
@@ -957,8 +1261,9 @@ export function buildTougeTrack(
   fujiCap.position.y = 122;
   fujiGroup.add(fujiCap);
 
-  // 9. Scenery & Foliage: Urban Skyscrapers + Neon Signs on City map, Sakura & Cedars on Touge maps
-  let seed = mapId === 'circuit' ? 42 : mapId === 'city' ? 777 : 137;
+  // 9. Scenery & Foliage: Urban Skyscrapers + Neon Signs on City map, Sakura & Cedars on Touge/Circuit maps
+  let seed =
+    mapId === 'circuit' ? 42 : mapId === 'city' ? 777 : mapId === 'f1' ? 505 : 137;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
     return seed / 4294967296;
@@ -1077,7 +1382,7 @@ export function buildTougeTrack(
   }
 
   const treePositions: Array<{ x: number; y: number; z: number; scale: number; isSakura: boolean }> = [];
-  const targetTrees = mapId === 'city' ? 42 : 180;
+  const targetTrees = mapId === 'city' ? 42 : mapId === 'f1' ? 90 : 180;
   let attempts = 0;
   while (treePositions.length < targetTrees && attempts < 2400) {
     attempts++;
@@ -1087,11 +1392,18 @@ export function buildTougeTrack(
     const lateralDist =
       mapId === 'city'
         ? GUARDRAIL_HALF_WIDTH + 3.0 + rand() * 2.5
-        : GUARDRAIL_HALF_WIDTH + 6.5 + rand() * 34;
+        : mapId === 'f1'
+          ? GUARDRAIL_HALF_WIDTH + 14.5 + rand() * 34
+          : GUARDRAIL_HALF_WIDTH + 6.5 + rand() * 34;
     const x = s.point.x + s.right.x * side * lateralDist;
     const z = s.point.z + s.right.z * side * lateralDist;
 
-    const minClear = mapId === 'city' ? GUARDRAIL_HALF_WIDTH + 2.4 : GUARDRAIL_HALF_WIDTH + 5.8;
+    const minClear =
+      mapId === 'city'
+        ? GUARDRAIL_HALF_WIDTH + 2.4
+        : mapId === 'f1'
+          ? GUARDRAIL_HALF_WIDTH + 13.5
+          : GUARDRAIL_HALF_WIDTH + 5.8;
     if (isClearOfTrack(x, z, minClear)) {
       if (mapId === 'city') {
         let hitsBuilding = false;
@@ -1109,11 +1421,22 @@ export function buildTougeTrack(
       }
       const slopeDrop =
         mapId === 'mountain'
-          ? Math.max(0, lateralDist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (24 / 33.65)
+          ? Math.max(0, lateralDist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (18 / 21.65)
           : 0;
+      const rawTreeY = s.point.y - slopeDrop;
+      const safeTreeY =
+        mapId === 'mountain'
+          ? Math.max(
+              -2.5,
+              Math.min(
+                rawTreeY,
+                getLowestNearbyTrackY(x, z, GUARDRAIL_HALF_WIDTH + 18, rawTreeY) - 1.0,
+              ),
+            )
+          : rawTreeY;
       treePositions.push({
         x,
-        y: s.point.y - slopeDrop,
+        y: safeTreeY,
         z,
         scale: mapId === 'city' ? 0.72 + rand() * 0.22 : 0.85 + rand() * 0.35,
         isSakura: mapId === 'city' ? true : rand() < (mapId === 'mountain' ? 0.35 : 0.48),
@@ -1195,7 +1518,9 @@ export function buildTougeTrack(
       ? [138, 232, 315, 398, 495]
       : mapId === 'city'
         ? [136, 215, 306, 398, 492]
-        : [138, 235, 305, 435, 520];
+        : mapId === 'f1'
+          ? [105, 195, 290, 395, 495]
+          : [138, 235, 305, 435, 520];
   const clipGeo = track(new THREE.RingGeometry(2.6, 3.3, 28));
   clipGeo.rotateX(-Math.PI / 2);
   const clipMat = track(
@@ -1317,6 +1642,146 @@ export function buildTougeTrack(
     const beacon = new THREE.Mesh(track(new THREE.SphereGeometry(1.1, 10, 10)), towerBeaconMat);
     beacon.position.y = 99.5;
     towerGroup.add(beacon);
+  } else if (mapId === 'f1') {
+    // 11b. Formula 1 Pit Complex, Tiered Main Grandstand, & Suzuka Illuminated Ferris Wheel
+    const concreteMat = track(
+      new THREE.MeshToonMaterial({ color: 0x1e293b, gradientMap: textures.toonGradientMap }),
+    );
+    const roofTrimMat = track(
+      new THREE.MeshToonMaterial({ color: 0xf8fafc, gradientMap: textures.toonGradientMap }),
+    );
+    const f1AccentRedMat = track(
+      new THREE.MeshToonMaterial({ color: 0xe11d48, gradientMap: textures.toonGradientMap }),
+    );
+    const pitGlowMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+
+    // Pit Garage Complex along left side of Main Straight (samples[12..48])
+    const pitBaseSample = samples[28];
+    const pitYaw = Math.atan2(pitBaseSample.flatTangent.x, pitBaseSample.flatTangent.z);
+    const pitX = pitBaseSample.point.x - pitBaseSample.right.x * (GUARDRAIL_HALF_WIDTH + 11.5);
+    const pitZ = pitBaseSample.point.z - pitBaseSample.right.z * (GUARDRAIL_HALF_WIDTH + 11.5);
+    if (isClearOfTrack(pitX, pitZ, GUARDRAIL_HALF_WIDTH + 7.5)) {
+      const pitGroup = new THREE.Group();
+      pitGroup.position.set(pitX, 0, pitZ);
+      pitGroup.rotation.y = pitYaw;
+      group.add(pitGroup);
+
+      const pitBlock = new THREE.Mesh(track(new THREE.BoxGeometry(9.5, 6.2, 68)), concreteMat);
+      pitBlock.position.set(0, 3.0, 0);
+      attachAnimeOutline(pitBlock, 0.08, disposables);
+      pitGroup.add(pitBlock);
+
+      const pitRoof = new THREE.Mesh(track(new THREE.BoxGeometry(11.4, 0.85, 70)), roofTrimMat);
+      pitRoof.position.set(-0.6, 6.45, 0);
+      attachAnimeOutline(pitRoof, 0.06, disposables);
+      pitGroup.add(pitRoof);
+
+      const pitStripe = new THREE.Mesh(track(new THREE.BoxGeometry(0.3, 0.6, 70)), f1AccentRedMat);
+      pitStripe.position.set(5.15, 6.45, 0);
+      pitGroup.add(pitStripe);
+
+      // Illuminated Pit Garage Bay Doors facing the track
+      const bayGeo = track(new THREE.BoxGeometry(0.22, 3.1, 6.2));
+      for (let b = -3; b <= 3; b++) {
+        const bay = new THREE.Mesh(bayGeo, pitGlowMat);
+        bay.position.set(4.8, 1.8, b * 8.8);
+        pitGroup.add(bay);
+      }
+
+      // Race Control Tower at Pit Exit end
+      const controlTower = new THREE.Mesh(track(new THREE.BoxGeometry(8.5, 16, 10)), concreteMat);
+      controlTower.position.set(-1.5, 8.0, 34);
+      attachAnimeOutline(controlTower, 0.08, disposables);
+      pitGroup.add(controlTower);
+
+      const controlDeck = new THREE.Mesh(track(new THREE.BoxGeometry(10.5, 2.8, 11.5)), pitGlowMat);
+      controlDeck.position.set(-1.5, 13.8, 34);
+      pitGroup.add(controlDeck);
+    }
+
+    // Tiered Main Grandstand along right side of Main Straight
+    const gsX = pitBaseSample.point.x + pitBaseSample.right.x * (GUARDRAIL_HALF_WIDTH + 13.5);
+    const gsZ = pitBaseSample.point.z + pitBaseSample.right.z * (GUARDRAIL_HALF_WIDTH + 13.5);
+    if (isClearOfTrack(gsX, gsZ, GUARDRAIL_HALF_WIDTH + 8.5)) {
+      const gsGroup = new THREE.Group();
+      gsGroup.position.set(gsX, 0, gsZ);
+      gsGroup.rotation.y = pitYaw;
+      group.add(gsGroup);
+
+      const seatColors = [0x334155, 0x475569, 0xdc2626, 0x0284c7];
+      for (let tier = 0; tier < 4; tier++) {
+        const tierMat = track(
+          new THREE.MeshToonMaterial({
+            color: seatColors[tier],
+            gradientMap: textures.toonGradientMap,
+          }),
+        );
+        const step = new THREE.Mesh(track(new THREE.BoxGeometry(3.2, 1.5 + tier * 1.4, 72)), tierMat);
+        step.position.set(tier * 2.8, (1.5 + tier * 1.4) * 0.5, 0);
+        attachAnimeOutline(step, 0.05, disposables);
+        gsGroup.add(step);
+      }
+
+      const canopy = new THREE.Mesh(track(new THREE.BoxGeometry(13.5, 0.7, 74)), roofTrimMat);
+      canopy.position.set(4.2, 11.2, 0);
+      canopy.rotation.z = -0.16;
+      attachAnimeOutline(canopy, 0.06, disposables);
+      gsGroup.add(canopy);
+    }
+
+    // Iconic Suzuka Illuminated Ferris Wheel on the West Horizon (strictly clear of track)
+    const wheelGroup = new THREE.Group();
+    wheelGroup.position.set(-135, 0, -45);
+    wheelGroup.rotation.y = 0.45;
+    group.add(wheelGroup);
+
+    const wheelRadius = 38;
+    const wheelHubY = 44;
+    const rimMat = track(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    const rimNeonMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const spokeMat = track(
+      new THREE.MeshToonMaterial({ color: 0x475569, gradientMap: textures.toonGradientMap }),
+    );
+
+    const outerRim = new THREE.Mesh(track(new THREE.TorusGeometry(wheelRadius, 0.85, 8, 40)), rimNeonMat);
+    outerRim.position.y = wheelHubY;
+    wheelGroup.add(outerRim);
+
+    const innerRim = new THREE.Mesh(track(new THREE.TorusGeometry(wheelRadius * 0.72, 0.55, 8, 32)), rimMat);
+    innerRim.position.y = wheelHubY;
+    wheelGroup.add(innerRim);
+
+    const legGeo = track(new THREE.CylinderGeometry(0.9, 1.5, 48, 8));
+    for (const lx of [-15, 15]) {
+      const leg = new THREE.Mesh(legGeo, spokeMat);
+      leg.position.set(lx, 22, 0);
+      leg.rotation.z = lx < 0 ? -0.32 : 0.32;
+      wheelGroup.add(leg);
+    }
+
+    const spokeGeo = track(new THREE.CylinderGeometry(0.28, 0.28, wheelRadius * 2, 6));
+    for (let sIdx = 0; sIdx < 8; sIdx++) {
+      const spoke = new THREE.Mesh(spokeGeo, spokeMat);
+      spoke.position.y = wheelHubY;
+      spoke.rotation.z = (sIdx / 8) * Math.PI;
+      wheelGroup.add(spoke);
+    }
+
+    const cabinGeo = track(new THREE.BoxGeometry(2.6, 3.0, 2.2));
+    const cabinColors = [0xf43f5e, 0x38bdf8, 0xfbbf24, 0x34d399];
+    for (let cIdx = 0; cIdx < 16; cIdx++) {
+      const ang = (cIdx / 16) * Math.PI * 2;
+      const cabMat = track(
+        new THREE.MeshBasicMaterial({ color: cabinColors[cIdx % cabinColors.length] }),
+      );
+      const cabin = new THREE.Mesh(cabinGeo, cabMat);
+      cabin.position.set(
+        Math.cos(ang) * wheelRadius,
+        wheelHubY + Math.sin(ang) * wheelRadius,
+        0,
+      );
+      wheelGroup.add(cabin);
+    }
   } else {
     const lakeGeo = track(new THREE.CircleGeometry(210, 48));
     lakeGeo.rotateX(-Math.PI / 2);
@@ -1445,24 +1910,42 @@ export function buildTougeTrack(
       group.add(base, glow, cap);
     }
 
-    // 13. Layered Mountain Cliff Outcrops verified strictly clear of ALL track curves
+    // 13. Layered Mountain Cliff Outcrops verified strictly clear of ALL track curves (including rock radius)
     const validRocks: Array<{ x: number; y: number; z: number; sc: number; ry: number; rx: number; rz: number }> = [];
     for (let i = 0; i < 64; i++) {
       const s = samples[Math.floor((i / 64) * SAMPLE_COUNT)];
       const side = i % 2 === 0 ? 1 : -1;
-      const dist = GUARDRAIL_HALF_WIDTH + 16 + (i % 3) * 10;
+      const sc = 0.65 + rand() * 0.65;
+      const rockRadius = 6.5 * sc * 1.4;
+      const dist = GUARDRAIL_HALF_WIDTH + rockRadius + 4.5 + (i % 3) * 8;
       const rx = s.point.x + s.right.x * side * dist;
       const rz = s.point.z + s.right.z * side * dist;
-      if (isClearOfTrack(rx, rz, GUARDRAIL_HALF_WIDTH + 10)) {
+      if (isClearOfTrack(rx, rz, GUARDRAIL_HALF_WIDTH + rockRadius + 3.2)) {
         const slopeDrop =
           mapId === 'mountain'
-            ? Math.max(0, dist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (24 / 33.65)
+            ? Math.max(0, dist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (18 / 21.65)
             : 0;
+        const rawRockY = s.point.y - slopeDrop + 1.2 + (i % 3) * 1.1;
+        const safeRockY =
+          mapId === 'mountain'
+            ? Math.max(
+                -2.2,
+                Math.min(
+                  rawRockY,
+                  getLowestNearbyTrackY(
+                    rx,
+                    rz,
+                    GUARDRAIL_HALF_WIDTH + rockRadius + 6,
+                    rawRockY,
+                  ) - 0.8,
+                ),
+              )
+            : rawRockY;
         validRocks.push({
           x: rx,
-          y: s.point.y - slopeDrop + 1.8 + (i % 4) * 1.4,
+          y: safeRockY,
           z: rz,
-          sc: 0.8 + rand() * 0.9,
+          sc,
           ry: rand() * Math.PI * 2,
           rx: rand() * 0.5,
           rz: rand() * 0.5,
@@ -1604,6 +2087,41 @@ export function buildTougeTrack(
     };
   };
 
+  // Precompute normalized 0..100 square minimap outline & world-to-minimap projection
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < SAMPLE_COUNT; i++) {
+    const p = samples[i].point;
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  const centerX = (minX + maxX) * 0.5;
+  const centerZ = (minZ + maxZ) * 0.5;
+  const span = Math.max(40, maxX - minX, maxZ - minZ);
+  const projectToMinimap = (x: number, z: number): RaceMinimapPoint => ({
+    x: 50 + ((x - centerX) / span) * 82,
+    y: 50 + ((z - centerZ) / span) * 82,
+  });
+
+  const minimapPoints: RaceMinimapPoint[] = [];
+  const minimapStep = 6;
+  for (let i = 0; i < SAMPLE_COUNT; i += minimapStep) {
+    const p = samples[i].point;
+    minimapPoints.push(projectToMinimap(p.x, p.z));
+  }
+  const minimapStartPos = projectToMinimap(
+    samples[startIndex].point.x,
+    samples[startIndex].point.z,
+  );
+  const minimapFinishPos = projectToMinimap(
+    samples[finishIndex].point.x,
+    samples[finishIndex].point.z,
+  );
+
   return {
     mapId,
     isClosed,
@@ -1620,6 +2138,10 @@ export function buildTougeTrack(
     fujiSnowMaterial,
     setSkyMode,
     getClosestSample,
+    minimapPoints,
+    minimapStartPos,
+    minimapFinishPos,
+    projectToMinimap,
     updateScenery,
     dispose: () => {
       for (const d of disposables) {

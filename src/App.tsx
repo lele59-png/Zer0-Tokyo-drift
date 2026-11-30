@@ -87,6 +87,17 @@ const INITIAL_TELEMETRY: HudTelemetry = {
     playerFinishTime: null,
     botFinishTime: null,
     highestBotBeaten: 0,
+    minimap: {
+      mapId: 'circuit',
+      isClosed: true,
+      points: [],
+      startPos: { x: 50, y: 50 },
+      finishPos: { x: 50, y: 50 },
+      playerPos: { x: 50, y: 50 },
+      playerYaw: 0,
+      botPos: { x: 50, y: 50 },
+      botYaw: 0,
+    },
   },
   photo: {
     active: false,
@@ -134,6 +145,10 @@ function loadSavedSettings(): GameSettings {
         parsed.fpsLimit === 0
           ? parsed.fpsLimit
           : DEFAULT_GAME_SETTINGS.fpsLimit,
+      tireSmokeEnabled:
+        typeof parsed.tireSmokeEnabled === 'boolean'
+          ? parsed.tireSmokeEnabled
+          : DEFAULT_GAME_SETTINGS.tireSmokeEnabled,
     };
   } catch {
     return { ...DEFAULT_GAME_SETTINGS };

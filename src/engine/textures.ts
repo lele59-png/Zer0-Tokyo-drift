@@ -21,6 +21,9 @@ export interface ProceduralTextures {
   citySignMap: THREE.CanvasTexture;
   cityFacadeMap: THREE.CanvasTexture;
   crosswalkMap: THREE.CanvasTexture;
+  f1AsphaltMap: THREE.CanvasTexture;
+  f1SignMap: THREE.CanvasTexture;
+  f1BoardMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -549,6 +552,93 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   crosswalkMap.colorSpace = THREE.SRGBColorSpace;
   crosswalkMap.anisotropy = maxAnisotropy;
 
+  // 21. FIA Formula 1 Circuit Asphalt Albedo (Deep charcoal tarmac, crisp white track-limit lines, rubberized racing groove)
+  const f1RoadCanvas = document.createElement('canvas');
+  f1RoadCanvas.width = 512;
+  f1RoadCanvas.height = 512;
+  const f1ctx = f1RoadCanvas.getContext('2d')!;
+  f1ctx.fillStyle = '#1f2630';
+  f1ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 11000; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 24 + Math.floor(Math.random() * 20);
+    const sz = Math.random() < 0.18 ? 2 : 1;
+    f1ctx.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
+    f1ctx.fillRect(x, y, sz, sz);
+  }
+  // Dual high-grip rubberized racing lines
+  for (const cx of [148, 364]) {
+    const groove = f1ctx.createLinearGradient(cx - 72, 0, cx + 72, 0);
+    groove.addColorStop(0, 'rgba(10,13,18,0)');
+    groove.addColorStop(0.5, 'rgba(10,13,18,0.44)');
+    groove.addColorStop(1, 'rgba(10,13,18,0)');
+    f1ctx.fillStyle = groove;
+    f1ctx.fillRect(cx - 72, 0, 144, 512);
+  }
+  // Crisp FIA solid white track-limit edge lines
+  f1ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+  f1ctx.fillRect(14, 0, 14, 512);
+  f1ctx.fillRect(484, 0, 14, 512);
+  // Subtle racing-line center seam
+  f1ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+  f1ctx.fillRect(254, 0, 4, 512);
+  const f1AsphaltMap = new THREE.CanvasTexture(f1RoadCanvas);
+  f1AsphaltMap.colorSpace = THREE.SRGBColorSpace;
+  f1AsphaltMap.wrapS = THREE.RepeatWrapping;
+  f1AsphaltMap.wrapT = THREE.RepeatWrapping;
+  f1AsphaltMap.anisotropy = maxAnisotropy;
+
+  // 22. Formula 1 Grand Prix Overhead Start Gantry Banner
+  const f1SignCanvas = document.createElement('canvas');
+  f1SignCanvas.width = 512;
+  f1SignCanvas.height = 160;
+  const f1s = f1SignCanvas.getContext('2d')!;
+  f1s.fillStyle = '#090d16';
+  f1s.fillRect(0, 0, 512, 160);
+  f1s.fillStyle = '#e11d48';
+  f1s.fillRect(0, 0, 512, 18);
+  f1s.fillRect(0, 142, 512, 18);
+  // Checkered left & right racing accents
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      f1s.fillStyle = (row + col) % 2 === 0 ? '#f8fafc' : '#1e293b';
+      f1s.fillRect(12 + col * 14, 34 + row * 23, 14, 23);
+      f1s.fillRect(458 + col * 14, 34 + row * 23, 14, 23);
+    }
+  }
+  f1s.fillStyle = '#f8fafc';
+  f1s.font = 'bold 38px sans-serif';
+  f1s.textAlign = 'center';
+  f1s.fillText('SUZUKA GP · LITAR F1', 256, 76);
+  f1s.fillStyle = '#fbbf24';
+  f1s.font = 'bold 22px sans-serif';
+  f1s.fillText('FIA GRADE 1 · DRS ZONE · START / FINISH', 256, 118);
+  const f1SignMap = new THREE.CanvasTexture(f1SignCanvas);
+  f1SignMap.colorSpace = THREE.SRGBColorSpace;
+  f1SignMap.anisotropy = maxAnisotropy;
+
+  // 23. Formula 1 Braking Distance Board (100m Marker)
+  const f1BoardCanvas = document.createElement('canvas');
+  f1BoardCanvas.width = 128;
+  f1BoardCanvas.height = 128;
+  const f1b = f1BoardCanvas.getContext('2d')!;
+  f1b.fillStyle = '#f8fafc';
+  f1b.fillRect(0, 0, 128, 128);
+  f1b.strokeStyle = '#dc2626';
+  f1b.lineWidth = 10;
+  f1b.strokeRect(5, 5, 118, 118);
+  f1b.fillStyle = '#0f172a';
+  f1b.font = 'bold 50px monospace';
+  f1b.textAlign = 'center';
+  f1b.fillText('100', 64, 78);
+  f1b.fillStyle = '#dc2626';
+  f1b.font = 'bold 18px sans-serif';
+  f1b.fillText('BRAKE', 64, 108);
+  const f1BoardMap = new THREE.CanvasTexture(f1BoardCanvas);
+  f1BoardMap.colorSpace = THREE.SRGBColorSpace;
+  f1BoardMap.anisotropy = maxAnisotropy;
+
   return {
     asphaltMap,
     asphaltNormalMap,
@@ -570,6 +660,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     citySignMap,
     cityFacadeMap,
     crosswalkMap,
+    f1AsphaltMap,
+    f1SignMap,
+    f1BoardMap,
     dispose: () => {
       asphaltMap.dispose();
       asphaltNormalMap.dispose();
@@ -591,6 +684,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       citySignMap.dispose();
       cityFacadeMap.dispose();
       crosswalkMap.dispose();
+      f1AsphaltMap.dispose();
+      f1SignMap.dispose();
+      f1BoardMap.dispose();
     },
   };
 }

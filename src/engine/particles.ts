@@ -100,6 +100,7 @@ export class DriftEffectsManager {
 
   private weather: WeatherMode = 'clear';
   private atmosphere: AtmosphereMode = 'night';
+  private smokeEnabled = true;
 
   private readonly dummy = new THREE.Object3D();
   private readonly hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -409,7 +410,7 @@ export class DriftEffectsManager {
     const stream = this.tireStreams.get(streamId);
     if (!stream) return;
 
-    const decalY = surfaceY + 0.034;
+    const decalY = surfaceY + 0.048;
     const rightX = Math.cos(travelYaw);
     const rightZ = -Math.sin(travelYaw);
 
@@ -578,6 +579,7 @@ export class DriftEffectsManager {
   }
 
   public spawnSmokePuff(params: SmokePuffParams): void {
+    if (!this.smokeEnabled) return;
     const idx = this.smokeCursor;
     const p = this.smokeParticles[idx];
     this.smokeCursor = (this.smokeCursor + 1) % this.smokeCount;
@@ -737,6 +739,15 @@ export class DriftEffectsManager {
 
   public setWeather(weather: WeatherMode): void {
     this.weather = weather;
+  }
+
+  public setSmokeEnabled(enabled: boolean): void {
+    if (this.smokeEnabled === enabled) return;
+    this.smokeEnabled = enabled;
+    this.smokeMesh.visible = enabled;
+    if (!enabled) {
+      this.clearSmoke();
+    }
   }
 
   public clearSmoke(): void {

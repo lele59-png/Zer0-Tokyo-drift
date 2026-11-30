@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Aperture,
   Award,
@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   Film,
+  Flag,
   Gamepad2,
   Maximize2,
   Minimize2,
@@ -33,6 +34,7 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -229,6 +231,17 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
   const [activeDrift, setActiveDrift] = useState(false);
+
+  const minimapPath = useMemo(() => {
+    const pts = telemetry.race.minimap.points;
+    if (pts.length < 2) return '';
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 1; i < pts.length; i++) {
+      d += ` L ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`;
+    }
+    if (telemetry.race.minimap.isClosed) d += ' Z';
+    return d;
+  }, [telemetry.race.minimap.points, telemetry.race.minimap.isClosed]);
   const pedalPointerRef = useRef<{
     throttle: number | null;
     brake: number | null;
@@ -912,102 +925,198 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {!editingLayout && !isReplay && !isPhoto && (
         <div className="relative z-20 flex items-start justify-between gap-3 p-3 sm:p-4">
-          {/* Top-Left: Clean Title & Tabular Telemetry */}
-          <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
-            <div className="flex items-baseline gap-2">
-              <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
-                {activeMap.name}
-              </h1>
-              <span className="text-xs font-bold text-amber-400 whitespace-nowrap">
-                {activeSpec.jpName} · 頭文字
-              </span>
-            </div>
+          {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap */}
+          <div className="pointer-events-none flex flex-col items-start gap-2">
+            <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+              <div className="flex items-baseline gap-2">
+                <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
+                  {activeMap.name}
+                </h1>
+                <span className="text-xs font-bold text-amber-400 whitespace-nowrap">
+                  {activeSpec.jpName} · 頭文字
+                </span>
+              </div>
 
-            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400">
-              <span>
-                Skor{' '}
-                <strong className="font-mono-tabular text-slate-100">
-                  {telemetry.totalScore.toLocaleString()}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (settingsOpen) onToggleSettings();
-                  setAtmosphereOpen(false);
-                  setCareerOpen((v) => !v);
-                }}
-                className="rounded px-1 -mx-1 hover:bg-white/10 transition-colors cursor-pointer"
-                title="Buka Papan Rekod Kerjaya (Career Records)"
-              >
-                Rekod{' '}
-                <strong className="font-mono-tabular text-amber-400">
-                  {telemetry.bestScore.toLocaleString()}
-                </strong>
-              </button>
-              <span aria-hidden="true">·</span>
-              {selectedMap === 'mountain' ? (
-                <>
-                  <span>
-                    Ketinggian{' '}
-                    <strong className="font-mono-tabular text-sky-300">
-                      {telemetry.altitudeMeters}m
-                    </strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Puncak{' '}
-                    <strong className="font-mono-tabular text-slate-100">
-                      {Math.round(telemetry.progressNorm * 100)}%
-                    </strong>
-                  </span>
-                </>
-              ) : (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400">
                 <span>
-                  Pusingan{' '}
+                  Skor{' '}
                   <strong className="font-mono-tabular text-slate-100">
-                    {telemetry.lapCount}
+                    {telemetry.totalScore.toLocaleString()}
                   </strong>
                 </span>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>
-                Masa{' '}
-                <strong className="font-mono-tabular text-slate-100">
-                  {formatLapTime(telemetry.currentLapTime)}
-                </strong>
-              </span>
-              {telemetry.bestLapTime !== null && (
-                <>
-                  <span aria-hidden="true">·</span>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (settingsOpen) onToggleSettings();
+                    setAtmosphereOpen(false);
+                    setCareerOpen((v) => !v);
+                  }}
+                  className="rounded px-1 -mx-1 hover:bg-white/10 transition-colors cursor-pointer"
+                  title="Buka Papan Rekod Kerjaya (Career Records)"
+                >
+                  Rekod{' '}
+                  <strong className="font-mono-tabular text-amber-400">
+                    {telemetry.bestScore.toLocaleString()}
+                  </strong>
+                </button>
+                <span aria-hidden="true">·</span>
+                {selectedMap === 'mountain' ? (
+                  <>
+                    <span>
+                      Ketinggian{' '}
+                      <strong className="font-mono-tabular text-sky-300">
+                        {telemetry.altitudeMeters}m
+                      </strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Puncak{' '}
+                      <strong className="font-mono-tabular text-slate-100">
+                        {Math.round(telemetry.progressNorm * 100)}%
+                      </strong>
+                    </span>
+                  </>
+                ) : (
                   <span>
-                    Terbaik{' '}
-                    <strong className="font-mono-tabular text-cyan-400">
-                      {formatLapTime(telemetry.bestLapTime)}
+                    Pusingan{' '}
+                    <strong className="font-mono-tabular text-slate-100">
+                      {telemetry.lapCount}
                     </strong>
                   </span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>
-                <strong className="font-mono-tabular text-emerald-400">
-                  {telemetry.fps}
-                </strong>{' '}
-                FPS
-              </span>
-              {weather !== 'clear' && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold text-sky-300">
-                    {activeWeather.shortLabel}{' '}
-                    <strong className="font-mono-tabular text-amber-300">
-                      {Math.round(activeWeather.gripMultiplier * 100)}% Grip
-                    </strong>
-                  </span>
-                </>
-              )}
+                )}
+                <span aria-hidden="true">·</span>
+                <span>
+                  Masa{' '}
+                  <strong className="font-mono-tabular text-slate-100">
+                    {formatLapTime(telemetry.currentLapTime)}
+                  </strong>
+                </span>
+                {telemetry.bestLapTime !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Terbaik{' '}
+                      <strong className="font-mono-tabular text-cyan-400">
+                        {formatLapTime(telemetry.bestLapTime)}
+                      </strong>
+                    </span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span>
+                  <strong className="font-mono-tabular text-emerald-400">
+                    {telemetry.fps}
+                  </strong>{' '}
+                  FPS
+                </span>
+                {weather !== 'clear' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-sky-300">
+                      {activeWeather.shortLabel}{' '}
+                      <strong className="font-mono-tabular text-amber-300">
+                        {Math.round(activeWeather.gripMultiplier * 100)}% Grip
+                      </strong>
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
+
+            {/* Compact Live Minimap in Lumba vs Bot showing Player & Bot positions */}
+            {isPlaying && gameMode === 'race' && minimapPath && (
+              <div
+                className="pointer-events-auto rounded-xl border-2 border-amber-400/35 bg-[#080d18]/92 p-2 shadow-[3px_3px_0_rgba(2,6,23,0.9)]"
+                aria-label="Peta Kecil Kedudukan Lumba"
+              >
+                <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold">
+                  <span className="font-display text-slate-200">{activeMap.shortLabel}</span>
+                  <span className="font-mono-tabular text-amber-300">
+                    {telemetry.race.gapMeters >= 0
+                      ? `+${telemetry.race.gapMeters}m`
+                      : `${telemetry.race.gapMeters}m`}
+                  </span>
+                </div>
+                <svg
+                  viewBox="0 0 100 100"
+                  className="h-[88px] w-[96px] sm:h-[116px] sm:w-[126px] rounded-lg bg-slate-950/75"
+                >
+                  <path
+                    d={minimapPath}
+                    fill="none"
+                    stroke="#0f172a"
+                    strokeWidth={7.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d={minimapPath}
+                    fill="none"
+                    stroke="#475569"
+                    strokeWidth={4.2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d={minimapPath}
+                    fill="none"
+                    stroke="#94a3b8"
+                    strokeWidth={1.1}
+                    strokeDasharray="2 2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+
+                  {/* Start / Finish Marker */}
+                  <circle
+                    cx={telemetry.race.minimap.finishPos.x}
+                    cy={telemetry.race.minimap.finishPos.y}
+                    r={2.8}
+                    fill="#f8fafc"
+                    stroke="#0f172a"
+                    strokeWidth={1}
+                  />
+
+                  {/* Bot Position Marker */}
+                  <g
+                    transform={`translate(${telemetry.race.minimap.botPos.x.toFixed(1)}, ${telemetry.race.minimap.botPos.y.toFixed(1)}) rotate(${((-telemetry.race.minimap.botYaw * 180) / Math.PI).toFixed(1)})`}
+                  >
+                    <path
+                      d="M 0 5.4 L -3.6 -3.8 L 0 -1.8 L 3.6 -3.8 Z"
+                      fill={telemetry.race.botAccentHex}
+                      stroke="#020617"
+                      strokeWidth={1.2}
+                    />
+                  </g>
+
+                  {/* Player Position Marker (on top) */}
+                  <g
+                    transform={`translate(${telemetry.race.minimap.playerPos.x.toFixed(1)}, ${telemetry.race.minimap.playerPos.y.toFixed(1)}) rotate(${((-telemetry.race.minimap.playerYaw * 180) / Math.PI).toFixed(1)})`}
+                  >
+                    <path
+                      d="M 0 5.8 L -3.9 -4.0 L 0 -1.9 L 3.9 -4.0 Z"
+                      fill="#38bdf8"
+                      stroke="#ffffff"
+                      strokeWidth={1.2}
+                    />
+                  </g>
+                </svg>
+                <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
+                  <span className="flex items-center gap-1 font-semibold text-sky-300">
+                    <span className="inline-block h-2 w-2 rounded-xs bg-sky-400" />
+                    Anda
+                  </span>
+                  <span className="flex items-center gap-1 truncate font-semibold text-slate-300">
+                    <span
+                      className="inline-block h-2 w-2 rounded-xs shrink-0"
+                      style={{ backgroundColor: telemetry.race.botAccentHex }}
+                    />
+                    <span className="truncate">{telemetry.race.botName}</span>
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Top-Center: Live Race Standings Bar + Drift Points / Event Notification */}
@@ -1316,7 +1425,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+              <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 {TRACK_MAPS.map((m) => {
                   const active = m.id === selectedMap;
                   return (
@@ -1324,7 +1433,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       key={m.id}
                       type="button"
                       onClick={() => onSelectMap(m.id)}
-                      className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                      className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
                           ? 'bg-sky-400 text-slate-950'
                           : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1334,6 +1443,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Mountain className="h-3.5 w-3.5" />
                       ) : m.id === 'city' ? (
                         <Building2 className="h-3.5 w-3.5" />
+                      ) : m.id === 'f1' ? (
+                        <Flag className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -1843,7 +1954,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
                     Rekod Mengikut Litar
                   </div>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
                     {TRACK_MAPS.map((m) => {
                       const rec = telemetry.career.trackRecords[m.id];
                       return (
@@ -1857,6 +1968,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                                 <Mountain className="h-3 w-3 text-sky-300" />
                               ) : m.id === 'city' ? (
                                 <Building2 className="h-3 w-3 text-cyan-300" />
+                              ) : m.id === 'f1' ? (
+                                <Flag className="h-3 w-3 text-rose-400" />
                               ) : (
                                 <Route className="h-3 w-3 text-emerald-300" />
                               )}
@@ -2112,6 +2225,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                           steerSensitivityRight: 1.0,
                           graphicsQuality: 'medium',
                           fpsLimit: 60,
+                          tireSmokeEnabled: true,
                         });
                         onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.classic));
                       }}
@@ -2332,6 +2446,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
                     </div>
 
+                    <div className="flex items-center justify-between rounded-lg border border-white/10 bg-slate-900/75 px-2.5 py-2">
+                      <div className="flex items-center gap-2">
+                        <Wind className="h-3.5 w-3.5 text-sky-300" />
+                        <span className="font-semibold text-slate-200">Asap Tayar Drift</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            ...settings,
+                            tireSmokeEnabled: !settings.tireSmokeEnabled,
+                          })
+                        }
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                          settings.tireSmokeEnabled
+                            ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
+                            : 'border border-white/15 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {settings.tireSmokeEnabled ? 'ON · Aktif' : 'OFF · Mati'}
+                      </button>
+                    </div>
+
                     <div className="border-t border-white/10 pt-2.5 flex flex-col gap-2">
                       <button
                         type="button"
@@ -2484,6 +2621,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Mountain className="h-3.5 w-3.5" />
                       ) : m.id === 'city' ? (
                         <Building2 className="h-3.5 w-3.5" />
+                      ) : m.id === 'f1' ? (
+                        <Flag className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -2653,6 +2792,26 @@ export const GameHud: React.FC<GameHudProps> = ({
                   ) : (
                     <Volume2 className="h-4 w-4 text-emerald-400" />
                   )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      tireSmokeEnabled: !settings.tireSmokeEnabled,
+                    })
+                  }
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    settings.tireSmokeEnabled
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                      : 'border-white/10 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                  }`}
+                  aria-label="Hidup atau Matikan Asap Tayar Drift"
+                  title="Hidup / Matikan Asap Tayar Drift"
+                >
+                  <Wind className="h-3.5 w-3.5" />
+                  <span>{settings.tireSmokeEnabled ? 'Asap ON' : 'Asap OFF'}</span>
                 </button>
 
                 <button

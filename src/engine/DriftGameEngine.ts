@@ -78,7 +78,9 @@ function loadCareerRecords(fallbackBestScore: number): CareerRecordsState {
           )
           .map((s): CareerRecordEntry => {
             const mapId: TrackMapId =
-              s.mapId === 'mountain' || s.mapId === 'city' ? s.mapId : 'circuit';
+              s.mapId === 'mountain' || s.mapId === 'city' || s.mapId === 'f1'
+                ? s.mapId
+                : 'circuit';
             const weather: WeatherMode =
               s.weather === 'rain' || s.weather === 'fog' || s.weather === 'snow'
                 ? s.weather
@@ -528,6 +530,7 @@ export class DriftGameEngine {
   public updateSettings(next: GameSettings): void {
     const prevQuality = this.settings.graphicsQuality;
     this.settings = { ...next };
+    this.effects.setSmokeEnabled(next.tireSmokeEnabled);
     if (prevQuality !== next.graphicsQuality) {
       this.applyGraphicsQuality(next.graphicsQuality);
       this.weatherEffects.setWeather(
@@ -639,6 +642,7 @@ export class DriftGameEngine {
   }
 
   public startRace(): void {
+    if (this.photoModeActive) this.exitPhotoMode();
     if (this.replayActive) this.stopReplay();
     this.gameMode = 'race';
     if (!this.botRig) this.rebuildBotRig();
@@ -690,6 +694,7 @@ export class DriftGameEngine {
 
   public selectMap(nextMapId: TrackMapId): void {
     if (nextMapId === this.mapId) return;
+    if (this.photoModeActive) this.exitPhotoMode();
     if (this.replayActive) this.stopReplay();
     this.swapTrackMap(nextMapId);
     this.lapCount = 1;
@@ -1335,7 +1340,11 @@ export class DriftGameEngine {
         ? isNight
           ? 0x0f172a
           : 0x1e2433
-        : groundHex;
+        : this.mapId === 'f1' && weather !== 'snow'
+          ? isNight
+            ? 0x0f241b
+            : 0x1a3829
+          : groundHex;
     this.track.groundMaterial.color.setHex(finalGroundHex);
     this.track.roadMaterial.color.setHex(roadHex);
     this.track.fujiSnowMaterial.emissiveIntensity = fujiSnowEmissive;
@@ -1589,7 +1598,11 @@ export class DriftGameEngine {
       this.pos.addScaledVector(this.vel, dt);
 
       // Soft Car-to-Car fender bump collision against Bot car during Race
-      if (this.gameMode === 'race' && this.racePhase === 'racing') {
+      if (
+        this.gameMode === 'race' &&
+        this.racePhase === 'racing' &&
+        Math.abs(this.pos.y - this.botPos.y) < 3.0
+      ) {
         const dx = this.pos.x - this.botPos.x;
         const dz = this.pos.z - this.botPos.z;
         const distSq = dx * dx + dz * dz;
@@ -1909,11 +1922,16 @@ export class DriftGameEngine {
         0,
         1,
       );
-      const handbrakeBoost = inputs.handbrake ? 0.24 : 0;
-      const throttleBoost = inputs.throttle ? 0.14 : 0;
+      const speedNorm = THREE.MathUtils.clamp(
+        (speedKmh - DRIFT_SMOKE_MIN_SPEED_KMH) / 96,
+        0,
+        1,
+      );
+      const handbrakeBoost = inputs.handbrake ? 0.2 : 0;
+      const throttleBoost = inputs.throttle ? 0.12 : 0;
       smokeIntensity = THREE.MathUtils.clamp(
-        0.22 + angleNorm * 0.72 + handbrakeBoost + throttleBoost,
-        0.2,
+        0.14 + angleNorm * 0.54 + speedNorm * 0.24 + handbrakeBoost + throttleBoost,
+        0.16,
         1.0,
       );
     }
@@ -2021,8 +2039,12 @@ export class DriftGameEngine {
       );
     }
 
-    // 2. Particle-Based Drift Smoke / Wet Spray (time-based cadence per rear tire)
-    const activePlumeIntensity = isSmokeDrifting ? smokeIntensity : sprayIntensity;
+    // 2. Particle-Based Drift Smoke / Wet Spray (time-based cadence per rear tire, toggleable)
+    const activePlumeIntensity = this.settings.tireSmokeEnabled
+      ? isSmokeDrifting
+        ? smokeIntensity
+        : sprayIntensity
+      : 0;
     if (activePlumeIntensity > 0.05) {
       const emitRateHz =
         (isSmokeDrifting ? 16 + activePlumeIntensity * 34 : 8 + activePlumeIntensity * 14) *
@@ -2401,7 +2423,7 @@ export class DriftGameEngine {
 
     const closest = this.track.getClosestSample(this.pos);
     this.updateCarGroundOrientation(
-      _replaySample.posY || closest.surfaceY,
+      Number.isFinite(_replaySample.posY) ? _replaySample.posY : closest.surfaceY,
       closest.slopeGradX,
       closest.slopeGradZ,
       dt,
@@ -2887,6 +2909,17 @@ export class DriftGameEngine {
           playerFinishTime: this.playerFinishTime,
           botFinishTime: this.botFinishTime,
           highestBotBeaten: this.highestBotBeaten,
+          minimap: {
+            mapId: this.mapId,
+            isClosed: this.track.isClosed,
+            points: this.track.minimapPoints,
+            startPos: this.track.minimapStartPos,
+            finishPos: this.track.minimapFinishPos,
+            playerPos: this.track.projectToMinimap(this.pos.x, this.pos.z),
+            playerYaw: this.yaw,
+            botPos: this.track.projectToMinimap(this.botPos.x, this.botPos.z),
+            botYaw: this.botYaw,
+          },
         },
         career: this.careerSnapshot,
       });
@@ -3310,7 +3343,11 @@ export class DriftGameEngine {
       );
     }
 
-    if (botSlipDeg >= DRIFT_SMOKE_SLIP_THRESHOLD_DEG && this.botSpeed > 11) {
+    if (
+      this.settings.tireSmokeEnabled &&
+      botSlipDeg >= DRIFT_SMOKE_SLIP_THRESHOLD_DEG &&
+      this.botSpeed > 11
+    ) {
       const botQualityScale =
         this.isSoftwareGl || this.settings.graphicsQuality === 'low'
           ? 0.35
