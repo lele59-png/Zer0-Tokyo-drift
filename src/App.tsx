@@ -211,7 +211,6 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(loadSavedSettings);
   const [touchLayout, setTouchLayout] = useState<TouchLayoutMap>(loadSavedTouchLayout);
   const [showTouchControls, setShowTouchControls] = useState(true);
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscapeRotated, setIsLandscapeRotated] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
   );
@@ -243,57 +242,23 @@ export default function App() {
     };
   }, []);
 
-  const lockLandscapeOrientation = useCallback(async () => {
-    try {
-      const orientation = screen.orientation as unknown as {
-        lock?: (mode: string) => Promise<void>;
-      };
-      if (orientation?.lock) {
-        await orientation.lock('landscape').catch(async () => {
-          await orientation.lock?.('landscape-primary').catch(() => {});
-        });
-      }
-    } catch {
-      // Ignore unsupported orientation lock (e.g., iOS Safari or non-fullscreen desktop)
-    }
-  }, []);
-
-  // Keep stage always in landscape (native lock when supported + rotated CSS stage fallback)
+  // Keep stage always in landscape within the viewport (no fullscreen)
   useEffect(() => {
     const updateOrientation = () => {
-      const portrait = window.innerHeight > window.innerWidth;
-      setIsLandscapeRotated(portrait);
-      requestAnimationFrame(() => {
-        window.dispatchEvent(new Event('resize'));
-      });
-    };
-    const onFsChange = () => {
-      const active = Boolean(document.fullscreenElement);
-      setIsFullscreen(active);
-      if (active) {
-        void lockLandscapeOrientation();
-      }
-      requestAnimationFrame(() => {
-        window.dispatchEvent(new Event('resize'));
-      });
-    };
-
-    const onResize = () => {
       setIsLandscapeRotated(window.innerHeight > window.innerWidth);
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
     };
 
-    void lockLandscapeOrientation();
     window.addEventListener('orientationchange', updateOrientation);
-    window.addEventListener('resize', onResize);
-    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('resize', updateOrientation);
     return () => {
       window.removeEventListener('orientationchange', updateOrientation);
-      window.removeEventListener('resize', onResize);
-      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('resize', updateOrientation);
     };
-  }, [lockLandscapeOrientation]);
+  }, []);
 
-  // Ensure Three.js canvas and pointer orbit match rotated landscape container dimensions
   useEffect(() => {
     engineRef.current?.setLandscapeRotated(isLandscapeRotated);
     const raf = requestAnimationFrame(() => {
@@ -302,32 +267,7 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [isLandscapeRotated]);
 
-  const enterLandscapeFullscreen = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement
-          .requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
-          .catch(() => document.documentElement.requestFullscreen());
-      }
-      await lockLandscapeOrientation();
-    } catch {
-      // Ignore fullscreen denial in restricted iframes
-    }
-  }, [lockLandscapeOrientation]);
-
-  const handleToggleFullscreen = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await enterLandscapeFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen denial in restricted iframes
-    }
-  }, [enterLandscapeFullscreen]);
-
-  // Global keyboard shortcuts: Camera (C), Reset (R), Hide HUD/Dock (H), Mute (M), Fullscreen (F), Park (P), Replay (V), Photo Mode (O)
+  // Global keyboard shortcuts: Camera (C), Reset (R), Hide HUD/Dock (H), Mute (M), Park (P), Replay (V), Photo Mode (O)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -370,8 +310,6 @@ export default function App() {
           engineRef.current?.setMuted(next);
           return next;
         });
-      } else if (e.code === 'KeyF') {
-        void handleToggleFullscreen();
       } else if (e.code === 'KeyP') {
         engineRef.current?.toggleParkBrake();
       } else if (e.code === 'KeyV') {
@@ -397,7 +335,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    handleToggleFullscreen,
     telemetry.photo.active,
     telemetry.replay.active,
     telemetry.replay.hasBestDrift,
@@ -412,8 +349,7 @@ export default function App() {
     } else {
       engineRef.current?.setPlaying(true);
     }
-    void enterLandscapeFullscreen();
-  }, [enterLandscapeFullscreen, gameMode]);
+  }, [gameMode]);
 
   const handleSelectGameMode = useCallback((mode: GameMode) => {
     setGameMode(mode);
@@ -649,12 +585,12 @@ export default function App() {
     : 'none';
 
   return (
-    <main className="relative h-dvh w-dvw overflow-hidden bg-[#080a0f]">
-      {/* Always-Landscape Stage (rotates 90deg seamlessly if device is held upright) */}
+    <main className="relative h-dvh w-full overflow-hidden bg-[#080a0f] [container-type:size]">
+      {/* Always-Landscape Stage fitted cleanly within the screen (no fullscreen) */}
       <div
         className={
           isLandscapeRotated
-            ? 'fixed top-1/2 left-1/2 h-[100vw] w-[100dvh] -translate-x-1/2 -translate-y-1/2 rotate-90 overflow-hidden bg-[#080a0f] [container-type:size]'
+            ? 'absolute top-1/2 left-1/2 h-[100cqw] w-[100cqh] -translate-x-1/2 -translate-y-1/2 rotate-90 overflow-hidden bg-[#080a0f] [container-type:size]'
             : 'relative h-full w-full overflow-hidden bg-[#080a0f] [container-type:size]'
         }
       >
@@ -681,9 +617,7 @@ export default function App() {
           settingsOpen={settingsOpen}
           editingLayout={editingLayout}
           showTouchControls={showTouchControls}
-          isFullscreen={isFullscreen}
           isLandscapeRotated={isLandscapeRotated}
-          showPortraitPrompt={false}
           contextLost={contextLost}
           settings={settings}
           touchLayout={touchLayout}
@@ -705,8 +639,6 @@ export default function App() {
           onToggleDock={() => setDockCollapsed((v) => !v)}
           onToggleSettings={() => setSettingsOpen((v) => !v)}
           onToggleTouch={() => setShowTouchControls((v) => !v)}
-          onToggleFullscreen={() => void handleToggleFullscreen()}
-          onDismissPortraitPrompt={() => {}}
           onEnterLayoutEditor={handleEnterLayoutEditor}
           onExitLayoutEditor={() => setEditingLayout(false)}
           onResetCar={handleResetCar}

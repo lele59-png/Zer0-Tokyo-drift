@@ -16,7 +16,7 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={() => void install()}
         className="flex items-center gap-1.5 rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 font-display text-xs font-bold text-sky-200 hover:bg-sky-500/30 whitespace-nowrap shrink-0 cursor-pointer"
-        title="Pasang sebagai Aplikasi Skrin Penuh"
+        title="Pasang sebagai Aplikasi"
       >
         <img
           src="/pwa-192x192.png"

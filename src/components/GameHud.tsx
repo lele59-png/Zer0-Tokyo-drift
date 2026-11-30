@@ -22,8 +22,6 @@ import {
   Gamepad2,
   Gauge,
   Lock,
-  Maximize2,
-  Minimize2,
   Moon,
   Mountain,
   Move,
@@ -34,7 +32,6 @@ import {
   RotateCcw,
   Route,
   SlidersHorizontal,
-  Smartphone,
   Snowflake,
   Sparkles,
   Sun,
@@ -100,9 +97,7 @@ interface GameHudProps {
   settingsOpen: boolean;
   editingLayout: boolean;
   showTouchControls: boolean;
-  isFullscreen: boolean;
   isLandscapeRotated: boolean;
-  showPortraitPrompt: boolean;
   contextLost: boolean;
   settings: GameSettings;
   touchLayout: TouchLayoutMap;
@@ -124,8 +119,6 @@ interface GameHudProps {
   onToggleDock: () => void;
   onToggleSettings: () => void;
   onToggleTouch: () => void;
-  onToggleFullscreen: () => void;
-  onDismissPortraitPrompt: () => void;
   onEnterLayoutEditor: () => void;
   onExitLayoutEditor: () => void;
   onResetCar: () => void;
@@ -159,7 +152,7 @@ const TOUCH_BUTTON_META: Record<
 > = {
   steering: {
     label: 'Stereng',
-    widthClass: 'h-36 w-36 sm:h-44 sm:w-44 md:h-48 md:w-48 rounded-full',
+    widthClass: 'h-28 w-28 sm:h-40 sm:w-40 md:h-48 md:w-48 rounded-full',
     colorClass: 'border-white/20 bg-[#0a0d14]/85 text-slate-100',
   },
   brake: {
@@ -208,9 +201,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   settingsOpen,
   editingLayout,
   showTouchControls,
-  isFullscreen,
   isLandscapeRotated,
-  showPortraitPrompt,
   contextLost,
   settings,
   touchLayout,
@@ -232,8 +223,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleDock,
   onToggleSettings,
   onToggleTouch,
-  onToggleFullscreen,
-  onDismissPortraitPrompt,
   onEnterLayoutEditor,
   onExitLayoutEditor,
   onResetCar,
@@ -272,6 +261,22 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
   const [activeDrift, setActiveDrift] = useState(false);
+  const [compactTouchScale, setCompactTouchScale] = useState(() =>
+    typeof window !== 'undefined' &&
+    Math.max(window.innerWidth, window.innerHeight) < 540
+      ? 0.78
+      : 1,
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      setCompactTouchScale(
+        Math.max(window.innerWidth, window.innerHeight) < 540 ? 0.78 : 1,
+      );
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const minimapPath = useMemo(() => {
     const pts = telemetry.race.minimap.points;
@@ -609,32 +614,6 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {/* Non-blocking Portrait Landscape Recommendation Bar */}
-      {showPortraitPrompt && !editingLayout && !isPhoto && (
-        <div className="pointer-events-auto fixed top-3 left-1/2 z-30 flex w-[min(420px,94cqw)] -translate-x-1/2 items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3.5 py-2.5 text-xs">
-          <div className="flex items-center gap-2 text-slate-200">
-            <Smartphone className="h-4 w-4 rotate-90 text-amber-400 shrink-0" />
-            <span>Putar ke landskap atau guna skrin penuh untuk kawalan terbaik.</span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleFullscreen}
-              className="rounded-lg bg-amber-400 px-2.5 py-1 font-semibold text-slate-950 cursor-pointer"
-            >
-              Landskap
-            </button>
-            <button
-              type="button"
-              onClick={onDismissPortraitPrompt}
-              className="rounded-lg border border-white/15 px-2 py-1 text-slate-400 hover:text-white cursor-pointer"
-            >
-              Tutup
-            </button>
-          </div>
         </div>
       )}
 
@@ -981,7 +960,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!editingLayout && !isReplay && !isPhoto && (
         <div className="relative z-20 shrink-0 flex items-start justify-between gap-2 sm:gap-3 p-2 sm:p-4">
           {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap */}
-          <div className="pointer-events-none flex flex-col items-start gap-2">
+          <div className="pointer-events-none flex min-w-0 flex-col items-start gap-2">
             <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
@@ -1695,24 +1674,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                   ? `Mula Lumba vs Bot Lv.${botLevel}`
                   : 'Mula Memandu'}
               </button>
-              <button
-                type="button"
-                onClick={onToggleFullscreen}
-                className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-900 px-4 py-2 font-display text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span className="sr-only">{isFullscreen ? 'Keluar Skrin Penuh' : 'Skrin Penuh'}</span>
-                {isFullscreen ? (
-                  <>
-                    <Minimize2 className="h-3.5 w-3.5" />
-                    <span>Keluar Skrin Penuh</span>
-                  </>
-                ) : (
-                  <>
-                    <Maximize2 className="h-3.5 w-3.5" />
-                    <span>Skrin Penuh Landskap</span>
-                  </>
-                )}
-              </button>
               <PWAInstallButton />
               <button
                 type="button"
@@ -1855,9 +1816,9 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* Steering Wheel */}
           <div
             style={{
-              left: `${touchLayout.steering.x}%`,
+              left: `clamp(52px, ${touchLayout.steering.x}%, calc(100% - 52px))`,
               top: `${touchLayout.steering.y}%`,
-              transform: `translate(-50%, -50%) scale(${touchLayout.steering.scale})`,
+              transform: `translate(-50%, -50%) scale(${touchLayout.steering.scale * compactTouchScale})`,
             }}
             className="pointer-events-auto fixed"
           >
@@ -1892,9 +1853,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             onPointerCancel={(e) => releasePedal('throttle', e)}
             onLostPointerCapture={(e) => releasePedal('throttle', e)}
             style={{
-              left: `${touchLayout.throttle.x}%`,
+              left: `clamp(34px, ${touchLayout.throttle.x}%, calc(100% - 34px))`,
               top: `${touchLayout.throttle.y}%`,
-              transform: `translate(-50%, -50%) scale(${touchLayout.throttle.scale})`,
+              transform: `translate(-50%, -50%) scale(${touchLayout.throttle.scale * compactTouchScale})`,
             }}
             className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-24 w-16 shadow-lg cursor-pointer transition-colors ${
               activeGas
@@ -1929,9 +1890,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             onPointerCancel={(e) => releasePedal('brake', e)}
             onLostPointerCapture={(e) => releasePedal('brake', e)}
             style={{
-              left: `${touchLayout.brake.x}%`,
+              left: `clamp(34px, ${touchLayout.brake.x}%, calc(100% - 34px))`,
               top: `${touchLayout.brake.y}%`,
-              transform: `translate(-50%, -50%) scale(${touchLayout.brake.scale})`,
+              transform: `translate(-50%, -50%) scale(${touchLayout.brake.scale * compactTouchScale})`,
             }}
             className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-18 w-16 shadow-lg cursor-pointer transition-colors ${
               activeBrake
@@ -1956,9 +1917,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 onToggleParkBrake();
               }}
               style={{
-                left: `${touchLayout.handbrake.x}%`,
+                left: `clamp(48px, ${touchLayout.handbrake.x}%, calc(100% - 48px))`,
                 top: `${touchLayout.handbrake.y}%`,
-                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale})`,
+                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale * compactTouchScale})`,
               }}
               className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-3.5 py-2 font-display shadow-lg cursor-pointer transition-colors ${
                 telemetry.isParked
@@ -1993,11 +1954,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               onPointerCancel={(e) => releasePedal('handbrake', e)}
               onLostPointerCapture={(e) => releasePedal('handbrake', e)}
               style={{
-                left: `${touchLayout.handbrake.x}%`,
+                left: `clamp(46px, ${touchLayout.handbrake.x}%, calc(100% - 46px))`,
                 top: `${touchLayout.handbrake.y}%`,
-                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale})`,
+                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale * compactTouchScale})`,
               }}
-              className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-4 py-2 font-display shadow-lg cursor-pointer transition-colors ${
+              className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-3 sm:px-4 py-2 font-display shadow-lg cursor-pointer transition-colors ${
                 activeDrift
                   ? 'border-amber-200 bg-amber-500/60 text-white ring-2 ring-amber-300/80'
                   : 'border-amber-400/70 bg-[#1a1306]/92 text-amber-300'
@@ -2802,24 +2763,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </div>
 
                     <div className="border-t border-white/10 pt-2.5 flex flex-col gap-2">
-                      <button
-                        type="button"
-                        onClick={onToggleFullscreen}
-                        className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-slate-900 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800 cursor-pointer"
-                      >
-                        {isFullscreen ? (
-                          <>
-                            <Minimize2 className="h-3.5 w-3.5 text-amber-400" />
-                            <span>Keluar Mod Skrin Penuh</span>
-                          </>
-                        ) : (
-                          <>
-                            <Maximize2 className="h-3.5 w-3.5 text-amber-400" />
-                            <span>Aktifkan Skrin Penuh Landskap (F)</span>
-                          </>
-                        )}
-                      </button>
-                      <div className="border-t border-white/10 pt-2.5">
+                      <div>
                         <div className="mb-1.5 flex items-center justify-between">
                           <span className="font-semibold text-slate-200">
                             Suasana & Cuaca
@@ -3966,24 +3910,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                       ? ` (${telemetry.career.sessions.length})`
                       : ''}
                   </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onToggleFullscreen}
-                  className={`flex items-center justify-center rounded-lg border p-1.5 cursor-pointer ${
-                    isFullscreen
-                      ? 'border-amber-400/50 bg-amber-400/15 text-amber-300'
-                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
-                  }`}
-                  aria-label="Skrin Penuh Landskap"
-                  title="Skrin Penuh Landskap (F)"
-                >
-                  {isFullscreen ? (
-                    <Minimize2 className="h-4 w-4" />
-                  ) : (
-                    <Maximize2 className="h-4 w-4" />
-                  )}
                 </button>
 
                 <button

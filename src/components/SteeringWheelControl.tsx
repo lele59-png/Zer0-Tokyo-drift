@@ -134,7 +134,7 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onLostPointerCapture={handlePointerUp}
-      className="relative flex h-36 w-36 sm:h-44 sm:w-44 md:h-48 md:w-48 touch-none select-none items-center justify-center rounded-full cursor-grab active:cursor-grabbing"
+      className="relative flex h-28 w-28 sm:h-40 sm:w-40 md:h-48 md:w-48 touch-none select-none items-center justify-center rounded-full cursor-grab active:cursor-grabbing"
     >
       {/* Extended invisible outer touch ring so thumb grabs slightly outside rim still respond */}
       <div className="absolute -inset-3 rounded-full" />
