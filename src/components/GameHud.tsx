@@ -1,25 +1,33 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Aperture,
+  ArrowLeft,
   Award,
   Building2,
   Camera,
+  CarFront,
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   CloudFog,
   CloudRain,
+  Crown,
   Download,
   Eye,
   EyeOff,
   Film,
   Flag,
+  Flame,
   Gamepad2,
+  Gauge,
+  Lock,
   Maximize2,
   Minimize2,
   Moon,
   Mountain,
   Move,
+  Palette,
   ParkingSquare,
   Pause,
   Play,
@@ -28,10 +36,12 @@ import {
   SlidersHorizontal,
   Smartphone,
   Snowflake,
+  Sparkles,
   Sun,
   Swords,
   Trash2,
   Trophy,
+  User,
   Volume2,
   VolumeX,
   Wind,
@@ -43,18 +53,26 @@ import {
   BOT_TIERS,
   BotLevel,
   CameraMode,
+  CAR_SKINS,
   CarId,
+  CarSkinId,
   ControlInputs,
+  CUSTOM_LIVERIES,
   FpsLimit,
   GameMode,
   GameSettings,
   GraphicsQuality,
   HudTelemetry,
   JAPANESE_CARS,
+  LiveryId,
   PHOTO_FILTERS,
   PhotoModeState,
+  PLAYER_SKINS,
+  PLAYER_TITLES,
+  PlayerSkinId,
   ReplayCameraMode,
   ReplayClipSource,
+  TitleId,
   TOUCH_LAYOUT_PRESETS,
   TRACK_MAPS,
   TouchButtonId,
@@ -64,6 +82,7 @@ import {
   WEATHER_SPECS,
   WeatherMode,
 } from '../types/game';
+import { getRewardLabel } from '../engine/dailyChallenge';
 import { SteeringWheelControl } from './SteeringWheelControl';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
@@ -127,6 +146,11 @@ interface GameHudProps {
   onResetPhotoCamera: () => void;
   onCapturePhoto: () => void;
   onClearCareerRecords: () => void;
+  onEquipLivery: (liveryId: LiveryId) => void;
+  onEquipTitle: (titleId: TitleId | null) => void;
+  onSelectCarSkin: (skinId: CarSkinId) => void;
+  onSelectPlayerSkin: (skinId: PlayerSkinId) => void;
+  onApplyDailySetup: () => void;
 }
 
 const TOUCH_BUTTON_META: Record<
@@ -160,6 +184,14 @@ function formatLapTime(seconds: number): string {
   const secs = Math.floor(seconds % 60);
   const tenths = Math.floor((seconds % 1) * 10);
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+function formatResetCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -222,10 +254,19 @@ export const GameHud: React.FC<GameHudProps> = ({
   onResetPhotoCamera,
   onCapturePhoto,
   onClearCareerRecords,
+  onEquipLivery,
+  onEquipTitle,
+  onSelectCarSkin,
+  onSelectPlayerSkin,
+  onApplyDailySetup,
 }) => {
   const [linkSteering, setLinkSteering] = useState(true);
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
   const [careerOpen, setCareerOpen] = useState(false);
+  const [dailyOpen, setDailyOpen] = useState(false);
+  const [dailyTab, setDailyTab] = useState<'challenge' | 'liveries' | 'titles'>('challenge');
+  const [skinOpen, setSkinOpen] = useState(false);
+  const [skinTab, setSkinTab] = useState<'car' | 'player'>('car');
   const [confirmClearCareer, setConfirmClearCareer] = useState(false);
   const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
   const [activeGas, setActiveGas] = useState(false);
@@ -264,10 +305,24 @@ export const GameHud: React.FC<GameHudProps> = ({
   const isPhoto = telemetry.photo.active;
   const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
 
+  const activeTitleSpec = telemetry.dailyChallenge.equippedTitle
+    ? PLAYER_TITLES.find((t) => t.id === telemetry.dailyChallenge.equippedTitle) ?? null
+    : null;
+  const activeLiverySpec =
+    telemetry.dailyChallenge.equippedLivery !== 'default'
+      ? CUSTOM_LIVERIES.find((l) => l.id === telemetry.dailyChallenge.equippedLivery) ?? null
+      : null;
+  const activeCarSkin =
+    CAR_SKINS.find((s) => s.id === telemetry.carSkinId) ?? CAR_SKINS[0];
+  const activePlayerSkin =
+    PLAYER_SKINS.find((s) => s.id === telemetry.playerSkinId) ?? PLAYER_SKINS[0];
+
   useEffect(() => {
     if (settingsOpen || dockCollapsed || editingLayout || isReplay || isPhoto) {
       setAtmosphereOpen(false);
       setCareerOpen(false);
+      setDailyOpen(false);
+      setSkinOpen(false);
       setConfirmClearCareer(false);
     }
   }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto]);
@@ -401,7 +456,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           btn.blur();
         }
       }}
-      className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between"
+      className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between overflow-hidden"
     >
       <OfflineIndicator />
       {/* Anime Radial Manga Speed-Lines Overlay at high speed or active drift */}
@@ -441,7 +496,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {editingLayout && (
         <div className="pointer-events-none fixed inset-0 z-30">
           {/* Top Editor Toolbar */}
-          <div className="pointer-events-auto mx-auto mt-3 flex max-w-[min(860px,95vw)] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-4 py-2.5 text-xs">
+          <div className="pointer-events-auto mx-auto mt-2 sm:mt-3 flex max-w-[min(860px,95cqw)] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3 sm:px-4 py-2 text-xs">
             <div className="flex items-center gap-2">
               <Move className="h-4 w-4 text-amber-400 shrink-0" />
               <span className="font-display font-bold text-slate-100">
@@ -559,7 +614,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Non-blocking Portrait Landscape Recommendation Bar */}
       {showPortraitPrompt && !editingLayout && !isPhoto && (
-        <div className="pointer-events-auto fixed top-3 left-1/2 z-30 flex w-[min(420px,94vw)] -translate-x-1/2 items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3.5 py-2.5 text-xs">
+        <div className="pointer-events-auto fixed top-3 left-1/2 z-30 flex w-[min(420px,94cqw)] -translate-x-1/2 items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3.5 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-slate-200">
             <Smartphone className="h-4 w-4 rotate-90 text-amber-400 shrink-0" />
             <span>Putar ke landskap atau guna skrin penuh untuk kawalan terbaik.</span>
@@ -663,7 +718,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
 
               {/* Photo Mode Bottom Camera Controls */}
-              <div className="relative z-10 mx-auto w-[min(900px,96vw)] pointer-events-auto rounded-xl border border-sky-400/35 bg-[#080d18]/94 p-3 text-xs text-slate-200 shadow-2xl">
+              <div className="relative z-10 mx-auto max-h-[54cqh] w-[min(900px,96cqw)] overflow-y-auto pointer-events-auto rounded-xl border border-sky-400/35 bg-[#080d18]/94 p-2.5 sm:p-3 text-xs text-slate-200 shadow-2xl">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <label className="flex flex-col gap-1">
                     <div className="flex justify-between text-[11px] text-slate-300">
@@ -924,17 +979,34 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {!editingLayout && !isReplay && !isPhoto && (
-        <div className="relative z-20 flex items-start justify-between gap-3 p-3 sm:p-4">
+        <div className="relative z-20 shrink-0 flex items-start justify-between gap-2 sm:gap-3 p-2 sm:p-4">
           {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap */}
           <div className="pointer-events-none flex flex-col items-start gap-2">
             <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
-              <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
                   {activeMap.name}
                 </h1>
                 <span className="text-xs font-bold text-amber-400 whitespace-nowrap">
                   {activeSpec.jpName} · 頭文字
                 </span>
+                {activeTitleSpec && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (settingsOpen) onToggleSettings();
+                      setAtmosphereOpen(false);
+                      setCareerOpen(false);
+                      setDailyTab('titles');
+                      setDailyOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
+                    title="Gelaran Pemain Aktif (Klik untuk tukar)"
+                  >
+                    <Crown className="h-2.5 w-2.5 text-amber-300" />
+                    <span>{activeTitleSpec.name}</span>
+                  </button>
+                )}
               </div>
 
               <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400">
@@ -950,6 +1022,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => {
                     if (settingsOpen) onToggleSettings();
                     setAtmosphereOpen(false);
+                    setDailyOpen(false);
                     setCareerOpen((v) => !v);
                   }}
                   className="rounded px-1 -mx-1 hover:bg-white/10 transition-colors cursor-pointer"
@@ -1230,8 +1303,25 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="mt-0.5 text-xs text-slate-300">
                 {activeSpec.chassis} · {activeSpec.powerLabel} · {activeSpec.weightLabel}
               </div>
-              <div className="mt-1 text-[11px] font-semibold text-sky-300">
-                Pemandu: Baju Putih · Gaya Anime Cel-Shaded
+              <div className="mt-1 flex items-center justify-end gap-2 text-[11px] font-semibold text-sky-300">
+                <span>
+                  Pemandu: {activePlayerSkin.shortLabel} · Skin:{' '}
+                  {activeLiverySpec ? activeLiverySpec.name : activeCarSkin.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (settingsOpen) onToggleSettings();
+                    setAtmosphereOpen(false);
+                    setCareerOpen(false);
+                    setDailyOpen(false);
+                    setSkinTab('car');
+                    setSkinOpen(true);
+                  }}
+                  className="rounded border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 cursor-pointer"
+                >
+                  Tukar Skin
+                </button>
               </div>
               <div className="mt-1 text-[11px] text-slate-400">
                 WASD / Anak Panah Pandu · Space/Shift Drift · P Park · V Replay · C Kamera
@@ -1344,10 +1434,10 @@ export const GameHud: React.FC<GameHudProps> = ({
               role="status"
               aria-live="assertive"
               aria-label={isGo ? 'Perlumbaan bermula' : `Kiraan mula ${countNum}`}
-              className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center p-4"
+              className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center p-2 sm:p-4"
             >
               <div
-                className={`flex min-w-[260px] sm:min-w-[330px] flex-col items-center rounded-2xl border-2 ${frameBorder} bg-[#080d18]/94 px-7 py-5 text-center shadow-[0_14px_38px_rgba(2,6,23,0.85)]`}
+                className={`flex max-h-[92cqh] min-w-[240px] max-w-[92cqw] sm:min-w-[330px] flex-col items-center overflow-y-auto rounded-2xl border-2 ${frameBorder} bg-[#080d18]/94 px-5 py-3.5 sm:px-7 sm:py-5 text-center shadow-[0_14px_38px_rgba(2,6,23,0.85)]`}
               >
                 {/* Opponent Header */}
                 <div className="font-display text-xs font-bold tracking-wider text-slate-300">
@@ -1419,8 +1509,8 @@ export const GameHud: React.FC<GameHudProps> = ({
         !isPhoto &&
         gameMode === 'race' &&
         telemetry.race.phase === 'finished' && (
-          <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center p-4">
-            <div className="pointer-events-auto flex w-[min(460px,92vw)] flex-col items-center gap-3 rounded-2xl border-2 border-amber-400/60 bg-[#080d18]/96 px-6 py-5 text-center shadow-[6px_6px_0_rgba(2,6,23,0.95)]">
+          <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center p-2 sm:p-4">
+            <div className="pointer-events-auto flex max-h-[92cqh] w-[min(460px,92cqw)] flex-col items-center gap-2.5 sm:gap-3 overflow-y-auto rounded-2xl border-2 border-amber-400/60 bg-[#080d18]/96 px-5 py-4 sm:px-6 sm:py-5 text-center shadow-[6px_6px_0_rgba(2,6,23,0.95)]">
               <div className="flex items-center gap-2">
                 <Trophy
                   className={`h-6 w-6 ${
@@ -1493,8 +1583,8 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Center Start Prompt Banner */}
       {!isPlaying && !editingLayout && !isReplay && !isPhoto && (
-        <div className="pointer-events-none relative z-20 flex flex-col items-center justify-end pb-2">
-          <div className="pointer-events-auto flex max-w-[min(640px,95vw)] flex-col items-center gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-4 py-3 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
+        <div className="pointer-events-none relative z-20 min-h-0 flex-1 flex flex-col items-center justify-end overflow-y-auto px-2 py-1">
+          <div className="pointer-events-auto my-auto flex w-[min(640px,95cqw)] max-w-full flex-col items-center gap-1.5 sm:gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-3 py-2 sm:px-4 sm:py-2.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
             {/* Mode + Map Selector Row */}
             <div className="flex flex-wrap items-center justify-center gap-2">
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
@@ -1543,6 +1633,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Building2 className="h-3.5 w-3.5" />
                       ) : m.id === 'f1' ? (
                         <Flag className="h-3.5 w-3.5" />
+                      ) : m.id === 'practice' ? (
+                        <Gauge className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -1627,6 +1719,53 @@ export const GameHud: React.FC<GameHudProps> = ({
                 onClick={() => {
                   if (settingsOpen) onToggleSettings();
                   setAtmosphereOpen(false);
+                  setCareerOpen(false);
+                  setDailyOpen(false);
+                  setSkinTab('car');
+                  setSkinOpen(true);
+                }}
+                className="flex items-center gap-1.5 rounded-lg border border-sky-400/50 bg-sky-500/15 px-3.5 py-2 font-display text-xs font-semibold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Palette className="h-3.5 w-3.5 text-sky-300" />
+                <span>Skin Kereta & Pemain</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (settingsOpen) onToggleSettings();
+                  setAtmosphereOpen(false);
+                  setCareerOpen(false);
+                  setSkinOpen(false);
+                  setDailyTab('challenge');
+                  setDailyOpen(true);
+                }}
+                className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-2 font-display text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  telemetry.dailyChallenge.completed
+                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                    : 'border-rose-400/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5 text-amber-400" />
+                <span>
+                  {telemetry.dailyChallenge.completed
+                    ? 'Cabaran Harian ✓'
+                    : `Cabaran Harian (${Math.min(
+                        100,
+                        Math.round(
+                          (telemetry.dailyChallenge.progress /
+                            Math.max(1, telemetry.dailyChallenge.challenge.target)) *
+                            100,
+                        ),
+                      )}%)`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (settingsOpen) onToggleSettings();
+                  setAtmosphereOpen(false);
+                  setDailyOpen(false);
+                  setSkinOpen(false);
                   setCareerOpen((v) => !v);
                 }}
                 className={`flex items-center gap-1.5 rounded-lg border px-4 py-2 font-display text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
@@ -1660,6 +1799,52 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </button>
               )}
             </div>
+
+            {/* Compact Live Daily Challenge Summary Strip */}
+            {(() => {
+              const dc = telemetry.dailyChallenge;
+              const pct = Math.min(
+                100,
+                Math.round((dc.progress / Math.max(1, dc.challenge.target)) * 100),
+              );
+              const rewardInfo = getRewardLabel(dc.challenge.reward);
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (settingsOpen) onToggleSettings();
+                    setAtmosphereOpen(false);
+                    setCareerOpen(false);
+                    setDailyTab('challenge');
+                    setDailyOpen(true);
+                  }}
+                  className="mt-0.5 flex w-full items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-slate-900/80 px-3 py-1.5 text-left hover:border-amber-400/40 cursor-pointer"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    <span className="font-display text-[11px] font-bold text-slate-100 truncate">
+                      {dc.challenge.title}
+                    </span>
+                    <span className="hidden sm:inline text-[10px] text-slate-400 truncate">
+                      · Hadiah: <strong className="text-amber-300">{rewardInfo.name}</strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className={`h-full ${dc.completed ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="font-mono-tabular text-[10px] font-bold text-slate-200">
+                      {dc.completed
+                        ? 'SELESAI'
+                        : `${Math.floor(dc.progress).toLocaleString()}/${dc.challenge.target.toLocaleString()}`}
+                    </span>
+                  </div>
+                </button>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1832,8 +2017,8 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Cinematic Replay Playback Control Dock */}
       {!editingLayout && isReplay && !isPhoto && (
-        <div className="pointer-events-none relative z-20 flex flex-col items-center pb-3 px-3">
-          <div className="pointer-events-auto flex w-[min(920px,96vw)] flex-col gap-2.5 rounded-xl border border-amber-400/35 bg-[#0a0d14]/94 p-3 text-xs">
+        <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-2 sm:pb-3 px-2 sm:px-3">
+          <div className="pointer-events-auto flex max-h-[45cqh] w-[min(920px,96cqw)] flex-col gap-2 overflow-y-auto rounded-xl border border-amber-400/35 bg-[#0a0d14]/94 p-2.5 sm:p-3 text-xs">
             {/* Scrubber Row */}
             <div className="flex items-center gap-3">
               <button
@@ -1949,392 +2134,441 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Collapsible Unified Bottom Control Dock */}
-      {!editingLayout && !isReplay && !isPhoto && (
-        <div className="pointer-events-none relative z-20 flex flex-col items-center pb-3 px-3">
+      {/* Career Records Modal Overlay */}
+      {!editingLayout && !isReplay && !isPhoto && careerOpen && !atmosphereOpen && !settingsOpen && (
+        <div
+          onClick={() => setCareerOpen(false)}
+          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-2 sm:p-4"
+        >
           <div
-            className={`pointer-events-auto flex flex-col items-center transition-transform duration-200 ease-out ${
-              dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
-            }`}
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-full w-[min(720px,96cqw)] flex-col overflow-hidden rounded-xl border border-amber-400/35 bg-[#0a0d14]/97 text-xs text-slate-200 shadow-2xl"
           >
-            {/* Career Records Leaderboard Popover anchored above bottom dock */}
-            {careerOpen && !atmosphereOpen && !settingsOpen && !dockCollapsed && (
-              <div className="mb-2 max-h-[66dvh] w-[min(720px,95vw)] overflow-y-auto rounded-xl border border-amber-400/35 bg-[#0a0d14]/96 p-3.5 text-xs text-slate-200 shadow-2xl">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <Award className="h-4 w-4 text-amber-400" />
-                    <span className="font-display text-sm font-bold text-slate-100">
-                      Career Records · Rekod Kerjaya Drift
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {telemetry.career.sessions.length > 0 && (
-                      confirmClearCareer ? (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onClearCareerRecords();
-                              setConfirmClearCareer(false);
-                            }}
-                            className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-500 cursor-pointer"
-                          >
-                            Sahkan Padam
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmClearCareer(false)}
-                            className="rounded-md border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmClearCareer(true)}
-                          className="flex items-center gap-1 rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-red-300 cursor-pointer"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>Padam Rekod</span>
-                        </button>
-                      )
-                    )}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCareerOpen(false)}
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 font-display text-xs font-bold text-slate-100 hover:border-amber-400/50 hover:bg-slate-800 cursor-pointer"
+                  aria-label="Kembali"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Kembali</span>
+                </button>
+                <Award className="h-4 w-4 text-amber-400 shrink-0" />
+                <span className="font-display text-sm font-bold text-slate-100">
+                  Career Records · Rekod Kerjaya Drift
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {telemetry.career.sessions.length > 0 && (
+                  confirmClearCareer ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearCareerRecords();
+                          setConfirmClearCareer(false);
+                        }}
+                        className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-500 cursor-pointer"
+                      >
+                        Sahkan Padam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearCareer(false)}
+                        className="rounded-md border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => setCareerOpen(false)}
-                      className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-                      aria-label="Tutup Career Records"
+                      onClick={() => setConfirmClearCareer(true)}
+                      className="flex items-center gap-1 rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-red-300 cursor-pointer"
                     >
-                      <X className="h-4 w-4" />
+                      <Trash2 className="h-3 w-3" />
+                      <span>Padam Rekod</span>
                     </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={() => setCareerOpen(false)}
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                  aria-label="Tutup Career Records"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+              {/* Career Summary Stats */}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded-lg border border-amber-400/25 bg-slate-900/90 px-3 py-2">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                    Skor Sesi Terbaik
+                  </div>
+                  <div className="mt-0.5 font-mono-tabular text-base font-bold text-amber-300">
+                    {telemetry.career.bestOverallScore.toLocaleString()}
                   </div>
                 </div>
-
-                {/* Career Summary Stats */}
-                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <div className="rounded-lg border border-amber-400/25 bg-slate-900/90 px-3 py-2">
-                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
-                      Skor Sesi Terbaik
-                    </div>
-                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-amber-300">
-                      {telemetry.career.bestOverallScore.toLocaleString()}
-                    </div>
+                <div className="rounded-lg border border-sky-400/20 bg-slate-900/90 px-3 py-2">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                    Kombo Drift Terbaik
                   </div>
-                  <div className="rounded-lg border border-sky-400/20 bg-slate-900/90 px-3 py-2">
-                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
-                      Kombo Drift Terbaik
-                    </div>
-                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-sky-300">
-                      {telemetry.career.bestSingleDrift.toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2">
-                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
-                      Sudut Puncak
-                    </div>
-                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-emerald-300">
-                      {telemetry.career.peakDriftAngleDeg}°
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2">
-                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
-                      Jumlah Sesi
-                    </div>
-                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-slate-100">
-                      {telemetry.career.totalSessions}
-                    </div>
+                  <div className="mt-0.5 font-mono-tabular text-base font-bold text-sky-300">
+                    {telemetry.career.bestSingleDrift.toLocaleString()}
                   </div>
                 </div>
-
-                {/* Per-Track Best Records */}
-                <div className="mt-3">
-                  <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
-                    Rekod Mengikut Litar
+                <div className="rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                    Sudut Puncak
                   </div>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
-                    {TRACK_MAPS.map((m) => {
-                      const rec = telemetry.career.trackRecords[m.id];
+                  <div className="mt-0.5 font-mono-tabular text-base font-bold text-emerald-300">
+                    {telemetry.career.peakDriftAngleDeg}°
+                  </div>
+                </div>
+                <div className="rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2">
+                  <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                    Jumlah Sesi
+                  </div>
+                  <div className="mt-0.5 font-mono-tabular text-base font-bold text-slate-100">
+                    {telemetry.career.totalSessions}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Track Best Records */}
+              <div className="mt-3">
+                <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+                  Rekod Mengikut Litar
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
+                  {TRACK_MAPS.map((m) => {
+                    const rec = telemetry.career.trackRecords[m.id];
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-lg border border-white/10 bg-slate-900/80 px-2.5 py-2"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="flex items-center gap-1 font-display text-[11px] font-bold text-slate-100">
+                            {m.id === 'mountain' ? (
+                              <Mountain className="h-3 w-3 text-sky-300" />
+                            ) : m.id === 'city' ? (
+                              <Building2 className="h-3 w-3 text-cyan-300" />
+                            ) : m.id === 'f1' ? (
+                              <Flag className="h-3 w-3 text-rose-400" />
+                            ) : m.id === 'practice' ? (
+                              <Gauge className="h-3 w-3 text-amber-300" />
+                            ) : (
+                              <Route className="h-3 w-3 text-emerald-300" />
+                            )}
+                            {m.shortLabel}
+                          </span>
+                          <span className="font-mono-tabular text-xs font-bold text-amber-300">
+                            {rec ? rec.bestSessionScore.toLocaleString() : '—'}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                          <span className="truncate">{rec ? rec.carName : 'Tiada rekod'}</span>
+                          <span className="font-mono-tabular text-cyan-300 shrink-0 ml-1">
+                            {rec?.bestLapTime !== null && rec?.bestLapTime !== undefined
+                              ? formatLapTime(rec.bestLapTime)
+                              : '--:--.-'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ranked Session Records Table */}
+              <div className="mt-3">
+                <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-400">
+                    Sesi Drift Terbaik (Disimpan Lokal)
+                  </span>
+                  <span className="font-mono-tabular text-slate-400">
+                    Jumlah Kerjaya: {telemetry.career.cumulativeDriftScore.toLocaleString()}
+                  </span>
+                </div>
+
+                {telemetry.career.sessions.length === 0 ? (
+                  <div className="rounded-lg border border-white/10 bg-slate-900/60 px-4 py-5 text-center text-xs text-slate-400">
+                    Belum ada sesi drift direkodkan. Mula memandu dan tamatkan satu drift untuk menyimpan rekod kerjaya anda!
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    {telemetry.career.sessions.map((entry, idx) => {
+                      const dateStr = new Date(entry.timestamp).toLocaleDateString('ms-MY', {
+                        day: '2-digit',
+                        month: 'short',
+                      });
                       return (
                         <div
-                          key={m.id}
-                          className="rounded-lg border border-white/10 bg-slate-900/80 px-2.5 py-2"
+                          key={entry.id}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                            idx === 0
+                              ? 'border-amber-400/45 bg-amber-500/10'
+                              : 'border-white/10 bg-slate-900/80'
+                          }`}
                         >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="flex items-center gap-1 font-display text-[11px] font-bold text-slate-100">
-                              {m.id === 'mountain' ? (
-                                <Mountain className="h-3 w-3 text-sky-300" />
-                              ) : m.id === 'city' ? (
-                                <Building2 className="h-3 w-3 text-cyan-300" />
-                              ) : m.id === 'f1' ? (
-                                <Flag className="h-3 w-3 text-rose-400" />
-                              ) : (
-                                <Route className="h-3 w-3 text-emerald-300" />
-                              )}
-                              {m.shortLabel}
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-display text-xs font-black ${
+                                idx === 0
+                                  ? 'bg-amber-400 text-slate-950'
+                                  : idx === 1
+                                    ? 'bg-slate-200 text-slate-950'
+                                    : idx === 2
+                                      ? 'bg-orange-400 text-slate-950'
+                                      : 'bg-slate-800 text-slate-300'
+                              }`}
+                            >
+                              #{idx + 1}
                             </span>
-                            <span className="font-mono-tabular text-xs font-bold text-amber-300">
-                              {rec ? rec.bestSessionScore.toLocaleString() : '—'}
-                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-display text-xs font-bold text-slate-100 truncate">
+                                  {entry.carName}
+                                </span>
+                                <span className="text-[10px] text-sky-300 shrink-0">
+                                  · {entry.mapName}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-slate-400">
+                                <span>
+                                  Kombo Terbaik:{' '}
+                                  <strong className="font-mono-tabular text-slate-200">
+                                    +{entry.bestSingleDrift.toLocaleString()}
+                                  </strong>
+                                </span>
+                                <span>·</span>
+                                <span>
+                                  Puncak{' '}
+                                  <strong className="font-mono-tabular text-emerald-300">
+                                    {entry.peakAngleDeg}°
+                                  </strong>
+                                </span>
+                                <span>·</span>
+                                <span>
+                                  <strong className="font-mono-tabular text-slate-200">
+                                    {entry.peakSpeedKmh}
+                                  </strong>{' '}
+                                  km/j
+                                </span>
+                                <span>·</span>
+                                <span>{dateStr}</span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-                            <span className="truncate">{rec ? rec.carName : 'Tiada rekod'}</span>
-                            <span className="font-mono-tabular text-cyan-300 shrink-0 ml-1">
-                              {rec?.bestLapTime !== null && rec?.bestLapTime !== undefined
-                                ? formatLapTime(rec.bestLapTime)
-                                : '--:--.-'}
-                            </span>
+
+                          <div className="text-right shrink-0">
+                            <div className="font-mono-tabular text-sm font-bold text-amber-300">
+                              {entry.sessionScore.toLocaleString()}
+                            </div>
+                            {entry.bestLapTime !== null && (
+                              <div className="font-mono-tabular text-[10px] text-cyan-300">
+                                Lap {formatLapTime(entry.bestLapTime)}
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
                     })}
                   </div>
-                </div>
-
-                {/* Ranked Session Records Table */}
-                <div className="mt-3">
-                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-slate-400">
-                      Sesi Drift Terbaik (Disimpan Lokal)
-                    </span>
-                    <span className="font-mono-tabular text-slate-400">
-                      Jumlah Kerjaya: {telemetry.career.cumulativeDriftScore.toLocaleString()}
-                    </span>
-                  </div>
-
-                  {telemetry.career.sessions.length === 0 ? (
-                    <div className="rounded-lg border border-white/10 bg-slate-900/60 px-4 py-5 text-center text-xs text-slate-400">
-                      Belum ada sesi drift direkodkan. Mula memandu dan tamatkan satu drift untuk menyimpan rekod kerjaya anda!
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-1.5">
-                      {telemetry.career.sessions.map((entry, idx) => {
-                        const dateStr = new Date(entry.timestamp).toLocaleDateString('ms-MY', {
-                          day: '2-digit',
-                          month: 'short',
-                        });
-                        return (
-                          <div
-                            key={entry.id}
-                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-                              idx === 0
-                                ? 'border-amber-400/45 bg-amber-500/10'
-                                : 'border-white/10 bg-slate-900/80'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span
-                                className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-display text-xs font-black ${
-                                  idx === 0
-                                    ? 'bg-amber-400 text-slate-950'
-                                    : idx === 1
-                                      ? 'bg-slate-200 text-slate-950'
-                                      : idx === 2
-                                        ? 'bg-orange-400 text-slate-950'
-                                        : 'bg-slate-800 text-slate-300'
-                                }`}
-                              >
-                                #{idx + 1}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-display text-xs font-bold text-slate-100 truncate">
-                                    {entry.carName}
-                                  </span>
-                                  <span className="text-[10px] text-sky-300 shrink-0">
-                                    · {entry.mapName}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-slate-400">
-                                  <span>
-                                    Kombo Terbaik:{' '}
-                                    <strong className="font-mono-tabular text-slate-200">
-                                      +{entry.bestSingleDrift.toLocaleString()}
-                                    </strong>
-                                  </span>
-                                  <span>·</span>
-                                  <span>
-                                    Puncak{' '}
-                                    <strong className="font-mono-tabular text-emerald-300">
-                                      {entry.peakAngleDeg}°
-                                    </strong>
-                                  </span>
-                                  <span>·</span>
-                                  <span>
-                                    <strong className="font-mono-tabular text-slate-200">
-                                      {entry.peakSpeedKmh}
-                                    </strong>{' '}
-                                    km/j
-                                  </span>
-                                  <span>·</span>
-                                  <span>{dateStr}</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="text-right shrink-0">
-                              <div className="font-mono-tabular text-sm font-bold text-amber-300">
-                                {entry.sessionScore.toLocaleString()}
-                              </div>
-                              {entry.bestLapTime !== null && (
-                                <div className="font-mono-tabular text-[10px] text-cyan-300">
-                                  Lap {formatLapTime(entry.bestLapTime)}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
-            )}
+            </div>
+          </div>
+        </div>
+      )}
 
-            {/* Atmosphere & Weather Popover anchored above bottom dock */}
-            {atmosphereOpen && !settingsOpen && !careerOpen && !dockCollapsed && (
-              <div className="mb-2 w-[min(540px,95vw)] rounded-xl border border-sky-400/35 bg-[#0a0d14]/96 p-3.5 text-xs text-slate-200 shadow-2xl">
-                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
-                  <div className="flex items-center gap-2">
-                    {atmosphere === 'night' ? (
-                      <Moon className="h-4 w-4 text-indigo-300" />
-                    ) : (
-                      <Sun className="h-4 w-4 text-pink-300" />
-                    )}
-                    <span className="font-display text-sm font-bold text-slate-100">
-                      Suasana & Cuaca Touge
-                    </span>
-                  </div>
+      {/* Atmosphere & Weather Modal Overlay */}
+      {!editingLayout && !isReplay && !isPhoto && atmosphereOpen && !settingsOpen && !careerOpen && (
+        <div
+          onClick={() => setAtmosphereOpen(false)}
+          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-2 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-full w-[min(560px,96cqw)] flex-col overflow-hidden rounded-xl border border-sky-400/35 bg-[#0a0d14]/97 text-xs text-slate-200 shadow-2xl"
+          >
+            <div className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAtmosphereOpen(false)}
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 font-display text-xs font-bold text-slate-100 hover:border-sky-400/50 hover:bg-slate-800 cursor-pointer"
+                  aria-label="Kembali"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Kembali</span>
+                </button>
+                {atmosphere === 'night' ? (
+                  <Moon className="h-4 w-4 text-indigo-300" />
+                ) : (
+                  <Sun className="h-4 w-4 text-pink-300" />
+                )}
+                <span className="font-display text-sm font-bold text-slate-100">
+                  Suasana & Cuaca Touge
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAtmosphereOpen(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                aria-label="Tutup Panel Cuaca"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5 flex flex-col gap-2.5">
+              <div>
+                <div className="mb-1 text-[11px] font-semibold text-slate-400">
+                  Masa & Suasana Langit
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-900 p-1">
                   <button
                     type="button"
-                    onClick={() => setAtmosphereOpen(false)}
-                    className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-                    aria-label="Tutup Panel Cuaca"
+                    onClick={() => onSelectAtmosphere('night')}
+                    className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
+                      atmosphere === 'night'
+                        ? 'bg-indigo-400 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
                   >
-                    <X className="h-4 w-4" />
+                    <Moon className="h-3.5 w-3.5" />
+                    <span>Malam Tengah Malam</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectAtmosphere('sakura')}
+                    className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
+                      atmosphere === 'sakura'
+                        ? 'bg-pink-400 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Sun className="h-3.5 w-3.5" />
+                    <span>Senja Sakura</span>
                   </button>
                 </div>
+              </div>
 
-                <div className="mt-2.5 flex flex-col gap-2.5">
-                  <div>
-                    <div className="mb-1 text-[11px] font-semibold text-slate-400">
-                      Masa & Suasana Langit
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-900 p-1">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-400">
+                    Keadaan Cuaca (Cengkaman Tayar & Jarak Penglihatan)
+                  </span>
+                  <span className="font-mono-tabular text-sky-300">
+                    +{Math.round((activeWeather.driftBonusMultiplier - 1) * 100)}% Skor Drift
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {WEATHER_MODES.map((w) => {
+                    const active = w.id === weather;
+                    return (
                       <button
+                        key={w.id}
                         type="button"
-                        onClick={() => onSelectAtmosphere('night')}
-                        className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
-                          atmosphere === 'night'
-                            ? 'bg-indigo-400 text-slate-950'
-                            : 'text-slate-300 hover:bg-slate-800'
+                        onClick={() => onSelectWeather(w.id)}
+                        className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'border-sky-400 bg-sky-400/20 text-white'
+                            : 'border-white/10 bg-slate-900/90 text-slate-300 hover:bg-slate-800'
                         }`}
                       >
-                        <Moon className="h-3.5 w-3.5" />
-                        <span>Malam Tengah Malam</span>
+                        <div className="flex items-center gap-1.5 font-display text-xs font-bold">
+                          {w.id === 'clear' ? (
+                            <Sun className="h-3.5 w-3.5 text-amber-300" />
+                          ) : w.id === 'rain' ? (
+                            <CloudRain className="h-3.5 w-3.5 text-sky-300" />
+                          ) : w.id === 'fog' ? (
+                            <CloudFog className="h-3.5 w-3.5 text-slate-300" />
+                          ) : (
+                            <Snowflake className="h-3.5 w-3.5 text-cyan-200" />
+                          )}
+                          <span>{w.shortLabel}</span>
+                        </div>
+                        <div className="font-mono-tabular text-[10px] text-slate-400">
+                          Grip {Math.round(w.gripMultiplier * 100)}% · ~{w.visibilityMeters}m
+                        </div>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onSelectAtmosphere('sakura')}
-                        className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
-                          atmosphere === 'sakura'
-                            ? 'bg-pink-400 text-slate-950'
-                            : 'text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        <Sun className="h-3.5 w-3.5" />
-                        <span>Senja Sakura</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mb-1 flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-slate-400">
-                        Keadaan Cuaca (Cengkaman Tayar & Jarak Penglihatan)
-                      </span>
-                      <span className="font-mono-tabular text-sky-300">
-                        +{Math.round((activeWeather.driftBonusMultiplier - 1) * 100)}% Skor Drift
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      {WEATHER_MODES.map((w) => {
-                        const active = w.id === weather;
-                        return (
-                          <button
-                            key={w.id}
-                            type="button"
-                            onClick={() => onSelectWeather(w.id)}
-                            className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                              active
-                                ? 'border-sky-400 bg-sky-400/20 text-white'
-                                : 'border-white/10 bg-slate-900/90 text-slate-300 hover:bg-slate-800'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 font-display text-xs font-bold">
-                              {w.id === 'clear' ? (
-                                <Sun className="h-3.5 w-3.5 text-amber-300" />
-                              ) : w.id === 'rain' ? (
-                                <CloudRain className="h-3.5 w-3.5 text-sky-300" />
-                              ) : w.id === 'fog' ? (
-                                <CloudFog className="h-3.5 w-3.5 text-slate-300" />
-                              ) : (
-                                <Snowflake className="h-3.5 w-3.5 text-cyan-200" />
-                              )}
-                              <span>{w.shortLabel}</span>
-                            </div>
-                            <div className="font-mono-tabular text-[10px] text-slate-400">
-                              Grip {Math.round(w.gripMultiplier * 100)}% · ~{w.visibilityMeters}m
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/80 px-3 py-1.5 text-[11px] text-slate-300">
-                    <span>{activeWeather.description}</span>
-                    <span className="flex items-center gap-1 font-mono-tabular text-amber-300 shrink-0">
-                      <Eye className="h-3.5 w-3.5" />
-                      {activeWeather.visibilityMeters}m
-                    </span>
-                  </div>
+                    );
+                  })}
                 </div>
               </div>
-            )}
 
-            {/* Settings Drawer directly anchored above bottom dock */}
-            {settingsOpen && !dockCollapsed && (
-              <div className="mb-2 max-h-[65dvh] w-[min(680px,95vw)] overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/95 p-4 text-xs text-slate-200">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                  <span className="font-display text-sm font-bold text-slate-100">
-                    Tetapan Stereng, Tombol Skrin, Grafik & FPS
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono-tabular text-slate-400">
-                      Semasa:{' '}
-                      <strong className="text-emerald-400">{telemetry.fps} FPS</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdateSettings({
-                          steerSensitivityLeft: 1.0,
-                          steerSensitivityRight: 1.0,
-                          graphicsQuality: 'medium',
-                          fpsLimit: 60,
-                          tireSmokeEnabled: true,
-                        });
-                        onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.classic));
-                      }}
-                      className="rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
-                    >
-                      Set Semula Semua
-                    </button>
-                  </div>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/80 px-3 py-1.5 text-[11px] text-slate-300">
+                <span>{activeWeather.description}</span>
+                <span className="flex items-center gap-1 font-mono-tabular text-amber-300 shrink-0">
+                  <Eye className="h-3.5 w-3.5" />
+                  {activeWeather.visibilityMeters}m
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
-                <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {/* Settings Modal Overlay with Back Button */}
+      {!editingLayout && !isReplay && !isPhoto && settingsOpen && (
+        <div
+          onClick={onToggleSettings}
+          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-2 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-full w-[min(700px,96cqw)] flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0a0d14]/97 text-xs text-slate-200 shadow-2xl"
+          >
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={onToggleSettings}
+                  className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 font-display text-xs font-bold text-slate-100 hover:border-amber-400/50 hover:bg-slate-800 cursor-pointer shrink-0"
+                  aria-label="Kembali"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 text-amber-400" />
+                  <span>Kembali</span>
+                </button>
+                <span className="font-display text-sm font-bold text-slate-100 truncate">
+                  Tetapan Stereng, Tombol Skrin, Grafik & FPS
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <span className="font-mono-tabular text-slate-400">
+                  Semasa:{' '}
+                  <strong className="text-emerald-400">{telemetry.fps} FPS</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({
+                      steerSensitivityLeft: 1.0,
+                      steerSensitivityRight: 1.0,
+                      graphicsQuality: 'medium',
+                      fpsLimit: 60,
+                      tireSmokeEnabled: true,
+                    });
+                    onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.classic));
+                  }}
+                  className="rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+                >
+                  Set Semula Semua
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {/* Column 1: Steering Left & Right Sensitivity + Touch Layout Customizer */}
                   <div className="flex flex-col gap-3">
                     <div className="flex items-center justify-between">
@@ -2641,13 +2875,836 @@ export const GameHud: React.FC<GameHudProps> = ({
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
                         <span>Mod Landskap: Sentiasa Aktif</span>
                         <PWAInstallButton />
-                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-            )}
+            </div>
+          </div>
+        </div>
+      )}
 
+      {/* Garaj Skin Modal Overlay (Car Skins + Player Skins) */}
+      {!editingLayout && !isReplay && !isPhoto && skinOpen && !settingsOpen && !careerOpen && !atmosphereOpen && !dailyOpen && (
+        <div
+          onClick={() => setSkinOpen(false)}
+          className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-2 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-full w-[min(780px,96cqw)] flex-col overflow-hidden rounded-xl border border-sky-400/40 bg-[#0a0d14]/97 text-xs text-slate-200 shadow-2xl"
+          >
+            {/* Header with Back Button */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSkinOpen(false)}
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 font-display text-xs font-bold text-slate-100 hover:border-sky-400/50 hover:bg-slate-800 cursor-pointer shrink-0"
+                  aria-label="Kembali"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Kembali</span>
+                </button>
+                <Palette className="h-4 w-4 text-sky-400 shrink-0" />
+                <span className="font-display text-sm font-bold text-slate-100 truncate">
+                  Garaj Skin · Kereta & Pemain
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSkinOpen(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                aria-label="Tutup Garaj Skin"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Active Setup Summary Strip */}
+            <div className="shrink-0 grid grid-cols-1 gap-1.5 border-b border-white/10 bg-slate-950/75 px-3.5 py-2 sm:grid-cols-3">
+              <div className="rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5">
+                <div className="text-[10px] text-slate-400">Model Kereta</div>
+                <div className="font-display text-xs font-bold text-slate-100 truncate">
+                  {activeSpec.name}
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5">
+                <div className="text-[10px] text-slate-400">Skin Kereta Aktif</div>
+                <div className="font-display text-xs font-bold text-sky-300 truncate">
+                  {activeLiverySpec ? `${activeLiverySpec.name} (Harian)` : activeCarSkin.name}
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5">
+                <div className="text-[10px] text-slate-400">Skin Pemain Aktif</div>
+                <div className="font-display text-xs font-bold text-amber-300 truncate">
+                  {activePlayerSkin.name}
+                </div>
+              </div>
+            </div>
+
+            {/* Sub-Tabs */}
+            <div className="shrink-0 flex items-center gap-1.5 border-b border-white/10 bg-slate-950/50 px-3.5 py-2">
+              <button
+                type="button"
+                onClick={() => setSkinTab('car')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                  skinTab === 'car'
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <CarFront className="h-3.5 w-3.5" />
+                <span>Skin Kereta ({CAR_SKINS.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSkinTab('player')}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                  skinTab === 'player'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <User className="h-3.5 w-3.5" />
+                <span>Skin Pemain ({PLAYER_SKINS.length})</span>
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
+              {skinTab === 'car' && (
+                <div className="flex flex-col gap-3">
+                  {/* Quick Car Model Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      Pilih Model Kereta:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {JAPANESE_CARS.map((car) => {
+                        const active = car.id === selectedCar;
+                        return (
+                          <button
+                            key={car.id}
+                            type="button"
+                            onClick={() => onSelectCar(car.id)}
+                            className={`rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-slate-100 text-slate-950'
+                                : 'border border-white/10 bg-slate-950/70 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {car.id === 'ae86'
+                              ? 'AE86'
+                              : car.id === 's15'
+                                ? 'Silvia S15'
+                                : car.id === 'fd3s'
+                                  ? 'RX-7'
+                                  : 'GT-R R34'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Free Car Skins Grid */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {CAR_SKINS.map((skin) => {
+                      const isOem = skin.id === 'default';
+                      const primaryHex = isOem
+                        ? `#${activeSpec.primaryColor.toString(16).padStart(6, '0')}`
+                        : `#${skin.primaryColor.toString(16).padStart(6, '0')}`;
+                      const secondaryHex = isOem
+                        ? `#${activeSpec.secondaryColor.toString(16).padStart(6, '0')}`
+                        : `#${skin.secondaryColor.toString(16).padStart(6, '0')}`;
+                      const rimHex = isOem
+                        ? `#${activeSpec.rimColor.toString(16).padStart(6, '0')}`
+                        : `#${skin.rimColor.toString(16).padStart(6, '0')}`;
+                      const stripeHex =
+                        skin.stripeColor !== undefined
+                          ? `#${skin.stripeColor.toString(16).padStart(6, '0')}`
+                          : null;
+                      const equipped =
+                        !activeLiverySpec && telemetry.carSkinId === skin.id;
+
+                      return (
+                        <button
+                          key={skin.id}
+                          type="button"
+                          onClick={() => onSelectCarSkin(skin.id)}
+                          className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                            equipped
+                              ? 'border-sky-400 bg-sky-500/15'
+                              : 'border-white/12 bg-slate-900/80 hover:border-white/30 hover:bg-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex h-7 w-7 shrink-0 overflow-hidden rounded-md border border-white/25">
+                                <span
+                                  className="h-full w-2/5"
+                                  style={{ backgroundColor: primaryHex }}
+                                />
+                                <span
+                                  className="h-full w-1/5"
+                                  style={{ backgroundColor: stripeHex ?? secondaryHex }}
+                                />
+                                <span
+                                  className="h-full w-2/5"
+                                  style={{ backgroundColor: rimHex }}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-display text-xs font-bold text-slate-100 truncate">
+                                  {skin.name}
+                                </div>
+                                <div className="text-[10px] text-sky-300">{skin.jpName}</div>
+                              </div>
+                            </div>
+                            {equipped && (
+                              <span className="rounded bg-sky-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 shrink-0">
+                                Dipakai
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400">{skin.description}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Unlocked Daily Challenge Bonus Liveries */}
+                  {telemetry.dailyChallenge.unlockedLiveries.length > 0 && (
+                    <div className="flex flex-col gap-2 pt-1">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Livery Bonus Cabaran Harian (Terbuka)</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {CUSTOM_LIVERIES.filter((l) =>
+                          telemetry.dailyChallenge.unlockedLiveries.includes(l.id),
+                        ).map((liv) => {
+                          const equipped = telemetry.dailyChallenge.equippedLivery === liv.id;
+                          const primaryHex = `#${liv.primaryColor.toString(16).padStart(6, '0')}`;
+                          const secondaryHex = `#${liv.secondaryColor.toString(16).padStart(6, '0')}`;
+                          const rimHex = `#${liv.rimColor.toString(16).padStart(6, '0')}`;
+                          return (
+                            <button
+                              key={liv.id}
+                              type="button"
+                              onClick={() => onEquipLivery(liv.id)}
+                              className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                                equipped
+                                  ? 'border-amber-400 bg-amber-500/15'
+                                  : 'border-white/12 bg-slate-900/80 hover:bg-slate-800'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <div className="flex h-7 w-7 shrink-0 overflow-hidden rounded-md border border-white/25">
+                                    <span className="h-full w-1/3" style={{ backgroundColor: primaryHex }} />
+                                    <span className="h-full w-1/3" style={{ backgroundColor: secondaryHex }} />
+                                    <span className="h-full w-1/3" style={{ backgroundColor: rimHex }} />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="font-display text-xs font-bold text-slate-100 truncate">
+                                      {liv.name}
+                                    </div>
+                                    <div className="text-[10px] text-amber-300">{liv.jpName}</div>
+                                  </div>
+                                </div>
+                                {equipped && (
+                                  <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 shrink-0">
+                                    Dipakai
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-400">{liv.description}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {skinTab === 'player' && (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {PLAYER_SKINS.map((skin) => {
+                    const equipped = telemetry.playerSkinId === skin.id;
+                    const hairCss = `#${skin.hairHex.toString(16).padStart(6, '0')}`;
+                    const styleLabel =
+                      skin.style === 'hoodie'
+                        ? 'Hoodie'
+                        : skin.style === 'tee'
+                          ? 'T-Shirt'
+                          : skin.style === 'jacket'
+                            ? 'Jaket'
+                            : 'Sut Lumba';
+                    return (
+                      <button
+                        key={skin.id}
+                        type="button"
+                        onClick={() => onSelectPlayerSkin(skin.id)}
+                        className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                          equipped
+                            ? 'border-amber-400 bg-amber-500/15'
+                            : 'border-white/12 bg-slate-900/80 hover:border-white/30 hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {/* Mini Character Palette Badge (Hair / Top / Pants) */}
+                            <div className="flex h-9 w-7 shrink-0 flex-col overflow-hidden rounded-md border border-white/25">
+                              <span
+                                className="h-[24%] w-full"
+                                style={{ backgroundColor: hairCss }}
+                              />
+                              <span
+                                className="h-[44%] w-full border-y border-black/25"
+                                style={{
+                                  background: `linear-gradient(90deg, ${skin.hoodieMainCss} 68%, ${skin.accentCss} 68%)`,
+                                }}
+                              />
+                              <span
+                                className="h-[32%] w-full"
+                                style={{ backgroundColor: skin.pantsMidCss }}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-display text-xs font-bold text-slate-100 truncate">
+                                {skin.name}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[10px]">
+                                <span className="text-amber-300">{skin.jpName}</span>
+                                <span className="rounded bg-white/10 px-1.5 py-0.2 text-slate-300">
+                                  {styleLabel}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          {equipped && (
+                            <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 shrink-0">
+                              Dipakai
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-400">{skin.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Daily Challenge & Unlockable Rewards Modal Overlay */}
+      {!editingLayout && !isReplay && !isPhoto && dailyOpen && !settingsOpen && !careerOpen && !atmosphereOpen && !skinOpen && (() => {
+        const dc = telemetry.dailyChallenge;
+        const ch = dc.challenge;
+        const pct = Math.min(100, Math.round((dc.progress / Math.max(1, ch.target)) * 100));
+        const rewardInfo = getRewardLabel(ch.reward);
+        const reqMapSpec = ch.requiredMap
+          ? TRACK_MAPS.find((m) => m.id === ch.requiredMap)
+          : null;
+        const reqCarSpec = ch.requiredCar
+          ? JAPANESE_CARS.find((c) => c.id === ch.requiredCar)
+          : null;
+        const reqWeatherSpec = ch.requiredWeather
+          ? WEATHER_SPECS[ch.requiredWeather]
+          : null;
+        const mapMatches = !ch.requiredMap || selectedMap === ch.requiredMap;
+        const carMatches = !ch.requiredCar || selectedCar === ch.requiredCar;
+        const weatherMatches = !ch.requiredWeather || weather === ch.requiredWeather;
+        const modeMatches = ch.metric !== 'race_wins' || gameMode === 'race';
+        const allSetupMatches = mapMatches && carMatches && weatherMatches && modeMatches;
+        const rewardUnlocked =
+          ch.reward.type === 'livery'
+            ? dc.unlockedLiveries.includes(ch.reward.liveryId)
+            : dc.unlockedTitles.includes(ch.reward.titleId);
+
+        return (
+          <div
+            onClick={() => setDailyOpen(false)}
+            className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-2 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-full w-[min(760px,96cqw)] flex-col overflow-hidden rounded-xl border border-amber-400/40 bg-[#0a0d14]/97 text-xs text-slate-200 shadow-2xl"
+            >
+              {/* Header with Back Button + 24h Timer + Streak */}
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setDailyOpen(false)}
+                    className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 font-display text-xs font-bold text-slate-100 hover:border-amber-400/50 hover:bg-slate-800 cursor-pointer shrink-0"
+                    aria-label="Kembali"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Kembali</span>
+                  </button>
+                  <Flame className="h-4 w-4 text-amber-400 shrink-0" />
+                  <span className="font-display text-sm font-bold text-slate-100 truncate">
+                    Cabaran Harian · 24 Jam
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="flex items-center gap-1 rounded-md border border-sky-400/30 bg-sky-500/10 px-2 py-1 font-mono-tabular text-[11px] font-semibold text-sky-200">
+                    <Clock className="h-3 w-3 text-sky-400" />
+                    <span>Reset {formatResetCountdown(dc.msUntilReset)}</span>
+                  </span>
+                  <span className="flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/12 px-2 py-1 font-mono-tabular text-[11px] font-bold text-amber-300">
+                    <Flame className="h-3 w-3" />
+                    <span>{dc.streakDays} Hari</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDailyOpen(false)}
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                    aria-label="Tutup Cabaran Harian"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Sub-navigation Tabs */}
+              <div className="shrink-0 flex items-center gap-1 border-b border-white/10 bg-slate-950/60 px-3.5 py-2">
+                <button
+                  type="button"
+                  onClick={() => setDailyTab('challenge')}
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                    dailyTab === 'challenge'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <Flame className="h-3.5 w-3.5" />
+                  <span>Misi Hari Ini</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDailyTab('liveries')}
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                    dailyTab === 'liveries'
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <Palette className="h-3.5 w-3.5" />
+                  <span>
+                    Livery Kereta ({dc.unlockedLiveries.length}/{CUSTOM_LIVERIES.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDailyTab('titles')}
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                    dailyTab === 'titles'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <Crown className="h-3.5 w-3.5" />
+                  <span>
+                    Gelaran ({dc.unlockedTitles.length}/{PLAYER_TITLES.length})
+                  </span>
+                </button>
+              </div>
+
+              {/* Scrollable Body */}
+              <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
+                {dailyTab === 'challenge' && (
+                  <div className="flex flex-col gap-3">
+                    {/* Active 24h Challenge Card */}
+                    <div
+                      className={`rounded-xl border p-3.5 ${
+                        dc.completed
+                          ? 'border-emerald-400/50 bg-emerald-500/10'
+                          : 'border-amber-400/35 bg-slate-900/80'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`rounded px-2 py-0.5 font-display text-[10px] font-black uppercase tracking-wider ${
+                                dc.completed
+                                  ? 'bg-emerald-400 text-slate-950'
+                                  : 'bg-amber-400 text-slate-950'
+                              }`}
+                            >
+                              {dc.completed ? 'SELESAI HARI INI' : 'MISI AKTIF · 24 JAM'}
+                            </span>
+                            <span className="font-mono-tabular text-[11px] text-slate-400">
+                              {dc.dayKey}
+                            </span>
+                          </div>
+                          <h3 className="mt-1.5 font-display text-base sm:text-lg font-bold text-slate-100">
+                            {ch.title}
+                          </h3>
+                          <p className="mt-0.5 text-xs text-slate-300">{ch.description}</p>
+                        </div>
+
+                        {!dc.completed && !allSetupMatches && (
+                          <button
+                            type="button"
+                            onClick={onApplyDailySetup}
+                            className="flex items-center gap-1.5 rounded-lg bg-sky-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-sky-300 cursor-pointer shrink-0"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>Pasang Tetapan Cabaran</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Constraint Badges */}
+                      {(reqMapSpec || reqCarSpec || reqWeatherSpec || ch.minSlipAngleDeg || ch.metric === 'race_wins') && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          {reqMapSpec && (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                mapMatches
+                                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                              }`}
+                            >
+                              Litar: {reqMapSpec.shortLabel} {mapMatches ? '✓' : ''}
+                            </span>
+                          )}
+                          {reqCarSpec && (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                carMatches
+                                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                              }`}
+                            >
+                              Kereta: {reqCarSpec.name} {carMatches ? '✓' : ''}
+                            </span>
+                          )}
+                          {reqWeatherSpec && (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                weatherMatches
+                                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                              }`}
+                            >
+                              Cuaca: {reqWeatherSpec.shortLabel} {weatherMatches ? '✓' : ''}
+                            </span>
+                          )}
+                          {ch.metric === 'race_wins' && (
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                modeMatches
+                                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                                  : 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                              }`}
+                            >
+                              Mod: Lumba vs Bot {modeMatches ? '✓' : ''}
+                            </span>
+                          )}
+                          {ch.minSlipAngleDeg !== undefined && (
+                            <span className="rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-200">
+                              Sudut Drift ≥ {ch.minSlipAngleDeg}°
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Progress Bar */}
+                      <div className="mt-3">
+                        <div className="mb-1 flex items-center justify-between text-xs">
+                          <span className="font-semibold text-slate-300">Kemajuan Misi</span>
+                          <span className="font-mono-tabular font-bold text-amber-300">
+                            {Math.floor(dc.progress).toLocaleString()} / {ch.target.toLocaleString()}{' '}
+                            {ch.unitLabel} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-950 border border-white/10">
+                          <div
+                            className={`h-full transition-[width] duration-200 ${
+                              dc.completed ? 'bg-emerald-400' : 'bg-amber-400'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Today's Reward Card */}
+                    <div className="rounded-xl border border-white/12 bg-slate-900/75 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          {rewardInfo.livery ? (
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/20 overflow-hidden">
+                              <div
+                                className="h-full w-1/2"
+                                style={{
+                                  backgroundColor: `#${rewardInfo.livery.primaryColor
+                                    .toString(16)
+                                    .padStart(6, '0')}`,
+                                }}
+                              />
+                              <div
+                                className="h-full w-1/2"
+                                style={{
+                                  backgroundColor: `#${rewardInfo.livery.rimColor
+                                    .toString(16)
+                                    .padStart(6, '0')}`,
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-amber-400/40 bg-amber-500/15">
+                              <Crown className="h-5 w-5 text-amber-300" />
+                            </div>
+                          )}
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Ganjaran Hari Ini · {rewardInfo.kindLabel}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-2">
+                              <span className="font-display text-sm font-bold text-slate-100">
+                                {rewardInfo.name}
+                              </span>
+                              <span className="text-[11px] font-semibold text-amber-300">
+                                {rewardInfo.jpName}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {rewardUnlocked ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (ch.reward.type === 'livery') {
+                                onEquipLivery(ch.reward.liveryId);
+                              } else {
+                                onEquipTitle(ch.reward.titleId);
+                              }
+                            }}
+                            className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>
+                              {(ch.reward.type === 'livery' &&
+                                dc.equippedLivery === ch.reward.liveryId) ||
+                              (ch.reward.type === 'title' &&
+                                dc.equippedTitle === ch.reward.titleId)
+                                ? 'Sedang Dipakai'
+                                : 'Pakai Ganjaran'}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950 px-3 py-1.5 text-[11px] font-semibold text-slate-400">
+                            <Lock className="h-3.5 w-3.5" />
+                            <span>Tamat Misi Untuk Buka</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Active Equipped Status Summary */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="rounded-lg border border-white/10 bg-slate-900/60 px-3 py-2">
+                        <div className="text-[10px] text-slate-400">Livery Aktif</div>
+                        <div className="mt-0.5 font-display text-xs font-bold text-sky-300">
+                          {activeLiverySpec ? activeLiverySpec.name : 'Asal Kilang (Default)'}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-slate-900/60 px-3 py-2">
+                        <div className="text-[10px] text-slate-400">Gelaran Aktif</div>
+                        <div className="mt-0.5 font-display text-xs font-bold text-amber-300">
+                          {activeTitleSpec ? `${activeTitleSpec.name} · ${activeTitleSpec.jpName}` : 'Tiada Gelaran'}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-slate-900/60 px-3 py-2">
+                        <div className="text-[10px] text-slate-400">Jumlah Misi Selesai</div>
+                        <div className="mt-0.5 font-mono-tabular text-xs font-bold text-emerald-300">
+                          {dc.totalCompleted} Cabaran
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {dailyTab === 'liveries' && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {/* Factory Default Livery */}
+                    <button
+                      type="button"
+                      onClick={() => onEquipLivery('default')}
+                      className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                        dc.equippedLivery === 'default'
+                          ? 'border-sky-400 bg-sky-500/15'
+                          : 'border-white/10 bg-slate-900/80 hover:bg-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-bold text-slate-100">
+                          Asal Kilang (Default)
+                        </span>
+                        {dc.equippedLivery === 'default' && (
+                          <span className="rounded bg-sky-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                            Dipakai
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Warna ikonik asal setiap model kereta JDM.
+                      </p>
+                    </button>
+
+                    {CUSTOM_LIVERIES.map((liv) => {
+                      const unlocked = dc.unlockedLiveries.includes(liv.id);
+                      const equipped = dc.equippedLivery === liv.id;
+                      const primaryHex = `#${liv.primaryColor.toString(16).padStart(6, '0')}`;
+                      const secondaryHex = `#${liv.secondaryColor.toString(16).padStart(6, '0')}`;
+                      const rimHex = `#${liv.rimColor.toString(16).padStart(6, '0')}`;
+                      return (
+                        <button
+                          key={liv.id}
+                          type="button"
+                          disabled={!unlocked}
+                          onClick={() => unlocked && onEquipLivery(liv.id)}
+                          className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors ${
+                            equipped
+                              ? 'border-amber-400 bg-amber-500/15 cursor-pointer'
+                              : unlocked
+                                ? 'border-white/15 bg-slate-900/85 hover:bg-slate-800 cursor-pointer'
+                                : 'border-white/8 bg-slate-950/70 opacity-65 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex h-6 w-6 shrink-0 overflow-hidden rounded border border-white/25">
+                                <span className="h-full w-1/3" style={{ backgroundColor: primaryHex }} />
+                                <span className="h-full w-1/3" style={{ backgroundColor: secondaryHex }} />
+                                <span className="h-full w-1/3" style={{ backgroundColor: rimHex }} />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-display text-xs font-bold text-slate-100 truncate">
+                                  {liv.name}
+                                </div>
+                                <div className="text-[10px] text-amber-300">{liv.jpName}</div>
+                              </div>
+                            </div>
+                            {equipped ? (
+                              <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 shrink-0">
+                                Dipakai
+                              </span>
+                            ) : unlocked ? (
+                              <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                                Terbuka
+                              </span>
+                            ) : (
+                              <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400">{liv.description}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {dailyTab === 'titles' && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => onEquipTitle(null)}
+                      className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                        dc.equippedTitle === null
+                          ? 'border-sky-400 bg-sky-500/15'
+                          : 'border-white/10 bg-slate-900/80 hover:bg-slate-800'
+                      }`}
+                    >
+                      <div>
+                        <div className="font-display text-xs font-bold text-slate-100">
+                          Tiada Gelaran
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">
+                          Sembunyikan lencana gelaran pada paparan HUD.
+                        </div>
+                      </div>
+                      {dc.equippedTitle === null && (
+                        <span className="rounded bg-sky-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 shrink-0">
+                          Aktif
+                        </span>
+                      )}
+                    </button>
+
+                    {PLAYER_TITLES.map((title) => {
+                      const unlocked = dc.unlockedTitles.includes(title.id);
+                      const equipped = dc.equippedTitle === title.id;
+                      return (
+                        <button
+                          key={title.id}
+                          type="button"
+                          disabled={!unlocked}
+                          onClick={() => unlocked && onEquipTitle(title.id)}
+                          className={`flex items-start justify-between gap-2 rounded-xl border p-3 text-left transition-colors ${
+                            equipped
+                              ? 'border-emerald-400 bg-emerald-500/15 cursor-pointer'
+                              : unlocked
+                                ? 'border-white/15 bg-slate-900/85 hover:bg-slate-800 cursor-pointer'
+                                : 'border-white/8 bg-slate-950/70 opacity-65 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <Crown
+                                className="h-3.5 w-3.5 shrink-0"
+                                style={{ color: title.accentHex }}
+                              />
+                              <span className="font-display text-xs font-bold text-slate-100">
+                                {title.name}
+                              </span>
+                              <span className="text-[10px] font-semibold text-amber-300">
+                                {title.jpName}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-slate-400">{title.description}</p>
+                          </div>
+                          {equipped ? (
+                            <span className="rounded bg-emerald-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950 shrink-0">
+                              Dipakai
+                            </span>
+                          ) : unlocked ? (
+                            <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 shrink-0">
+                              Terbuka
+                            </span>
+                          ) : (
+                            <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Collapsible Unified Bottom Control Dock */}
+      {!editingLayout && !isReplay && !isPhoto && (
+        <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-2 sm:pb-3 px-2 sm:px-3">
+          <div
+            className={`pointer-events-auto flex flex-col items-center transition-transform duration-200 ease-out ${
+              dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
+            }`}
+          >
             {/* Collapse/Expand Drawer Handle */}
             <button
               type="button"
@@ -2668,7 +3725,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
 
             {/* Main Dock Bar */}
-            <div className="flex max-w-[min(1180px,97vw)] flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2.5 py-2">
+            <div className="flex max-h-[34cqh] max-w-[min(1180px,97cqw)] flex-wrap items-center justify-center gap-1 sm:gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2 py-1.5 sm:px-2.5 sm:py-2">
               {/* Mode & Bot Difficulty Switcher */}
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 <button
@@ -2701,7 +3758,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="hidden h-5 w-px bg-white/10 sm:block" />
 
               {/* Map Selection Segmented Buttons */}
-              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+              <div className="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 {TRACK_MAPS.map((m) => {
                   const active = m.id === selectedMap;
                   return (
@@ -2721,6 +3778,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Building2 className="h-3.5 w-3.5" />
                       ) : m.id === 'f1' ? (
                         <Flag className="h-3.5 w-3.5" />
+                      ) : m.id === 'practice' ? (
+                        <Gauge className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -2795,6 +3854,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => {
                     if (settingsOpen) onToggleSettings();
                     setCareerOpen(false);
+                    setDailyOpen(false);
+                    setSkinOpen(false);
                     setAtmosphereOpen((v) => !v);
                   }}
                   onDoubleClick={onToggleAtmosphere}
@@ -2822,8 +3883,30 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (settingsOpen) onToggleSettings();
                     setAtmosphereOpen(false);
                     setCareerOpen(false);
+                    setDailyOpen(false);
+                    setSkinOpen((v) => !v);
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    skinOpen
+                      ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  title="Tukar Skin Kereta & Skin Pemain"
+                >
+                  <Palette className="h-3.5 w-3.5 text-sky-300" />
+                  <span>Skin</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAtmosphereOpen(false);
+                    setCareerOpen(false);
+                    setDailyOpen(false);
+                    setSkinOpen(false);
                     onToggleSettings();
                   }}
                   className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
@@ -2842,6 +3925,31 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => {
                     if (settingsOpen) onToggleSettings();
                     setAtmosphereOpen(false);
+                    setCareerOpen(false);
+                    setSkinOpen(false);
+                    setDailyTab('challenge');
+                    setDailyOpen((v) => !v);
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    dailyOpen || telemetry.dailyChallenge.completed
+                      ? 'border-rose-400/60 bg-rose-500/15 text-rose-200'
+                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  title="Cabaran Harian (24 Jam), Livery Unik & Gelaran Pemain"
+                >
+                  <Flame className="h-3.5 w-3.5 text-amber-400" />
+                  <span>
+                    {telemetry.dailyChallenge.completed ? 'Cabaran ✓' : 'Cabaran'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (settingsOpen) onToggleSettings();
+                    setAtmosphereOpen(false);
+                    setDailyOpen(false);
+                    setSkinOpen(false);
                     setCareerOpen((v) => !v);
                   }}
                   className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${

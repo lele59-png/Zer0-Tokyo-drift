@@ -6,29 +6,39 @@ import {
   BotLevel,
   BotTierSpec,
   CameraMode,
+  CAR_SKINS,
   CareerRecordEntry,
   CareerRecordsState,
   CarId,
+  CarSkinId,
   CarSpec,
   ControlInputs,
+  CUSTOM_LIVERIES,
+  DailyChallengeMetric,
+  DailyChallengeState,
   DEFAULT_GAME_SETTINGS,
   GameMode,
   GameSettings,
   HudTelemetry,
   JAPANESE_CARS,
+  LiveryId,
   PHOTO_FILTERS,
   PhotoFilterId,
   PhotoModeState,
+  PLAYER_SKINS,
+  PLAYER_TITLES,
+  PlayerSkinId,
   RacePhase,
   ReplayCameraMode,
   ReplayClipSource,
+  TitleId,
   TRACK_MAPS,
   TrackMapId,
   WEATHER_SPECS,
   WeatherMode,
 } from '../types/game';
 import { buildJapaneseCar, CarModelRig } from './cars';
-import { buildTougeTrack, GUARDRAIL_HALF_WIDTH, TougeTrack } from './track';
+import { buildTougeTrack, TougeTrack } from './track';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { DriftEffectsManager } from './particles';
 import { WeatherEffectsManager } from './weather';
@@ -39,11 +49,44 @@ import {
   ReplayRecorder,
   sampleReplayClip,
 } from './replay';
+import {
+  DailyChallengeManagerState,
+  getChallengeForDay,
+  getLocalDayKey,
+  getMsUntilLocalMidnight,
+  getPreviousDayKey,
+  getRewardLabel,
+  loadDailyChallengeManagerState,
+  resolveCarRenderSpec,
+  saveDailyChallengeManagerState,
+} from './dailyChallenge';
 
 const BEST_SCORE_KEY = 'touge_drift_best_score_v1';
 const HIGHEST_BOT_KEY = 'touge_drift_highest_bot_v1';
 const CAREER_RECORDS_KEY = 'touge_drift_career_records_v1';
+const CAR_SKIN_KEY = 'touge_drift_car_skin_v1';
+const PLAYER_SKIN_KEY = 'touge_drift_player_skin_v1';
 const MAX_CAREER_SESSIONS = 10;
+
+function loadSavedCarSkin(): CarSkinId {
+  try {
+    const raw = localStorage.getItem(CAR_SKIN_KEY) as CarSkinId | null;
+    if (raw && CAR_SKINS.some((s) => s.id === raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'default';
+}
+
+function loadSavedPlayerSkin(): PlayerSkinId {
+  try {
+    const raw = localStorage.getItem(PLAYER_SKIN_KEY) as PlayerSkinId | null;
+    if (raw && PLAYER_SKINS.some((s) => s.id === raw)) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'takumi_hoodie';
+}
 
 function createEmptyCareerRecords(): CareerRecordsState {
   return {
@@ -78,7 +121,10 @@ function loadCareerRecords(fallbackBestScore: number): CareerRecordsState {
           )
           .map((s): CareerRecordEntry => {
             const mapId: TrackMapId =
-              s.mapId === 'mountain' || s.mapId === 'city' || s.mapId === 'f1'
+              s.mapId === 'mountain' ||
+              s.mapId === 'city' ||
+              s.mapId === 'f1' ||
+              s.mapId === 'practice'
                 ? s.mapId
                 : 'circuit';
             const weather: WeatherMode =
@@ -288,6 +334,11 @@ export class DriftGameEngine {
   // Career Records & Active Session Persistence
   private careerRecords: CareerRecordsState = createEmptyCareerRecords();
   private careerSnapshot: CareerRecordsState = createEmptyCareerRecords();
+  private dailyManager: DailyChallengeManagerState = loadDailyChallengeManagerState();
+  private dailySnapshot: DailyChallengeState = this.dailyManager.state;
+  private dailyDriftSecAccum = 0;
+  private carSkinId: CarSkinId = loadSavedCarSkin();
+  private playerSkinId: PlayerSkinId = loadSavedPlayerSkin();
   private sessionId = '';
   private sessionRecorded = false;
   private sessionScore = 0;
@@ -413,6 +464,8 @@ export class DriftGameEngine {
     this.careerRecords = loadCareerRecords(this.bestScore);
     this.bestScore = Math.max(this.bestScore, this.careerRecords.bestOverallScore);
     this.syncCareerSnapshot();
+    this.dailyManager = loadDailyChallengeManagerState();
+    this.syncDailySnapshot();
     this.beginFreshCareerSession();
 
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -503,7 +556,17 @@ export class DriftGameEngine {
     this.audio = new DriftAudioEngine();
 
     // Build initial Japanese car & Bot AI car
-    this.carRig = buildJapaneseCar(this.carSpec, this.textures, this.isSoftwareGl);
+    const initialRenderSpec = resolveCarRenderSpec(
+      this.carSpec,
+      this.carSkinId,
+      this.dailyManager.state.equippedLivery,
+    );
+    this.carRig = buildJapaneseCar(
+      initialRenderSpec,
+      this.textures,
+      this.isSoftwareGl,
+      this.playerSkinId,
+    );
     this.carRig.root.rotation.order = 'YXZ';
     this.scene.add(this.carRig.root);
     this.rebuildBotRig();
@@ -761,7 +824,17 @@ export class DriftGameEngine {
     this.scene.remove(this.carRig.root);
     this.carRig.dispose();
 
-    this.carRig = buildJapaneseCar(this.carSpec, this.textures, this.isSoftwareGl);
+    const renderSpec = resolveCarRenderSpec(
+      this.carSpec,
+      this.carSkinId,
+      this.dailyManager.state.equippedLivery,
+    );
+    this.carRig = buildJapaneseCar(
+      renderSpec,
+      this.textures,
+      this.isSoftwareGl,
+      this.playerSkinId,
+    );
     this.carRig.root.rotation.order = 'YXZ';
     this.carRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
     this.carRig.exhaustFlame.visible = false;
@@ -770,6 +843,51 @@ export class DriftGameEngine {
     this.carRig.root.rotation.set(this.carSlopePitch, this.yaw, this.carSlopeRoll);
     this.scene.add(this.carRig.root);
     this.syncDriverState();
+  }
+
+  public selectCarSkin(skinId: CarSkinId): void {
+    const found = CAR_SKINS.find((s) => s.id === skinId);
+    if (!found) return;
+    const liveryWasActive = this.dailyManager.state.equippedLivery !== 'default';
+    if (this.carSkinId === skinId && !liveryWasActive) return;
+
+    this.carSkinId = skinId;
+    try {
+      localStorage.setItem(CAR_SKIN_KEY, skinId);
+    } catch {
+      // ignore storage errors
+    }
+
+    if (liveryWasActive) {
+      this.dailyManager.state.equippedLivery = 'default';
+      saveDailyChallengeManagerState(this.dailyManager);
+      this.syncDailySnapshot();
+    }
+
+    this.applyCarSpec(this.carSpec);
+    this.triggerEvent(
+      skinId === 'default'
+        ? 'SKIN KERETA: ASAL KILANG'
+        : `SKIN KERETA: ${found.name.toUpperCase()}`,
+      'cyan',
+    );
+    this.hudEmitTimer = 1;
+  }
+
+  public selectPlayerSkin(skinId: PlayerSkinId): void {
+    const found = PLAYER_SKINS.find((s) => s.id === skinId);
+    if (!found || this.playerSkinId === skinId) return;
+
+    this.playerSkinId = skinId;
+    try {
+      localStorage.setItem(PLAYER_SKIN_KEY, skinId);
+    } catch {
+      // ignore storage errors
+    }
+
+    this.carRig.driver.setPlayerSkin(skinId);
+    this.triggerEvent(`SKIN PEMAIN: ${found.name.toUpperCase()}`, 'cyan');
+    this.hudEmitTimer = 1;
   }
 
   private syncDriverState(): void {
@@ -1134,10 +1252,11 @@ export class DriftGameEngine {
   private resetBotToGrid(): void {
     const startIdx = this.track.startIndex;
     const start = this.track.samples[startIdx];
+    const gridOffset = this.mapId === 'practice' ? 3.2 : 2.35;
     this.botPos.set(
-      start.point.x + start.right.x * 2.35,
+      start.point.x + start.right.x * gridOffset,
       start.point.y,
-      start.point.z + start.right.z * 2.35,
+      start.point.z + start.right.z * gridOffset,
     );
     this.botYaw = Math.atan2(start.flatTangent.x, start.flatTangent.z);
     this.botSpeed = 0;
@@ -1200,7 +1319,8 @@ export class DriftGameEngine {
     if (this.replayActive) this.stopReplay();
     const startIdx = this.track.startIndex;
     const start = this.track.samples[startIdx];
-    const laneOffset = this.gameMode === 'race' ? -2.35 : 0;
+    const gridOffset = this.mapId === 'practice' ? 3.2 : 2.35;
+    const laneOffset = this.gameMode === 'race' ? -gridOffset : 0;
     this.pos.set(
       start.point.x + start.right.x * laneOffset,
       start.point.y,
@@ -1348,7 +1468,7 @@ export class DriftGameEngine {
         ? isNight
           ? 0x0f172a
           : 0x1e2433
-        : this.mapId === 'f1' && weather !== 'snow'
+        : (this.mapId === 'f1' || this.mapId === 'practice') && weather !== 'snow'
           ? isNight
             ? 0x0f241b
             : 0x1a3829
@@ -1654,7 +1774,7 @@ export class DriftGameEngine {
 
     // Track boundary, open mountain end barriers & guardrail collision
     const closest = this.track.getClosestSample(this.pos);
-    const maxLat = GUARDRAIL_HALF_WIDTH - 1.25;
+    const maxLat = this.track.guardrailHalfWidth - 1.25;
     let hitWall = false;
 
     if (Math.abs(closest.lateralOffset) > maxLat) {
@@ -1819,6 +1939,22 @@ export class DriftGameEngine {
           const bonus = 500 * this.comboMultiplier;
           this.activeDriftPoints += bonus;
           this.triggerEvent(`APEX DRIFT +${bonus}`, 'amber');
+          this.advanceDailyProgress('apex_hits', 1, 'add', slipAngleDeg);
+        }
+      }
+
+      // Daily Challenge live drift metrics (combo, drift duration, live single-drift threshold)
+      this.advanceDailyProgress('max_combo', this.comboMultiplier, 'max', slipAngleDeg);
+      if (this.checkDailyConstraintsMet(slipAngleDeg)) {
+        if (this.dailyManager.state.challenge.metric === 'drift_time_sec') {
+          this.dailyDriftSecAccum += dt;
+          if (this.dailyDriftSecAccum >= 0.5) {
+            const whole = this.dailyDriftSecAccum;
+            this.dailyDriftSecAccum = 0;
+            this.advanceDailyProgress('drift_time_sec', whole, 'add', slipAngleDeg);
+          }
+        } else if (this.dailyManager.state.challenge.metric === 'single_drift') {
+          this.advanceDailyProgress('single_drift', Math.floor(this.activeDriftPoints), 'max', slipAngleDeg);
         }
       }
     } else if (this.activeDriftPoints > 0) {
@@ -1827,6 +1963,8 @@ export class DriftGameEngine {
         const banked = Math.round(this.activeDriftPoints);
         this.totalScore += banked;
         this.recordCareerScoreEvent(banked, banked);
+        this.advanceDailyProgress('drift_score', banked, 'add');
+        this.advanceDailyProgress('single_drift', banked, 'max');
         this.replayRecorder.notifyDriftEnded(
           banked,
           this.carSpec.id,
@@ -2947,6 +3085,9 @@ export class DriftGameEngine {
           },
         },
         career: this.careerSnapshot,
+        dailyChallenge: this.refreshDailyTimerAndRollover(),
+        carSkinId: this.carSkinId,
+        playerSkinId: this.playerSkinId,
       });
     }
 
@@ -2995,6 +3136,7 @@ export class DriftGameEngine {
         }
       }
       this.triggerEvent(`MENANG VS BOT LV.${this.botLevel}! +${bonus.toLocaleString()}`, 'amber');
+      this.advanceDailyProgress('race_wins', 1, 'add');
     } else {
       this.triggerEvent(`TAMAT TEMPAT KE-2 VS BOT LV.${this.botLevel}`, 'red');
     }
@@ -3159,6 +3301,179 @@ export class DriftGameEngine {
     this.triggerEvent('REKOD KERJAYA DIPADAM', 'amber');
   }
 
+  private syncDailySnapshot(): void {
+    const s = this.dailyManager.state;
+    this.dailySnapshot = {
+      ...s,
+      unlockedLiveries: [...s.unlockedLiveries],
+      unlockedTitles: [...s.unlockedTitles],
+    };
+  }
+
+  private refreshDailyTimerAndRollover(): DailyChallengeState {
+    const now = new Date();
+    const todayKey = getLocalDayKey(now);
+    const msUntilReset = getMsUntilLocalMidnight(now);
+
+    if (this.dailyManager.state.dayKey !== todayKey) {
+      const prevKey = getPreviousDayKey(now);
+      const streakAlive =
+        this.dailyManager.lastCompletedDayKey === todayKey ||
+        this.dailyManager.lastCompletedDayKey === prevKey;
+      const challenge = getChallengeForDay(
+        todayKey,
+        this.dailyManager.state.unlockedLiveries,
+        this.dailyManager.state.unlockedTitles,
+      );
+      this.dailyManager = {
+        ...this.dailyManager,
+        state: {
+          ...this.dailyManager.state,
+          dayKey: todayKey,
+          challenge,
+          progress: 0,
+          completed: false,
+          completedAt: null,
+          msUntilReset,
+          streakDays: streakAlive ? this.dailyManager.state.streakDays : 0,
+        },
+      };
+      this.dailyDriftSecAccum = 0;
+      saveDailyChallengeManagerState(this.dailyManager);
+      this.syncDailySnapshot();
+    } else {
+      this.dailyManager.state.msUntilReset = msUntilReset;
+      this.dailySnapshot = {
+        ...this.dailySnapshot,
+        msUntilReset,
+      };
+    }
+
+    return this.dailySnapshot;
+  }
+
+  private checkDailyConstraintsMet(slipAngleDeg?: number): boolean {
+    const c = this.dailyManager.state.challenge;
+    if (c.requiredMap && this.mapId !== c.requiredMap) return false;
+    if (c.requiredCar && this.carSpec.id !== c.requiredCar) return false;
+    if (c.requiredWeather && this.weather !== c.requiredWeather) return false;
+    if (
+      c.minSlipAngleDeg !== undefined &&
+      (slipAngleDeg === undefined || slipAngleDeg < c.minSlipAngleDeg)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private advanceDailyProgress(
+    metric: DailyChallengeMetric,
+    value: number,
+    mode: 'add' | 'max',
+    slipAngleDeg?: number,
+  ): void {
+    this.refreshDailyTimerAndRollover();
+    const state = this.dailyManager.state;
+    if (state.completed) return;
+    if (state.challenge.metric !== metric) return;
+    if (!this.checkDailyConstraintsMet(slipAngleDeg)) return;
+
+    const prevProgress = state.progress;
+    const nextRaw =
+      mode === 'add' ? prevProgress + value : Math.max(prevProgress, value);
+    const clamped = Math.min(state.challenge.target, nextRaw);
+
+    if (clamped <= prevProgress) return;
+    state.progress = clamped;
+
+    if (state.progress >= state.challenge.target) {
+      state.progress = state.challenge.target;
+      state.completed = true;
+      state.completedAt = Date.now();
+      state.totalCompleted += 1;
+
+      const todayKey = state.dayKey;
+      const prevKey = getPreviousDayKey();
+      if (this.dailyManager.lastCompletedDayKey === prevKey) {
+        state.streakDays += 1;
+      } else if (this.dailyManager.lastCompletedDayKey !== todayKey) {
+        state.streakDays = 1;
+      }
+      this.dailyManager.lastCompletedDayKey = todayKey;
+
+      const reward = state.challenge.reward;
+      if (reward.type === 'livery') {
+        if (!state.unlockedLiveries.includes(reward.liveryId)) {
+          state.unlockedLiveries.push(reward.liveryId);
+        }
+      } else {
+        if (!state.unlockedTitles.includes(reward.titleId)) {
+          state.unlockedTitles.push(reward.titleId);
+        }
+        if (state.equippedTitle === null) {
+          state.equippedTitle = reward.titleId;
+        }
+      }
+
+      const rewardInfo = getRewardLabel(reward);
+      this.triggerEvent(
+        `CABARAN HARIAN SELESAI! DIBUKA: ${rewardInfo.name.toUpperCase()}`,
+        'amber',
+      );
+      saveDailyChallengeManagerState(this.dailyManager);
+      this.syncDailySnapshot();
+      this.hudEmitTimer = 1;
+      return;
+    }
+
+    // Throttle persistence slightly for continuous drift_time_sec
+    if (mode === 'add' && metric === 'drift_time_sec') {
+      if (Math.floor(clamped) > Math.floor(prevProgress)) {
+        saveDailyChallengeManagerState(this.dailyManager);
+      }
+    } else {
+      saveDailyChallengeManagerState(this.dailyManager);
+    }
+    this.syncDailySnapshot();
+  }
+
+  public equipLivery(liveryId: LiveryId): void {
+    const state = this.dailyManager.state;
+    if (liveryId !== 'default' && !state.unlockedLiveries.includes(liveryId)) {
+      return;
+    }
+    if (state.equippedLivery === liveryId) return;
+    state.equippedLivery = liveryId;
+    saveDailyChallengeManagerState(this.dailyManager);
+    this.syncDailySnapshot();
+    this.applyCarSpec(this.carSpec);
+
+    const spec = CUSTOM_LIVERIES.find((l) => l.id === liveryId);
+    this.triggerEvent(
+      spec ? `LIVERY DIPAKAI: ${spec.name.toUpperCase()}` : 'LIVERY ASAL KILANG',
+      'cyan',
+    );
+    this.hudEmitTimer = 1;
+  }
+
+  public equipTitle(titleId: TitleId | null): void {
+    const state = this.dailyManager.state;
+    if (titleId !== null && !state.unlockedTitles.includes(titleId)) {
+      return;
+    }
+    if (state.equippedTitle === titleId) return;
+    state.equippedTitle = titleId;
+    saveDailyChallengeManagerState(this.dailyManager);
+    this.syncDailySnapshot();
+
+    const spec = titleId ? PLAYER_TITLES.find((t) => t.id === titleId) : null;
+    this.triggerEvent(
+      spec ? `GELARAN DIPAKAI: ${spec.name.toUpperCase()}` : 'GELARAN DITANGGALKAN',
+      'cyan',
+    );
+    this.hudEmitTimer = 1;
+  }
+
   private stepBotAi(dt: number): void {
     if (!this.botRig || this.gameMode !== 'race') return;
 
@@ -3236,8 +3551,9 @@ export class DriftGameEngine {
     this.botSpeed = THREE.MathUtils.damp(this.botSpeed, targetSpeed, accelRate * 0.14, dt);
     const isBraking = this.botSpeed < prevSpeed - 0.18;
 
-    // Optimal inside apex offset + car-to-car overtake avoidance
-    let targetLateral = -signedTurn * 3.8 * tier.apexPrecision;
+    // Optimal inside apex offset + car-to-car overtake avoidance (scaled to road width)
+    const laneScale = this.track.roadHalfWidth / 9.0;
+    let targetLateral = -signedTurn * 3.8 * laneScale * tier.apexPrecision;
     const dxP = this.pos.x - this.botPos.x;
     const dzP = this.pos.z - this.botPos.z;
     const distToPlayer = Math.hypot(dxP, dzP);
@@ -3245,10 +3561,10 @@ export class DriftGameEngine {
       const fwdDot = dxP * Math.sin(this.botYaw) + dzP * Math.cos(this.botYaw);
       if (fwdDot > -1) {
         const playerClosest = this.track.getClosestSample(this.pos);
-        targetLateral = playerClosest.lateralOffset >= 0 ? -3.4 : 3.4;
+        targetLateral = playerClosest.lateralOffset >= 0 ? -3.4 * laneScale : 3.4 * laneScale;
       }
     }
-    targetLateral = THREE.MathUtils.clamp(targetLateral, -5.5, 5.5);
+    targetLateral = THREE.MathUtils.clamp(targetLateral, -5.5 * laneScale, 5.5 * laneScale);
 
     const lookOffset = Math.round(7 + this.botSpeed * 0.24);
     const aimSample = getSampleAt(this.botSampleIdx + lookOffset);
@@ -3277,7 +3593,7 @@ export class DriftGameEngine {
     this.botPos.z += Math.cos(this.botYaw) * this.botSpeed * dt;
 
     const closest = this.track.getClosestSample(this.botPos);
-    const maxLat = GUARDRAIL_HALF_WIDTH - 1.35;
+    const maxLat = this.track.guardrailHalfWidth - 1.35;
     if (Math.abs(closest.lateralOffset) > maxLat) {
       const sign = Math.sign(closest.lateralOffset);
       const excess = Math.abs(closest.lateralOffset) - maxLat;

@@ -1,6 +1,6 @@
 export type CarId = 'ae86' | 's15' | 'fd3s' | 'r34';
 
-export type TrackMapId = 'circuit' | 'mountain' | 'city' | 'f1';
+export type TrackMapId = 'circuit' | 'mountain' | 'city' | 'f1' | 'practice';
 
 export interface TrackMapSpec {
   id: TrackMapId;
@@ -42,6 +42,14 @@ export const TRACK_MAPS: TrackMapSpec[] = [
     shortLabel: 'Litar F1',
     jpName: '鈴鹿F1サーキット',
     description: 'Litar lumba F1 berkelajuan tinggi dengan selekoh S, chicane & trek lurus DRS',
+    isPointToPoint: false,
+  },
+  {
+    id: 'practice',
+    name: 'Proving Ground · Jalan Besar',
+    shortLabel: 'Jalan Besar',
+    jpName: '広域トレーニング場',
+    description: 'Jalan 4-lorong ultra-lebar (36m) khas untuk latihan racing, kelajuan tinggi & drift luas',
     isPointToPoint: false,
   },
 ];
@@ -483,6 +491,555 @@ export interface CareerTrackRecord {
   carName: string;
 }
 
+export type LiveryId =
+  | 'default'
+  | 'fujiwara_gold'
+  | 'crimson_dragon'
+  | 'tokyo_cyber'
+  | 'midnight_purple'
+  | 'sakura_bloom'
+  | 'emerald_viper'
+  | 'stealth_matte'
+  | 'frost_akina';
+
+export interface CarLiverySpec {
+  id: LiveryId;
+  name: string;
+  jpName: string;
+  description: string;
+  primaryColor: number;
+  secondaryColor: number;
+  rimColor: number;
+  caliperColor: number;
+  stripeColor?: number;
+  accentHex: string;
+}
+
+export const CUSTOM_LIVERIES: CarLiverySpec[] = [
+  {
+    id: 'fujiwara_gold',
+    name: 'Midnight Gold Panda',
+    jpName: '黄金パンダ',
+    description: 'Kemasan putih krim keemasan dengan rim gangsa perlumbaan',
+    primaryColor: 0xfef3c7,
+    secondaryColor: 0x18181b,
+    rimColor: 0xf59e0b,
+    caliperColor: 0xef4444,
+    stripeColor: 0xf59e0b,
+    accentHex: '#fbbf24',
+  },
+  {
+    id: 'crimson_dragon',
+    name: 'Crimson Dragon',
+    jpName: '紅蓮ドラゴン',
+    description: 'Merah darah garang dengan jalur karbon & rim emas',
+    primaryColor: 0xdc2626,
+    secondaryColor: 0x111827,
+    rimColor: 0xfacc15,
+    caliperColor: 0xf8fafc,
+    stripeColor: 0xfacc15,
+    accentHex: '#f87171',
+  },
+  {
+    id: 'tokyo_cyber',
+    name: 'Tokyo Cyber Neon',
+    jpName: '東京サイバー',
+    description: 'Biru sian neon dengan trim ungu gelap & angkup elektrik',
+    primaryColor: 0x06b6d4,
+    secondaryColor: 0x2e1065,
+    rimColor: 0xf472b6,
+    caliperColor: 0x22d3ee,
+    stripeColor: 0xf472b6,
+    accentHex: '#22d3ee',
+  },
+  {
+    id: 'midnight_purple',
+    name: 'Midnight Purple III',
+    jpName: 'ミッドナイト紫',
+    description: 'Ungu legenda GT-R dengan rim emas & jalur perak',
+    primaryColor: 0x6d28d9,
+    secondaryColor: 0x090d16,
+    rimColor: 0xfbbf24,
+    caliperColor: 0xc084fc,
+    stripeColor: 0xe2e8f0,
+    accentHex: '#c084fc',
+  },
+  {
+    id: 'sakura_bloom',
+    name: 'Sakura Drift Spec',
+    jpName: '桜スペシャル',
+    description: 'Merah jambu sakura cerah dengan trim putih mutiara',
+    primaryColor: 0xf472b6,
+    secondaryColor: 0xf8fafc,
+    rimColor: 0xfef08a,
+    caliperColor: 0xbe185d,
+    stripeColor: 0xfef08a,
+    accentHex: '#f472b6',
+  },
+  {
+    id: 'emerald_viper',
+    name: 'Emerald Viper',
+    jpName: '翠玉バイパー',
+    description: 'Hijau zamrud tajam bersama rim krom perak',
+    primaryColor: 0x10b981,
+    secondaryColor: 0x090d16,
+    rimColor: 0xe2e8f0,
+    caliperColor: 0x34d399,
+    stripeColor: 0xa7f3d0,
+    accentHex: '#34d399',
+  },
+  {
+    id: 'stealth_matte',
+    name: 'Stealth Obsidian',
+    jpName: '漆黒ステルス',
+    description: 'Kelabu gelap taktikal dengan aksen merah garang',
+    primaryColor: 0x1e293b,
+    secondaryColor: 0x090d16,
+    rimColor: 0xef4444,
+    caliperColor: 0xfacc15,
+    stripeColor: 0xef4444,
+    accentHex: '#f87171',
+  },
+  {
+    id: 'frost_akina',
+    name: 'Akina Frost Pearl',
+    jpName: '秋名フロスト',
+    description: 'Putih ais berkilau dengan rim biru glasier',
+    primaryColor: 0xe0f2fe,
+    secondaryColor: 0x0c4a6e,
+    rimColor: 0x38bdf8,
+    caliperColor: 0x0284c7,
+    stripeColor: 0x38bdf8,
+    accentHex: '#38bdf8',
+  },
+];
+
+export type CarSkinId =
+  | 'default'
+  | 'panda_tofu'
+  | 'redsuns_gold'
+  | 'nightkids_black'
+  | 'bayside_blue'
+  | 'crimson_touge'
+  | 'silver_carbon'
+  | 'sakura_pearl';
+
+export interface CarSkinSpec {
+  id: CarSkinId;
+  name: string;
+  jpName: string;
+  description: string;
+  primaryColor: number;
+  secondaryColor: number;
+  rimColor: number;
+  caliperColor: number;
+  stripeColor?: number;
+  accentHex: string;
+}
+
+export const CAR_SKINS: CarSkinSpec[] = [
+  {
+    id: 'default',
+    name: 'Asal Kilang (OEM)',
+    jpName: '純正カラー',
+    description: 'Warna ikonik asal setiap model kereta JDM pilihan anda',
+    primaryColor: 0xf4f5f7,
+    secondaryColor: 0x16181d,
+    rimColor: 0x2a2d35,
+    caliperColor: 0xdc2626,
+    accentHex: '#38bdf8',
+  },
+  {
+    id: 'panda_tofu',
+    name: 'Putih Panda Fujiwara',
+    jpName: '藤原パンダ',
+    description: 'Putih mutiara klasik bersama trim hitam & rim gangsa gelap',
+    primaryColor: 0xf8fafc,
+    secondaryColor: 0x111827,
+    rimColor: 0x1f2937,
+    caliperColor: 0xef4444,
+    stripeColor: 0x0f172a,
+    accentHex: '#e2e8f0',
+  },
+  {
+    id: 'redsuns_gold',
+    name: 'Kuning RedSuns Akagi',
+    jpName: '赤城レッドサンズ',
+    description: 'Kuning perlumbaan terang dengan jalur hitam & rim emas',
+    primaryColor: 0xfacc15,
+    secondaryColor: 0x18181b,
+    rimColor: 0xca8a04,
+    caliperColor: 0xdc2626,
+    stripeColor: 0x18181b,
+    accentHex: '#facc15',
+  },
+  {
+    id: 'nightkids_black',
+    name: 'Hitam NightKids',
+    jpName: '妙義ナイトキッズ',
+    description: 'Hitam berkilat gelap dengan jalur merah menyala & angkup merah',
+    primaryColor: 0x18181b,
+    secondaryColor: 0x090d16,
+    rimColor: 0x3f3f46,
+    caliperColor: 0xef4444,
+    stripeColor: 0xdc2626,
+    accentHex: '#ef4444',
+  },
+  {
+    id: 'bayside_blue',
+    name: 'Biru Bayside Wangan',
+    jpName: 'ベイサイドブルー',
+    description: 'Biru metalik Jepun dengan jalur perak & rim emas klasik',
+    primaryColor: 0x0284c7,
+    secondaryColor: 0x0f172a,
+    rimColor: 0xfbbf24,
+    caliperColor: 0xf59e0b,
+    stripeColor: 0xe2e8f0,
+    accentHex: '#38bdf8',
+  },
+  {
+    id: 'crimson_touge',
+    name: 'Merah Crimson Spec',
+    jpName: '紅蓮スペック',
+    description: 'Merah garang Touge dengan rim putih perlumbaan',
+    primaryColor: 0xdc2626,
+    secondaryColor: 0x111827,
+    rimColor: 0xf8fafc,
+    caliperColor: 0xfacc15,
+    stripeColor: 0xf8fafc,
+    accentHex: '#f87171',
+  },
+  {
+    id: 'silver_carbon',
+    name: 'Perak Titanium Karbon',
+    jpName: 'チタンシルバー',
+    description: 'Perak kelabu moden dengan trim karbon & rim sian elektrik',
+    primaryColor: 0x94a3b8,
+    secondaryColor: 0x0f172a,
+    rimColor: 0x1e293b,
+    caliperColor: 0x22d3ee,
+    stripeColor: 0x38bdf8,
+    accentHex: '#cbd5e1',
+  },
+  {
+    id: 'sakura_pearl',
+    name: 'Sakura Mutiara',
+    jpName: '桜パール',
+    description: 'Merah jambu lembut sakura bersama trim putih & rim emas',
+    primaryColor: 0xf472b6,
+    secondaryColor: 0xf8fafc,
+    rimColor: 0xfde047,
+    caliperColor: 0xdb2777,
+    stripeColor: 0xffffff,
+    accentHex: '#f472b6',
+  },
+];
+
+export type PlayerSkinId =
+  | 'takumi_hoodie'
+  | 'akina_white'
+  | 'redsuns_yellow'
+  | 'nightkids_red'
+  | 'shibuya_cyber'
+  | 'pro_fia_suit';
+
+export interface PlayerSkinSpec {
+  id: PlayerSkinId;
+  name: string;
+  jpName: string;
+  shortLabel: string;
+  description: string;
+  style: 'hoodie' | 'tee' | 'jacket' | 'suit';
+  hoodieBaseHex: number;
+  hoodieShadowCss: string;
+  hoodieMainCss: string;
+  accentHexNum: number;
+  accentCss: string;
+  accentDarkCss: string;
+  innerTeeHex: number;
+  innerTeeCss: string;
+  hairHex: number;
+  hairHighlightHex: number;
+  pantsBaseHex: number;
+  pantsMidCss: string;
+  pantsLightCss: string;
+  pantsDarkCss: string;
+  shoeHex: number;
+  shoeTrimHex: number;
+  badgeHex: string;
+}
+
+export const PLAYER_SKINS: PlayerSkinSpec[] = [
+  {
+    id: 'takumi_hoodie',
+    name: 'Hoodie Kelabu Takumi',
+    jpName: '拓海フーディー',
+    shortLabel: 'Hoodie Kelabu',
+    description: 'Hoodie kelabu berzip berlengan pendek, poket teal & denim biru-teal',
+    style: 'hoodie',
+    hoodieBaseHex: 0xdde5ed,
+    hoodieShadowCss: '#c4d0dc',
+    hoodieMainCss: '#dde5ed',
+    accentHexNum: 0x1d3c4e,
+    accentCss: '#1d3c4e',
+    accentDarkCss: '#102430',
+    innerTeeHex: 0xf8fafc,
+    innerTeeCss: '#f8fafc',
+    hairHex: 0x5c3e2e,
+    hairHighlightHex: 0x6f4c39,
+    pantsBaseHex: 0x26687e,
+    pantsMidCss: '#2b738b',
+    pantsLightCss: '#3787a1',
+    pantsDarkCss: '#1c4d5e',
+    shoeHex: 0x1c2532,
+    shoeTrimHex: 0xe2e8f0,
+    badgeHex: '#38bdf8',
+  },
+  {
+    id: 'akina_white',
+    name: 'Baju Putih Klasik Akina',
+    jpName: '秋名クラシック',
+    shortLabel: 'Baju Putih',
+    description: 'T-shirt putih klasik penghantar tauhu dengan jeans indigo gelap',
+    style: 'tee',
+    hoodieBaseHex: 0xf8fafc,
+    hoodieShadowCss: '#dbe4ef',
+    hoodieMainCss: '#f8fafc',
+    accentHexNum: 0x334155,
+    accentCss: '#334155',
+    accentDarkCss: '#0f172a',
+    innerTeeHex: 0xf8fafc,
+    innerTeeCss: '#f8fafc',
+    hairHex: 0x472d1e,
+    hairHighlightHex: 0x5c3c29,
+    pantsBaseHex: 0x1e293b,
+    pantsMidCss: '#1e293b',
+    pantsLightCss: '#334155',
+    pantsDarkCss: '#0f172a',
+    shoeHex: 0xf1f5f9,
+    shoeTrimHex: 0x0f172a,
+    badgeHex: '#e2e8f0',
+  },
+  {
+    id: 'redsuns_yellow',
+    name: 'Jaket Lumba RedSuns',
+    jpName: 'レッドサンズ',
+    shortLabel: 'Jaket RedSuns',
+    description: 'Jaket jalanan kuning keemasan bersama seluar kargo hitam',
+    style: 'jacket',
+    hoodieBaseHex: 0xfacc15,
+    hoodieShadowCss: '#ca8a04',
+    hoodieMainCss: '#facc15',
+    accentHexNum: 0x18181b,
+    accentCss: '#18181b',
+    accentDarkCss: '#09090b',
+    innerTeeHex: 0x18181b,
+    innerTeeCss: '#18181b',
+    hairHex: 0x9a6b32,
+    hairHighlightHex: 0xb8833f,
+    pantsBaseHex: 0x18181b,
+    pantsMidCss: '#27272a',
+    pantsLightCss: '#3f3f46',
+    pantsDarkCss: '#09090b',
+    shoeHex: 0xdc2626,
+    shoeTrimHex: 0xf8fafc,
+    badgeHex: '#facc15',
+  },
+  {
+    id: 'nightkids_red',
+    name: 'Hoodie Gelap NightKids',
+    jpName: 'ナイトキッズ',
+    shortLabel: 'Hoodie Hitam',
+    description: 'Hoodie hitam garang dengan aksen merah & seluar arang gelap',
+    style: 'hoodie',
+    hoodieBaseHex: 0x1e293b,
+    hoodieShadowCss: '#0f172a',
+    hoodieMainCss: '#1e293b',
+    accentHexNum: 0xdc2626,
+    accentCss: '#dc2626',
+    accentDarkCss: '#7f1d1d',
+    innerTeeHex: 0xdc2626,
+    innerTeeCss: '#dc2626',
+    hairHex: 0x18181b,
+    hairHighlightHex: 0x27272a,
+    pantsBaseHex: 0x334155,
+    pantsMidCss: '#334155',
+    pantsLightCss: '#475569',
+    pantsDarkCss: '#1e293b',
+    shoeHex: 0x0f172a,
+    shoeTrimHex: 0xef4444,
+    badgeHex: '#ef4444',
+  },
+  {
+    id: 'shibuya_cyber',
+    name: 'Hoodie Sian Shibuya',
+    jpName: '渋谷ネオン',
+    shortLabel: 'Hoodie Sian',
+    description: 'Hoodie biru malam dengan jalur sian neon & rambut perak',
+    style: 'hoodie',
+    hoodieBaseHex: 0x1e1b4b,
+    hoodieShadowCss: '#110f2e',
+    hoodieMainCss: '#1e1b4b',
+    accentHexNum: 0x06b6d4,
+    accentCss: '#06b6d4',
+    accentDarkCss: '#0e7490',
+    innerTeeHex: 0x22d3ee,
+    innerTeeCss: '#22d3ee',
+    hairHex: 0x94a3b8,
+    hairHighlightHex: 0xcbd5e1,
+    pantsBaseHex: 0x0f172a,
+    pantsMidCss: '#1e293b',
+    pantsLightCss: '#334155',
+    pantsDarkCss: '#090d16',
+    shoeHex: 0xf8fafc,
+    shoeTrimHex: 0x06b6d4,
+    badgeHex: '#22d3ee',
+  },
+  {
+    id: 'pro_fia_suit',
+    name: 'Sut Pelumba Touge Pro',
+    jpName: 'プロレーサー',
+    shortLabel: 'Sut Lumba',
+    description: 'Sut pelumba penuh putih-merah FIA bersama sarung tangan hitam',
+    style: 'suit',
+    hoodieBaseHex: 0xf1f5f9,
+    hoodieShadowCss: '#cbd5e1',
+    hoodieMainCss: '#f1f5f9',
+    accentHexNum: 0xe11d48,
+    accentCss: '#e11d48',
+    accentDarkCss: '#9f1239',
+    innerTeeHex: 0x0f172a,
+    innerTeeCss: '#0f172a',
+    hairHex: 0x3b2316,
+    hairHighlightHex: 0x523321,
+    pantsBaseHex: 0xf1f5f9,
+    pantsMidCss: '#e2e8f0',
+    pantsLightCss: '#f8fafc',
+    pantsDarkCss: '#94a3b8',
+    shoeHex: 0xe11d48,
+    shoeTrimHex: 0xf8fafc,
+    badgeHex: '#fb7185',
+  },
+];
+
+export type TitleId =
+  | 'touge_phantom'
+  | 'apex_surgeon'
+  | 'rain_dancer'
+  | 'tokyo_outlaw'
+  | 'smoke_emperor'
+  | 'sakura_drifter'
+  | 'ice_king'
+  | 'drift_legend';
+
+export interface PlayerTitleSpec {
+  id: TitleId;
+  name: string;
+  jpName: string;
+  accentHex: string;
+  description: string;
+}
+
+export const PLAYER_TITLES: PlayerTitleSpec[] = [
+  {
+    id: 'touge_phantom',
+    name: 'Hantu Touge',
+    jpName: '峠の亡霊',
+    accentHex: '#38bdf8',
+    description: 'Menguasai laluan gunung dalam kegelapan malam',
+  },
+  {
+    id: 'apex_surgeon',
+    name: 'Pakar Apex',
+    jpName: 'エイペックスの匠',
+    accentHex: '#fbbf24',
+    description: 'Tepat menggesel setiap zon clipping selekoh',
+  },
+  {
+    id: 'rain_dancer',
+    name: 'Penari Hujan',
+    jpName: '雨の舞踏家',
+    accentHex: '#60a5fa',
+    description: 'Kekal mengawal drift di atas asfalt basah',
+  },
+  {
+    id: 'tokyo_outlaw',
+    name: 'Wira Shuto',
+    jpName: '首都高の覇者',
+    accentHex: '#c084fc',
+    description: 'Menakluki jalan bandar Tokyo pada kelajuan tinggi',
+  },
+  {
+    id: 'smoke_emperor',
+    name: 'Maharaja Asap',
+    jpName: '白煙皇帝',
+    accentHex: '#f87171',
+    description: 'Mencipta kombo drift panjang dengan asap tebal',
+  },
+  {
+    id: 'sakura_drifter',
+    name: 'Pendekar Sakura',
+    jpName: '桜ドリフター',
+    accentHex: '#f472b6',
+    description: 'Gaya drift bergaya di bawah guguran sakura',
+  },
+  {
+    id: 'ice_king',
+    name: 'Raja Salji Akina',
+    jpName: '雪山の王者',
+    accentHex: '#67e8f9',
+    description: 'Menjinakkan laluan bersalji tanpa hilang kawalan',
+  },
+  {
+    id: 'drift_legend',
+    name: 'Legenda Initial',
+    jpName: '伝説の走り屋',
+    accentHex: '#34d399',
+    description: 'Status tertinggi bagi pelumba drift sejati',
+  },
+];
+
+export type DailyChallengeMetric =
+  | 'drift_score'
+  | 'single_drift'
+  | 'apex_hits'
+  | 'drift_time_sec'
+  | 'max_combo'
+  | 'race_wins';
+
+export type DailyRewardSpec =
+  | { type: 'livery'; liveryId: LiveryId }
+  | { type: 'title'; titleId: TitleId };
+
+export interface DailyChallengeSpec {
+  id: string;
+  title: string;
+  description: string;
+  metric: DailyChallengeMetric;
+  target: number;
+  unitLabel: string;
+  requiredMap?: TrackMapId;
+  requiredCar?: CarId;
+  requiredWeather?: WeatherMode;
+  minSlipAngleDeg?: number;
+  reward: DailyRewardSpec;
+}
+
+export interface DailyChallengeState {
+  dayKey: string;
+  challenge: DailyChallengeSpec;
+  progress: number;
+  completed: boolean;
+  completedAt: number | null;
+  msUntilReset: number;
+  streakDays: number;
+  totalCompleted: number;
+  unlockedLiveries: LiveryId[];
+  unlockedTitles: TitleId[];
+  equippedLivery: LiveryId;
+  equippedTitle: TitleId | null;
+}
+
 export interface CareerRecordsState {
   bestOverallScore: number;
   bestSingleDrift: number;
@@ -517,6 +1074,9 @@ export interface HudTelemetry {
   replay: ReplayPlaybackState;
   race: RaceTelemetry;
   career: CareerRecordsState;
+  dailyChallenge: DailyChallengeState;
+  carSkinId: CarSkinId;
+  playerSkinId: PlayerSkinId;
 }
 
 export type TouchButtonId = 'steering' | 'brake' | 'handbrake' | 'throttle';

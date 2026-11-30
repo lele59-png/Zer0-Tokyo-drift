@@ -29,6 +29,8 @@ export interface ClipZone {
 export interface TougeTrack {
   mapId: TrackMapId;
   isClosed: boolean;
+  roadHalfWidth: number;
+  guardrailHalfWidth: number;
   startIndex: number;
   finishIndex: number;
   group: THREE.Group;
@@ -71,11 +73,14 @@ export function buildTougeTrack(
 
   const group = new THREE.Group();
   const isClosed = mapId !== 'mountain';
+  const roadHalfWidth = mapId === 'practice' ? 18.0 : TRACK_HALF_WIDTH;
+  const guardrailHalfWidth = mapId === 'practice' ? 22.0 : GUARDRAIL_HALF_WIDTH;
 
   // Map 1 ('circuit'): Closed-loop Hakone flat circuit
   // Map 2 ('mountain'): Point-to-point Akina uphill climb with switchback hairpins (y: 0m -> 88m)
   // Map 3 ('city'): Closed-loop Tokyo urban avenue & Shuto expressway street circuit
   // Map 4 ('f1'): Closed-loop high-speed FIA Grade 1 Grand Prix circuit (Suzuka-inspired flow)
+  // Map 5 ('practice'): Closed-loop ultra-wide 36m 4-lane Proving Ground for racing & wide-angle drift training
   const controlPoints =
     mapId === 'circuit'
       ? [
@@ -128,23 +133,39 @@ export function buildTougeTrack(
               new THREE.Vector3(-55, 0, -255),  // Casio Triangle Chicane Left
               new THREE.Vector3(-8, 0, -245),   // Casio Triangle Exit onto Main Straight
             ]
-          : [
-              new THREE.Vector3(0, 0, -320),      // Valley start plaza
-              new THREE.Vector3(0, 1.2, -230),    // Launch straight
-              new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
-              new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
-              new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
-              new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
-              new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
-              new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
-              new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
-              new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
-              new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
-              new THREE.Vector3(65, 76.5, 240),   // Ridge approach
-              new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
-              new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
-              new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
-            ];
+          : mapId === 'practice'
+            ? [
+                new THREE.Vector3(-120, 0, -255), // Main 4-lane Proving Ground straight entry
+                new THREE.Vector3(-120, 0, -75),  // Start/Finish Launch Straight
+                new THREE.Vector3(-120, 0, 125),  // High-speed racing braking zone
+                new THREE.Vector3(-75, 0, 250),   // Turn 1 wide entry
+                new THREE.Vector3(40, 0, 295),    // Massive constant-radius Drift Bowl sweeper
+                new THREE.Vector3(180, 0, 265),   // Sweeper exit onto East link
+                new THREE.Vector3(275, 0, 165),   // Wide fast right-hander
+                new THREE.Vector3(250, 0, 40),    // High-speed S-bend entry
+                new THREE.Vector3(155, 0, -15),   // Technical wide drift hairpin apex
+                new THREE.Vector3(245, 0, -115),  // S-bend exit right
+                new THREE.Vector3(270, 0, -240),  // North-East fast sweeper
+                new THREE.Vector3(155, 0, -310),  // North double-apex drift loop
+                new THREE.Vector3(15, 0, -305),   // Return fast bend onto Main Straight
+              ]
+            : [
+                new THREE.Vector3(0, 0, -320),      // Valley start plaza
+                new THREE.Vector3(0, 1.2, -230),    // Launch straight
+                new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
+                new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
+                new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
+                new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
+                new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
+                new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
+                new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
+                new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
+                new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
+                new THREE.Vector3(65, 76.5, 240),   // Ridge approach
+                new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
+                new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
+                new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
+              ];
 
   const curve = new THREE.CatmullRomCurve3(controlPoints, isClosed, 'catmullrom', 0.45);
   const totalLength = curve.getLength();
@@ -306,11 +327,22 @@ export function buildTougeTrack(
 
   // 1. Anime Cel-Shaded Touge Asphalt Road (y + 0.02)
   const roadGeo = track(
-    createRibbonGeometry(-TRACK_HALF_WIDTH, TRACK_HALF_WIDTH, 0.02, 0.02, 14),
+    createRibbonGeometry(
+      -roadHalfWidth,
+      roadHalfWidth,
+      0.02,
+      0.02,
+      mapId === 'practice' ? 18 : 14,
+    ),
   );
   const roadMat = track(
     new THREE.MeshToonMaterial({
-      map: mapId === 'f1' ? textures.f1AsphaltMap : textures.asphaltMap,
+      map:
+        mapId === 'f1'
+          ? textures.f1AsphaltMap
+          : mapId === 'practice'
+            ? textures.practiceAsphaltMap
+            : textures.asphaltMap,
       normalMap: textures.asphaltNormalMap,
       normalScale: new THREE.Vector2(0.25, 0.25),
       gradientMap: textures.toonGradientMap,
@@ -330,8 +362,8 @@ export function buildTougeTrack(
   const leftKerb = new THREE.Mesh(
     track(
       createRibbonGeometry(
-        -(TRACK_HALF_WIDTH + 1.05),
-        -TRACK_HALF_WIDTH + 0.04,
+        -(roadHalfWidth + 1.05),
+        -roadHalfWidth + 0.04,
         0.042,
         0.042,
         3.6,
@@ -342,8 +374,8 @@ export function buildTougeTrack(
   const rightKerb = new THREE.Mesh(
     track(
       createRibbonGeometry(
-        TRACK_HALF_WIDTH - 0.04,
-        TRACK_HALF_WIDTH + 1.05,
+        roadHalfWidth - 0.04,
+        roadHalfWidth + 1.05,
         0.042,
         0.042,
         3.6,
@@ -355,21 +387,28 @@ export function buildTougeTrack(
   rightKerb.receiveShadow = true;
   group.add(leftKerb, rightKerb);
 
-  // 3. Gravel Shoulder Strip (Urban Concrete Sidewalk on City map, FIA Run-off Apron on F1 map)
+  // 3. Gravel Shoulder Strip (Urban Concrete Sidewalk on City map, FIA Run-off Apron on F1/Practice maps)
   const shoulderMat = track(
     new THREE.MeshToonMaterial({
-      color: mapId === 'city' ? 0x334155 : mapId === 'f1' ? 0x0f4d3b : 0x253244,
+      color:
+        mapId === 'city'
+          ? 0x334155
+          : mapId === 'f1'
+            ? 0x0f4d3b
+            : mapId === 'practice'
+              ? 0x1e293b
+              : 0x253244,
       gradientMap: textures.toonGradientMap,
     }),
   );
   const outerSidewalkEdge =
-    mapId === 'city' ? GUARDRAIL_HALF_WIDTH + 4.4 : GUARDRAIL_HALF_WIDTH + 0.4;
+    mapId === 'city' ? guardrailHalfWidth + 4.4 : guardrailHalfWidth + 0.4;
   const sidewalkHeight = mapId === 'city' ? 0.14 : 0.005;
   const leftShoulder = new THREE.Mesh(
     track(
       createRibbonGeometry(
         -outerSidewalkEdge,
-        -(TRACK_HALF_WIDTH + 1.0),
+        -(roadHalfWidth + 1.0),
         sidewalkHeight,
         sidewalkHeight,
         10,
@@ -380,7 +419,7 @@ export function buildTougeTrack(
   const rightShoulder = new THREE.Mesh(
     track(
       createRibbonGeometry(
-        TRACK_HALF_WIDTH + 1.0,
+        roadHalfWidth + 1.0,
         outerSidewalkEdge,
         sidewalkHeight,
         sidewalkHeight,
@@ -391,19 +430,19 @@ export function buildTougeTrack(
   );
   group.add(leftShoulder, rightShoulder);
 
-  if (mapId === 'f1') {
-    // Outer gravel / asphalt run-off trap outside FIA barriers
+  if (mapId === 'f1' || mapId === 'practice') {
+    // Outer gravel / asphalt run-off trap outside barriers
     const gravelMat = track(
       new THREE.MeshToonMaterial({
-        color: 0x3b4252,
+        color: mapId === 'practice' ? 0x154738 : 0x3b4252,
         gradientMap: textures.toonGradientMap,
       }),
     );
     const leftGravel = new THREE.Mesh(
       track(
         createRibbonGeometry(
-          -(GUARDRAIL_HALF_WIDTH + 5.8),
-          -(GUARDRAIL_HALF_WIDTH + 0.4),
+          -(guardrailHalfWidth + 5.8),
+          -(guardrailHalfWidth + 0.4),
           -0.02,
           -0.02,
           14,
@@ -414,8 +453,8 @@ export function buildTougeTrack(
     const rightGravel = new THREE.Mesh(
       track(
         createRibbonGeometry(
-          GUARDRAIL_HALF_WIDTH + 0.4,
-          GUARDRAIL_HALF_WIDTH + 5.8,
+          guardrailHalfWidth + 0.4,
+          guardrailHalfWidth + 5.8,
           -0.02,
           -0.02,
           14,
@@ -425,7 +464,7 @@ export function buildTougeTrack(
     );
     group.add(leftGravel, rightGravel);
 
-    // Painted F1 Staggered Starting Grid Boxes (aligned behind startLineSample)
+    // Painted Staggered Starting Grid Boxes (aligned behind startLineSample)
     const gridCanvas = document.createElement('canvas');
     gridCanvas.width = 128;
     gridCanvas.height = 192;
@@ -453,14 +492,15 @@ export function buildTougeTrack(
       }),
     );
     const gridBoxGeo = track(new THREE.PlaneGeometry(2.6, 4.4));
+    const gridLatOffset = mapId === 'practice' ? 3.2 : 2.35;
     for (let row = 0; row < 5; row++) {
       const idxLeft = (startIndex - row * 4 + SAMPLE_COUNT) % SAMPLE_COUNT;
       const sL = samples[idxLeft];
       const boxL = new THREE.Mesh(gridBoxGeo, gridBoxMat);
       boxL.position.set(
-        sL.point.x - sL.right.x * 2.35,
+        sL.point.x - sL.right.x * gridLatOffset,
         sL.point.y + 0.042,
-        sL.point.z - sL.right.z * 2.35,
+        sL.point.z - sL.right.z * gridLatOffset,
       );
       boxL.rotation.order = 'YXZ';
       boxL.rotation.y = Math.atan2(sL.flatTangent.x, sL.flatTangent.z);
@@ -471,9 +511,9 @@ export function buildTougeTrack(
       const sR = samples[idxRight];
       const boxR = new THREE.Mesh(gridBoxGeo, gridBoxMat);
       boxR.position.set(
-        sR.point.x + sR.right.x * 2.35,
+        sR.point.x + sR.right.x * gridLatOffset,
         sR.point.y + 0.042,
-        sR.point.z + sR.right.z * 2.35,
+        sR.point.z + sR.right.z * gridLatOffset,
       );
       boxR.rotation.order = 'YXZ';
       boxR.rotation.y = Math.atan2(sR.flatTangent.x, sR.flatTangent.z);
@@ -491,11 +531,11 @@ export function buildTougeTrack(
       }),
     );
     const leftCurbFace = new THREE.Mesh(
-      track(createVerticalRailGeometry(-(TRACK_HALF_WIDTH + 1.0), 0.0, 0.145)),
+      track(createVerticalRailGeometry(-(roadHalfWidth + 1.0), 0.0, 0.145)),
       sidewalkCurbMat,
     );
     const rightCurbFace = new THREE.Mesh(
-      track(createVerticalRailGeometry(TRACK_HALF_WIDTH + 1.0, 0.0, 0.145)),
+      track(createVerticalRailGeometry(roadHalfWidth + 1.0, 0.0, 0.145)),
       sidewalkCurbMat,
     );
     group.add(leftCurbFace, rightCurbFace);
@@ -512,7 +552,7 @@ export function buildTougeTrack(
         polygonOffsetUnits: -1,
       }),
     );
-    const cwGeo = track(new THREE.PlaneGeometry(TRACK_HALF_WIDTH * 1.94, 3.8));
+    const cwGeo = track(new THREE.PlaneGeometry(roadHalfWidth * 1.94, 3.8));
     for (const cwIdx of [54, 184, 348, 578]) {
       const s = samples[cwIdx % SAMPLE_COUNT];
       const cw = new THREE.Mesh(cwGeo, cwMat);
@@ -562,8 +602,8 @@ export function buildTougeTrack(
       const uvs = new Float32Array(vertCount * 2);
       const indices: number[] = [];
 
-      const innerOff = sideSign * (GUARDRAIL_HALF_WIDTH + 0.35);
-      const outerOff = sideSign * (GUARDRAIL_HALF_WIDTH + 22);
+      const innerOff = sideSign * (guardrailHalfWidth + 0.35);
+      const outerOff = sideSign * (guardrailHalfWidth + 22);
       const lowOff = Math.min(innerOff, outerOff);
       const highOff = Math.max(innerOff, outerOff);
 
@@ -574,13 +614,13 @@ export function buildTougeTrack(
         const computeVertex = (off: number): [number, number, number] => {
           const px = s.point.x + s.right.x * off;
           const pz = s.point.z + s.right.z * off;
-          const isOuter = Math.abs(off) > GUARDRAIL_HALF_WIDTH + 2;
+          const isOuter = Math.abs(off) > guardrailHalfWidth + 2;
           let py = isOuter ? s.point.y - 18 : s.point.y - 0.04;
           if (isOuter) {
             const nearbyMinY = getLowestNearbyTrackY(
               px,
               pz,
-              GUARDRAIL_HALF_WIDTH + 16,
+              guardrailHalfWidth + 16,
               py + 2.0,
               i,
             );
@@ -631,27 +671,27 @@ export function buildTougeTrack(
     group.add(leftCliff, rightCliff);
   }
 
-  // 4. Anime Steel Guardrails (or FIA TecPro White/Red Racing Barriers on F1 map) + Top Trim
+  // 4. Anime Steel Guardrails (or FIA TecPro White/Red Racing Barriers on F1/Practice maps) + Top Trim
   const railMat = track(
     new THREE.MeshToonMaterial({
-      color: mapId === 'f1' ? 0xe2e8f0 : 0xcbd5e1,
+      color: mapId === 'f1' || mapId === 'practice' ? 0xe2e8f0 : 0xcbd5e1,
       gradientMap: textures.toonGradientMap,
       side: THREE.DoubleSide,
     }),
   );
   const railInkMat = track(
     new THREE.MeshBasicMaterial({
-      color: mapId === 'f1' ? 0xdc2626 : 0x07090f,
+      color: mapId === 'f1' ? 0xdc2626 : mapId === 'practice' ? 0x0284c7 : 0x07090f,
       side: THREE.DoubleSide,
     }),
   );
-  for (const sideOffset of [-GUARDRAIL_HALF_WIDTH, GUARDRAIL_HALF_WIDTH]) {
+  for (const sideOffset of [-guardrailHalfWidth, guardrailHalfWidth]) {
     const upperRail = new THREE.Mesh(
-      track(createVerticalRailGeometry(sideOffset, mapId === 'f1' ? 0.12 : 0.46, 0.78)),
+      track(createVerticalRailGeometry(sideOffset, mapId === 'f1' ? 0.12 : 0.42, 0.78)),
       railMat,
     );
     const inkLip = new THREE.Mesh(
-      track(createVerticalRailGeometry(sideOffset, 0.77, mapId === 'f1' ? 0.92 : 0.82)),
+      track(createVerticalRailGeometry(sideOffset, 0.77, mapId === 'f1' || mapId === 'practice' ? 0.92 : 0.82)),
       railInkMat,
     );
     group.add(upperRail, inkLip);
@@ -667,7 +707,7 @@ export function buildTougeTrack(
   for (let i = 0; i < postPairs; i++) {
     const s = samples[(i * postStep) % SAMPLE_COUNT];
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
-    for (const sideOffset of [-GUARDRAIL_HALF_WIDTH - 0.12, GUARDRAIL_HALF_WIDTH + 0.12]) {
+    for (const sideOffset of [-guardrailHalfWidth - 0.12, guardrailHalfWidth + 0.12]) {
       dummy.position.set(
         s.point.x + s.right.x * sideOffset,
         s.point.y + 0.4,
@@ -691,7 +731,7 @@ export function buildTougeTrack(
         gradientMap: textures.toonGradientMap,
       }),
     );
-    const endBarrierGeo = track(new THREE.BoxGeometry(GUARDRAIL_HALF_WIDTH * 2 + 0.8, 0.95, 0.55));
+    const endBarrierGeo = track(new THREE.BoxGeometry(guardrailHalfWidth * 2 + 0.8, 0.95, 0.55));
     for (const endIdx of [2, SAMPLE_COUNT - 3]) {
       const s = samples[endIdx];
       const barrier = new THREE.Mesh(endBarrierGeo, endBarrierMat);
@@ -702,7 +742,7 @@ export function buildTougeTrack(
     }
   }
 
-  // 4b. Reflective Road Cat's-Eye Studs along center line (Touge/City roads only)
+  // 4b. Reflective Road Cat's-Eye Studs along center line (Touge/City/Practice roads)
   if (mapId !== 'f1') {
     const studStep = 8;
     const studCount = Math.floor(SAMPLE_COUNT / studStep);
@@ -723,7 +763,7 @@ export function buildTougeTrack(
     group.add(studMesh);
   }
 
-  // 4c. Corner Warning Chevron Signs (or FIA 100m Braking Boards on F1 map)
+  // 4c. Corner Warning Chevron Signs (or Braking Boards on F1/Practice maps)
   const chevronSpecs =
     mapId === 'circuit'
       ? [132, 138, 144, 224, 232, 240, 390, 398, 406, 488, 496].map((idx, i) => ({
@@ -740,17 +780,22 @@ export function buildTougeTrack(
               idx,
               side: i % 2 === 0 ? -1 : 1,
             }))
-          : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
-              idx,
-              side: i % 6 < 3 ? 1 : -1,
-            }));
+          : mapId === 'practice'
+            ? [118, 126, 205, 214, 345, 354, 482, 491].map((idx, i) => ({
+                idx,
+                side: i % 2 === 0 ? -1 : 1,
+              }))
+            : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
+                idx,
+                side: i % 6 < 3 ? 1 : -1,
+              }));
 
   const chevGeo = track(new THREE.BoxGeometry(1.4, 1.4, 0.08));
   const chevPostGeo = track(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6));
   const chevSignMat = track(
     new THREE.MeshToonMaterial({
-      map: mapId === 'f1' ? textures.f1BoardMap : textures.chevronMap,
-      emissive: mapId === 'f1' ? 0x334155 : 0x713f12,
+      map: mapId === 'f1' || mapId === 'practice' ? textures.f1BoardMap : textures.chevronMap,
+      emissive: mapId === 'f1' || mapId === 'practice' ? 0x334155 : 0x713f12,
       emissiveIntensity: 0.3,
       gradientMap: textures.toonGradientMap,
     }),
@@ -763,8 +808,8 @@ export function buildTougeTrack(
   chevronSpecs.forEach(({ idx: sIdx, side }, idx) => {
     const s = samples[sIdx % SAMPLE_COUNT];
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
-    const sx = s.point.x + s.right.x * side * (GUARDRAIL_HALF_WIDTH + 0.55);
-    const sz = s.point.z + s.right.z * side * (GUARDRAIL_HALF_WIDTH + 0.55);
+    const sx = s.point.x + s.right.x * side * (guardrailHalfWidth + 0.55);
+    const sz = s.point.z + s.right.z * side * (guardrailHalfWidth + 0.55);
 
     dummy.position.set(sx, s.point.y + 2.05, sz);
     dummy.rotation.order = 'YXZ';
@@ -815,7 +860,7 @@ export function buildTougeTrack(
   );
 
   const startStrip = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(TRACK_HALF_WIDTH * 2, 2.6)),
+    track(new THREE.PlaneGeometry(roadHalfWidth * 2, 2.6)),
     checkerMat,
   );
   startStrip.rotation.order = 'YXZ';
@@ -829,11 +874,11 @@ export function buildTougeTrack(
   const pillarGeo = track(new THREE.CylinderGeometry(0.24, 0.28, 8.2, 12));
   for (const side of [-1, 1]) {
     const pillar = new THREE.Mesh(pillarGeo, trussMat);
-    pillar.position.set(side * (TRACK_HALF_WIDTH + 1.8), 3.6, 0);
+    pillar.position.set(side * (roadHalfWidth + 1.8), 3.6, 0);
     attachAnimeOutline(pillar, 0.035, disposables);
     gantryGroup.add(pillar);
   }
-  const beamGeo = track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 2.1) * 2, 0.45, 0.45));
+  const beamGeo = track(new THREE.BoxGeometry((roadHalfWidth + 2.1) * 2, 0.45, 0.45));
   const beam = new THREE.Mesh(beamGeo, trussMat);
   beam.position.set(0, 7.35, 0);
   attachAnimeOutline(beam, 0.035, disposables);
@@ -846,12 +891,14 @@ export function buildTougeTrack(
           ? textures.citySignMap
           : mapId === 'f1'
             ? textures.f1SignMap
-            : textures.signMap,
+            : mapId === 'practice'
+              ? textures.practiceSignMap
+              : textures.signMap,
       gradientMap: textures.toonGradientMap,
     }),
   );
   const signMesh = new THREE.Mesh(
-    track(new THREE.BoxGeometry(11.5, 2.8, 0.28)),
+    track(new THREE.BoxGeometry(mapId === 'practice' ? 16.5 : 11.5, 2.8, 0.28)),
     [trussMat, trussMat, trussMat, trussMat, signFaceMat, signFaceMat],
   );
   signMesh.position.set(0, 7.35, 0.15);
@@ -884,7 +931,7 @@ export function buildTougeTrack(
   if (!isClosed) {
     const finSample = samples[finishIndex];
     const finStrip = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(TRACK_HALF_WIDTH * 2, 2.8)),
+      track(new THREE.PlaneGeometry(roadHalfWidth * 2, 2.8)),
       checkerMat,
     );
     finStrip.position.set(finSample.point.x, finSample.point.y + 0.04, finSample.point.z);
@@ -894,9 +941,9 @@ export function buildTougeTrack(
     group.add(finStrip);
   }
 
-  // 6. Landmark Portal Gate: Neon Expressway Overpass on City map, F1 Sponsor Bridge on F1 map, Vermilion Torii Gate on Touge maps
+  // 6. Landmark Portal Gate: Neon Expressway Overpass on City map, F1 Sponsor Bridge on F1 map, Training Arch on Practice map, Vermilion Torii Gate on Touge maps
   const toriiSample =
-    samples[mapId === 'f1' ? 505 : isClosed ? 165 : finishIndex];
+    samples[mapId === 'f1' ? 505 : mapId === 'practice' ? 235 : isClosed ? 165 : finishIndex];
   const toriiGroup = new THREE.Group();
   toriiGroup.position.copy(toriiSample.point);
   toriiGroup.rotation.y = Math.atan2(toriiSample.flatTangent.x, toriiSample.flatTangent.z);
@@ -912,17 +959,17 @@ export function buildTougeTrack(
     const colGeo = track(new THREE.BoxGeometry(0.95, 9.6, 1.4));
     for (const side of [-1, 1]) {
       const col = new THREE.Mesh(colGeo, steelMat);
-      col.position.set(side * (TRACK_HALF_WIDTH + 2.2), 4.8, 0);
+      col.position.set(side * (roadHalfWidth + 2.2), 4.8, 0);
       attachAnimeOutline(col, 0.045, disposables);
       toriiGroup.add(col);
 
       const accent = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 6.4, 1.46)), neonCyanMat);
-      accent.position.set(side * (TRACK_HALF_WIDTH + 1.72), 4.8, 0);
+      accent.position.set(side * (roadHalfWidth + 1.72), 4.8, 0);
       toriiGroup.add(accent);
     }
 
     const deckSpan = new THREE.Mesh(
-      track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 3.4) * 2, 1.45, 3.2)),
+      track(new THREE.BoxGeometry((roadHalfWidth + 3.4) * 2, 1.45, 3.2)),
       steelMat,
     );
     deckSpan.position.set(0, 8.8, 0);
@@ -931,7 +978,7 @@ export function buildTougeTrack(
 
     for (const zSide of [-1.64, 1.64]) {
       const strip = new THREE.Mesh(
-        track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 3.1) * 2, 0.24, 0.08)),
+        track(new THREE.BoxGeometry((roadHalfWidth + 3.1) * 2, 0.24, 0.08)),
         zSide > 0 ? neonCyanMat : neonPinkMat,
       );
       strip.position.set(0, 8.35, zSide);
@@ -958,16 +1005,16 @@ export function buildTougeTrack(
     const colGeo = track(new THREE.BoxGeometry(1.0, 9.2, 1.8));
     for (const side of [-1, 1]) {
       const col = new THREE.Mesh(colGeo, f1SteelMat);
-      col.position.set(side * (TRACK_HALF_WIDTH + 2.3), 4.6, 0);
+      col.position.set(side * (roadHalfWidth + 2.3), 4.6, 0);
       attachAnimeOutline(col, 0.045, disposables);
       toriiGroup.add(col);
 
       const stripe = new THREE.Mesh(track(new THREE.BoxGeometry(1.06, 1.4, 1.86)), f1RedMat);
-      stripe.position.set(side * (TRACK_HALF_WIDTH + 2.3), 7.4, 0);
+      stripe.position.set(side * (roadHalfWidth + 2.3), 7.4, 0);
       toriiGroup.add(stripe);
     }
     const bridgeDeck = new THREE.Mesh(
-      track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 3.4) * 2, 2.1, 3.0)),
+      track(new THREE.BoxGeometry((roadHalfWidth + 3.4) * 2, 2.1, 3.0)),
       f1DarkMat,
     );
     bridgeDeck.position.set(0, 8.6, 0);
@@ -987,6 +1034,45 @@ export function buildTougeTrack(
     );
     sponsorBannerBack.position.set(0, 8.75, -1.56);
     toriiGroup.add(sponsorBannerBack);
+  } else if (mapId === 'practice') {
+    const pgSteelMat = track(
+      new THREE.MeshToonMaterial({ color: 0x1e293b, gradientMap: textures.toonGradientMap }),
+    );
+    const pgAmberMat = track(new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+    const pgSkyMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const colGeo = track(new THREE.BoxGeometry(1.1, 9.6, 1.8));
+    for (const side of [-1, 1]) {
+      const col = new THREE.Mesh(colGeo, pgSteelMat);
+      col.position.set(side * (roadHalfWidth + 2.6), 4.8, 0);
+      attachAnimeOutline(col, 0.045, disposables);
+      toriiGroup.add(col);
+
+      const stripe = new THREE.Mesh(track(new THREE.BoxGeometry(0.28, 7.2, 1.86)), pgAmberMat);
+      stripe.position.set(side * (roadHalfWidth + 2.05), 4.8, 0);
+      toriiGroup.add(stripe);
+    }
+    const bridgeDeck = new THREE.Mesh(
+      track(new THREE.BoxGeometry((roadHalfWidth + 3.6) * 2, 1.8, 2.8)),
+      pgSteelMat,
+    );
+    bridgeDeck.position.set(0, 8.9, 0);
+    attachAnimeOutline(bridgeDeck, 0.05, disposables);
+    toriiGroup.add(bridgeDeck);
+
+    for (const zSide of [-1.45, 1.45]) {
+      const bar = new THREE.Mesh(
+        track(new THREE.BoxGeometry((roadHalfWidth + 3.2) * 2, 0.24, 0.08)),
+        pgSkyMat,
+      );
+      bar.position.set(0, 8.2, zSide);
+      toriiGroup.add(bar);
+    }
+    const archBoard = new THREE.Mesh(
+      track(new THREE.BoxGeometry(16.5, 2.5, 0.34)),
+      [pgSteelMat, pgSteelMat, pgSteelMat, pgSteelMat, signFaceMat, signFaceMat],
+    );
+    archBoard.position.set(0, 9.1, 1.48);
+    toriiGroup.add(archBoard);
   } else {
     const toriiRedMat = track(
       new THREE.MeshToonMaterial({ color: 0xdc2626, gradientMap: textures.toonGradientMap }),
@@ -998,15 +1084,15 @@ export function buildTougeTrack(
     const toriiBaseGeo = track(new THREE.CylinderGeometry(0.62, 0.68, 1.4, 16));
     for (const side of [-1, 1]) {
       const p = new THREE.Mesh(toriiPillarGeo, toriiRedMat);
-      p.position.set(side * (TRACK_HALF_WIDTH + 1.4), 4.4, 0);
+      p.position.set(side * (roadHalfWidth + 1.4), 4.4, 0);
       attachAnimeOutline(p, 0.045, disposables);
       toriiGroup.add(p);
       const b = new THREE.Mesh(toriiBaseGeo, toriiDarkMat);
-      b.position.set(side * (TRACK_HALF_WIDTH + 1.4), 0.25, 0);
+      b.position.set(side * (roadHalfWidth + 1.4), 0.25, 0);
       toriiGroup.add(b);
     }
     const nukiBeam = new THREE.Mesh(
-      track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 3.2) * 2, 0.55, 0.55)),
+      track(new THREE.BoxGeometry((roadHalfWidth + 3.2) * 2, 0.55, 0.55)),
       toriiRedMat,
     );
     nukiBeam.position.set(0, 7.6, 0);
@@ -1014,7 +1100,7 @@ export function buildTougeTrack(
     toriiGroup.add(nukiBeam);
 
     const kasagiBeam = new THREE.Mesh(
-      track(new THREE.BoxGeometry((TRACK_HALF_WIDTH + 4.2) * 2, 0.72, 0.95)),
+      track(new THREE.BoxGeometry((roadHalfWidth + 4.2) * 2, 0.72, 0.95)),
       toriiDarkMat,
     );
     kasagiBeam.position.set(0, 9.3, 0);
@@ -1030,10 +1116,10 @@ export function buildTougeTrack(
   }
 
   // 7. Touge Streetlamps following local elevation
-  const lampStep = 15;
+  const lampStep = mapId === 'practice' ? 12 : 15;
   const lampCount = Math.floor(SAMPLE_COUNT / lampStep);
   const poleGeo = track(new THREE.CylinderGeometry(0.08, 0.12, 6.6, 8));
-  const armGeo = track(new THREE.BoxGeometry(1.8, 0.12, 0.12));
+  const armGeo = track(new THREE.BoxGeometry(mapId === 'practice' ? 2.6 : 1.8, 0.12, 0.12));
   const bulbGeo = track(new THREE.BoxGeometry(0.75, 0.12, 0.35));
 
   const poleMat = track(
@@ -1056,9 +1142,9 @@ export function buildTougeTrack(
     const s = samples[(i * lampStep) % SAMPLE_COUNT];
     const side = i % 2 === 0 ? 1 : -1;
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
-    const baseX = s.point.x + s.right.x * side * (GUARDRAIL_HALF_WIDTH + 0.8);
+    const baseX = s.point.x + s.right.x * side * (guardrailHalfWidth + 0.8);
     const baseY = s.point.y;
-    const baseZ = s.point.z + s.right.z * side * (GUARDRAIL_HALF_WIDTH + 0.8);
+    const baseZ = s.point.z + s.right.z * side * (guardrailHalfWidth + 0.8);
 
     dummy.position.set(baseX, baseY + 2.9, baseZ);
     dummy.rotation.order = 'YXZ';
@@ -1090,7 +1176,14 @@ export function buildTougeTrack(
   // 8. Ground Terrain + Sculpted Mountain Massif + Distant Ridges (or City Skyline) + Mt. Fuji Silhouette
   const groundMat = track(
     new THREE.MeshToonMaterial({
-      color: mapId === 'city' ? 0x121826 : mapId === 'f1' ? 0x13281f : 0x162624,
+      color:
+        mapId === 'city'
+          ? 0x121826
+          : mapId === 'f1'
+            ? 0x13281f
+            : mapId === 'practice'
+              ? 0x122624
+              : 0x162624,
       gradientMap: textures.toonGradientMap,
     }),
   );
@@ -1129,7 +1222,7 @@ export function buildTougeTrack(
       const ridgeNoise =
         Math.sin(wx * 0.024) * Math.cos(wz * 0.022) * 5.2 +
         Math.sin(wx * 0.055 + wz * 0.045) * 2.1;
-      const slopeDrop = Math.max(0, nearestDist - (GUARDRAIL_HALF_WIDTH + 3.5)) * 0.34;
+      const slopeDrop = Math.max(0, nearestDist - (guardrailHalfWidth + 3.5)) * 0.34;
       const noiseMask = THREE.MathUtils.clamp((nearestDist - 18) / 28, 0, 1);
 
       let h = nearestY - 0.7 - Math.min(34, slopeDrop) + ridgeNoise * noiseMask;
@@ -1144,7 +1237,7 @@ export function buildTougeTrack(
       }
 
       // Strictly clamp terrain below EVERY track sample within corridor to guarantee zero clipping
-      const clampRadius = GUARDRAIL_HALF_WIDTH + 18;
+      const clampRadius = guardrailHalfWidth + 18;
       const clampRadiusSq = clampRadius * clampRadius;
       for (let j = 0; j < SAMPLE_COUNT; j += 2) {
         const sp = samples[j].point;
@@ -1154,9 +1247,9 @@ export function buildTougeTrack(
         if (d2 < clampRadiusSq) {
           const d = Math.sqrt(d2);
           const ceilY =
-            d <= GUARDRAIL_HALF_WIDTH + 3.5
+            d <= guardrailHalfWidth + 3.5
               ? sp.y - 0.65
-              : sp.y - 0.65 - (d - (GUARDRAIL_HALF_WIDTH + 3.5)) * 0.14;
+              : sp.y - 0.65 - (d - (guardrailHalfWidth + 3.5)) * 0.14;
           if (h > ceilY) h = ceilY;
         }
       }
@@ -1263,7 +1356,15 @@ export function buildTougeTrack(
 
   // 9. Scenery & Foliage: Urban Skyscrapers + Neon Signs on City map, Sakura & Cedars on Touge/Circuit maps
   let seed =
-    mapId === 'circuit' ? 42 : mapId === 'city' ? 777 : mapId === 'f1' ? 505 : 137;
+    mapId === 'circuit'
+      ? 42
+      : mapId === 'city'
+        ? 777
+        : mapId === 'f1'
+          ? 505
+          : mapId === 'practice'
+            ? 888
+            : 137;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
     return seed / 4294967296;
@@ -1289,11 +1390,11 @@ export function buildTougeTrack(
       const w = 13 + rand() * 14;
       const d = 13 + rand() * 14;
       const halfDiag = Math.hypot(w, d) * 0.5;
-      const lateralDist = GUARDRAIL_HALF_WIDTH + 6.5 + halfDiag + rand() * 44;
+      const lateralDist = guardrailHalfWidth + 6.5 + halfDiag + rand() * 44;
       const x = s.point.x + s.right.x * side * lateralDist;
       const z = s.point.z + s.right.z * side * lateralDist;
 
-      if (!isClearOfTrack(x, z, GUARDRAIL_HALF_WIDTH + 5.2 + halfDiag)) continue;
+      if (!isClearOfTrack(x, z, guardrailHalfWidth + 5.2 + halfDiag)) continue;
 
       let overlapsOther = false;
       for (let k = 0; k < cityBuildings.length; k++) {
@@ -1382,7 +1483,7 @@ export function buildTougeTrack(
   }
 
   const treePositions: Array<{ x: number; y: number; z: number; scale: number; isSakura: boolean }> = [];
-  const targetTrees = mapId === 'city' ? 42 : mapId === 'f1' ? 90 : 180;
+  const targetTrees = mapId === 'city' ? 42 : mapId === 'f1' ? 90 : mapId === 'practice' ? 110 : 180;
   let attempts = 0;
   while (treePositions.length < targetTrees && attempts < 2400) {
     attempts++;
@@ -1391,19 +1492,19 @@ export function buildTougeTrack(
     const side = rand() < 0.5 ? 1 : -1;
     const lateralDist =
       mapId === 'city'
-        ? GUARDRAIL_HALF_WIDTH + 3.0 + rand() * 2.5
-        : mapId === 'f1'
-          ? GUARDRAIL_HALF_WIDTH + 14.5 + rand() * 34
-          : GUARDRAIL_HALF_WIDTH + 6.5 + rand() * 34;
+        ? guardrailHalfWidth + 3.0 + rand() * 2.5
+        : mapId === 'f1' || mapId === 'practice'
+          ? guardrailHalfWidth + 14.5 + rand() * 34
+          : guardrailHalfWidth + 6.5 + rand() * 34;
     const x = s.point.x + s.right.x * side * lateralDist;
     const z = s.point.z + s.right.z * side * lateralDist;
 
     const minClear =
       mapId === 'city'
-        ? GUARDRAIL_HALF_WIDTH + 2.4
-        : mapId === 'f1'
-          ? GUARDRAIL_HALF_WIDTH + 13.5
-          : GUARDRAIL_HALF_WIDTH + 5.8;
+        ? guardrailHalfWidth + 2.4
+        : mapId === 'f1' || mapId === 'practice'
+          ? guardrailHalfWidth + 13.5
+          : guardrailHalfWidth + 5.8;
     if (isClearOfTrack(x, z, minClear)) {
       if (mapId === 'city') {
         let hitsBuilding = false;
@@ -1421,7 +1522,7 @@ export function buildTougeTrack(
       }
       const slopeDrop =
         mapId === 'mountain'
-          ? Math.max(0, lateralDist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (18 / 21.65)
+          ? Math.max(0, lateralDist - (guardrailHalfWidth + 0.35)) * (18 / 21.65)
           : 0;
       const rawTreeY = s.point.y - slopeDrop;
       const safeTreeY =
@@ -1430,7 +1531,7 @@ export function buildTougeTrack(
               -2.5,
               Math.min(
                 rawTreeY,
-                getLowestNearbyTrackY(x, z, GUARDRAIL_HALF_WIDTH + 18, rawTreeY) - 1.0,
+                getLowestNearbyTrackY(x, z, guardrailHalfWidth + 18, rawTreeY) - 1.0,
               ),
             )
           : rawTreeY;
@@ -1520,8 +1621,12 @@ export function buildTougeTrack(
         ? [136, 215, 306, 398, 492]
         : mapId === 'f1'
           ? [105, 195, 290, 395, 495]
-          : [138, 235, 305, 435, 520];
-  const clipGeo = track(new THREE.RingGeometry(2.6, 3.3, 28));
+          : mapId === 'practice'
+            ? [132, 200, 295, 365, 455, 540]
+            : [138, 235, 305, 435, 520];
+  const clipGeo = track(
+    new THREE.RingGeometry(mapId === 'practice' ? 3.5 : 2.6, mapId === 'practice' ? 4.4 : 3.3, 28),
+  );
   clipGeo.rotateX(-Math.PI / 2);
   const clipMat = track(
     new THREE.MeshBasicMaterial({
@@ -1536,13 +1641,14 @@ export function buildTougeTrack(
     }),
   );
 
+  const clipOffset = mapId === 'practice' ? roadHalfWidth * 0.48 : 3.8;
   const clipZones: ClipZone[] = clipSampleIndices.map((sIdx, idx) => {
     const s = samples[sIdx % SAMPLE_COUNT];
     const side = idx % 2 === 0 ? 1 : -1;
     const pos = new THREE.Vector3(
-      s.point.x + s.right.x * side * 3.8,
+      s.point.x + s.right.x * side * clipOffset,
       s.point.y + 0.042,
-      s.point.z + s.right.z * side * 3.8,
+      s.point.z + s.right.z * side * clipOffset,
     );
     const ringMesh = new THREE.Mesh(clipGeo, clipMat);
     ringMesh.position.copy(pos);
@@ -1553,7 +1659,7 @@ export function buildTougeTrack(
     return {
       id: idx,
       position: pos,
-      radius: 4.5,
+      radius: mapId === 'practice' ? 5.8 : 4.5,
       ringMesh,
       cooldown: 0,
     };
@@ -1658,9 +1764,9 @@ export function buildTougeTrack(
     // Pit Garage Complex along left side of Main Straight (samples[12..48])
     const pitBaseSample = samples[28];
     const pitYaw = Math.atan2(pitBaseSample.flatTangent.x, pitBaseSample.flatTangent.z);
-    const pitX = pitBaseSample.point.x - pitBaseSample.right.x * (GUARDRAIL_HALF_WIDTH + 11.5);
-    const pitZ = pitBaseSample.point.z - pitBaseSample.right.z * (GUARDRAIL_HALF_WIDTH + 11.5);
-    if (isClearOfTrack(pitX, pitZ, GUARDRAIL_HALF_WIDTH + 7.5)) {
+    const pitX = pitBaseSample.point.x - pitBaseSample.right.x * (guardrailHalfWidth + 11.5);
+    const pitZ = pitBaseSample.point.z - pitBaseSample.right.z * (guardrailHalfWidth + 11.5);
+    if (isClearOfTrack(pitX, pitZ, guardrailHalfWidth + 7.5)) {
       const pitGroup = new THREE.Group();
       pitGroup.position.set(pitX, 0, pitZ);
       pitGroup.rotation.y = pitYaw;
@@ -1700,9 +1806,9 @@ export function buildTougeTrack(
     }
 
     // Tiered Main Grandstand along right side of Main Straight
-    const gsX = pitBaseSample.point.x + pitBaseSample.right.x * (GUARDRAIL_HALF_WIDTH + 13.5);
-    const gsZ = pitBaseSample.point.z + pitBaseSample.right.z * (GUARDRAIL_HALF_WIDTH + 13.5);
-    if (isClearOfTrack(gsX, gsZ, GUARDRAIL_HALF_WIDTH + 8.5)) {
+    const gsX = pitBaseSample.point.x + pitBaseSample.right.x * (guardrailHalfWidth + 13.5);
+    const gsZ = pitBaseSample.point.z + pitBaseSample.right.z * (guardrailHalfWidth + 13.5);
+    if (isClearOfTrack(gsX, gsZ, guardrailHalfWidth + 8.5)) {
       const gsGroup = new THREE.Group();
       gsGroup.position.set(gsX, 0, gsZ);
       gsGroup.rotation.y = pitYaw;
@@ -1781,6 +1887,107 @@ export function buildTougeTrack(
         0,
       );
       wheelGroup.add(cabin);
+    }
+  } else if (mapId === 'practice') {
+    // 11c. Proving Ground Academy Control Tower, Paddock Garage & Infield Drift Skidpad
+    const pgDarkMat = track(
+      new THREE.MeshToonMaterial({ color: 0x1e293b, gradientMap: textures.toonGradientMap }),
+    );
+    const pgTrimMat = track(
+      new THREE.MeshToonMaterial({ color: 0xf8fafc, gradientMap: textures.toonGradientMap }),
+    );
+    const pgAmberMat = track(new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+    const pgCyanMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+
+    // Training Paddock & Observation Tower outside Main Straight (samples[32])
+    const padSample = samples[32];
+    const padYaw = Math.atan2(padSample.flatTangent.x, padSample.flatTangent.z);
+    const padX = padSample.point.x - padSample.right.x * (guardrailHalfWidth + 14);
+    const padZ = padSample.point.z - padSample.right.z * (guardrailHalfWidth + 14);
+    if (isClearOfTrack(padX, padZ, guardrailHalfWidth + 8)) {
+      const paddock = new THREE.Group();
+      paddock.position.set(padX, 0, padZ);
+      paddock.rotation.y = padYaw;
+      group.add(paddock);
+
+      const garage = new THREE.Mesh(track(new THREE.BoxGeometry(10, 5.5, 58)), pgDarkMat);
+      garage.position.set(0, 2.75, 0);
+      attachAnimeOutline(garage, 0.08, disposables);
+      paddock.add(garage);
+
+      const roof = new THREE.Mesh(track(new THREE.BoxGeometry(12, 0.8, 60)), pgTrimMat);
+      roof.position.set(-0.5, 5.8, 0);
+      attachAnimeOutline(roof, 0.06, disposables);
+      paddock.add(roof);
+
+      const stripe = new THREE.Mesh(track(new THREE.BoxGeometry(0.32, 0.45, 60)), pgAmberMat);
+      stripe.position.set(5.4, 5.8, 0);
+      paddock.add(stripe);
+
+      const bayGeo = track(new THREE.BoxGeometry(0.24, 3.0, 6.0));
+      for (let b = -2; b <= 2; b++) {
+        const bay = new THREE.Mesh(bayGeo, pgCyanMat);
+        bay.position.set(5.05, 1.7, b * 10.5);
+        paddock.add(bay);
+      }
+
+      const tower = new THREE.Mesh(track(new THREE.BoxGeometry(8, 15, 9)), pgDarkMat);
+      tower.position.set(-1.5, 7.5, 29);
+      attachAnimeOutline(tower, 0.08, disposables);
+      paddock.add(tower);
+
+      const towerWin = new THREE.Mesh(track(new THREE.BoxGeometry(9.6, 2.6, 10.2)), pgAmberMat);
+      towerWin.position.set(-1.5, 12.8, 29);
+      paddock.add(towerWin);
+    }
+
+    // Scenic Infield Drift Skidpad Circle & Training Cones centered safely inside the wide loop at (35, 0, 15)
+    if (isClearOfTrack(35, 15, guardrailHalfWidth + 34)) {
+      const skidPadGroup = new THREE.Group();
+      skidPadGroup.position.set(35, -0.06, 15);
+      group.add(skidPadGroup);
+
+      const padMat = track(
+        new THREE.MeshToonMaterial({ color: 0x1f2733, gradientMap: textures.toonGradientMap }),
+      );
+      const padDisc = new THREE.Mesh(track(new THREE.CircleGeometry(32, 48)), padMat);
+      padDisc.rotation.x = -Math.PI / 2;
+      skidPadGroup.add(padDisc);
+
+      const outerRing = new THREE.Mesh(
+        track(new THREE.RingGeometry(28.5, 29.3, 48)),
+        track(new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide })),
+      );
+      outerRing.rotation.x = -Math.PI / 2;
+      outerRing.position.y = 0.02;
+      skidPadGroup.add(outerRing);
+
+      const innerRing = new THREE.Mesh(
+        track(new THREE.RingGeometry(12.2, 13.0, 36)),
+        track(new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide })),
+      );
+      innerRing.rotation.x = -Math.PI / 2;
+      innerRing.position.y = 0.02;
+      skidPadGroup.add(innerRing);
+
+      const coneGeo = track(new THREE.ConeGeometry(0.45, 1.05, 10));
+      const coneMat = track(
+        new THREE.MeshToonMaterial({ color: 0xf97316, gradientMap: textures.toonGradientMap }),
+      );
+      const coneCount = 24;
+      const cones = new THREE.InstancedMesh(coneGeo, coneMat, coneCount);
+      for (let c = 0; c < coneCount; c++) {
+        const ang = (c / coneCount) * Math.PI * 2;
+        const rad = c % 2 === 0 ? 30.2 : 11.4;
+        dummy.position.set(Math.cos(ang) * rad, 0.52, Math.sin(ang) * rad);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        cones.setMatrixAt(c, dummy.matrix);
+      }
+      cones.instanceMatrix.needsUpdate = true;
+      cones.computeBoundingSphere();
+      skidPadGroup.add(cones);
     }
   } else {
     const lakeGeo = track(new THREE.CircleGeometry(210, 48));
@@ -1887,7 +2094,7 @@ export function buildTougeTrack(
       ],
     ];
     const lanternCoords = rawLanternCoords.filter(([lx, , lz]) =>
-      isClearOfTrack(lx, lz, GUARDRAIL_HALF_WIDTH + 1.2),
+      isClearOfTrack(lx, lz, guardrailHalfWidth + 1.2),
     );
     const lanternBaseGeo = track(new THREE.CylinderGeometry(0.45, 0.55, 2.0, 6));
     const lanternGlowGeo = track(new THREE.BoxGeometry(0.62, 0.55, 0.62));
@@ -1917,13 +2124,13 @@ export function buildTougeTrack(
       const side = i % 2 === 0 ? 1 : -1;
       const sc = 0.65 + rand() * 0.65;
       const rockRadius = 6.5 * sc * 1.4;
-      const dist = GUARDRAIL_HALF_WIDTH + rockRadius + 4.5 + (i % 3) * 8;
+      const dist = guardrailHalfWidth + rockRadius + 4.5 + (i % 3) * 8;
       const rx = s.point.x + s.right.x * side * dist;
       const rz = s.point.z + s.right.z * side * dist;
-      if (isClearOfTrack(rx, rz, GUARDRAIL_HALF_WIDTH + rockRadius + 3.2)) {
+      if (isClearOfTrack(rx, rz, guardrailHalfWidth + rockRadius + 3.2)) {
         const slopeDrop =
           mapId === 'mountain'
-            ? Math.max(0, dist - (GUARDRAIL_HALF_WIDTH + 0.35)) * (18 / 21.65)
+            ? Math.max(0, dist - (guardrailHalfWidth + 0.35)) * (18 / 21.65)
             : 0;
         const rawRockY = s.point.y - slopeDrop + 1.2 + (i % 3) * 1.1;
         const safeRockY =
@@ -1935,7 +2142,7 @@ export function buildTougeTrack(
                   getLowestNearbyTrackY(
                     rx,
                     rz,
-                    GUARDRAIL_HALF_WIDTH + rockRadius + 6,
+                    guardrailHalfWidth + rockRadius + 6,
                     rawRockY,
                   ) - 0.8,
                 ),
@@ -2125,6 +2332,8 @@ export function buildTougeTrack(
   return {
     mapId,
     isClosed,
+    roadHalfWidth,
+    guardrailHalfWidth,
     startIndex,
     finishIndex,
     group,

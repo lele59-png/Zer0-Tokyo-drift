@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CarSpec } from '../types/game';
+import { CarSpec, PlayerSkinId } from '../types/game';
 import { ProceduralTextures } from './textures';
 import { attachAnimeOutline } from './animeToon';
 import { AnimeDriverRig, buildAnimeDriver } from './driver';
@@ -43,9 +43,10 @@ function makeExtrudedProfile(
 }
 
 export function buildJapaneseCar(
-  spec: CarSpec,
+  spec: CarSpec & { stripeColor?: number },
   textures: ProceduralTextures,
   isSoftwareGl: boolean,
+  playerSkinId: PlayerSkinId = 'takumi_hoodie',
 ): CarModelRig {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
@@ -332,7 +333,7 @@ export function buildJapaneseCar(
   bPillar.position.set(0, 1.02, -0.35);
   chassisGroup.add(bPillar);
 
-  // Part 5: Carbon Hood / Hood Vents
+  // Part 5: Carbon Hood / Hood Vents + Optional Custom Livery Racing Stripes
   if (spec.id === 'ae86') {
     const hoodGeo = track(new THREE.BoxGeometry(bodyWidth - 0.26, 0.035, 1.0));
     const hood = new THREE.Mesh(hoodGeo, carbonMat);
@@ -345,6 +346,31 @@ export function buildJapaneseCar(
     vent.position.set(0, 0.79, 1.32);
     vent.rotation.x = 0.1;
     chassisGroup.add(vent);
+  }
+
+  if (spec.stripeColor !== undefined) {
+    const stripeMat = track(
+      new THREE.MeshToonMaterial({
+        color: spec.stripeColor,
+        gradientMap: textures.toonGradientMap,
+      }),
+    );
+    const hoodStripeGeo = track(new THREE.BoxGeometry(0.24, 0.025, 0.96));
+    const roofStripeGeo = track(new THREE.BoxGeometry(0.24, 0.025, 0.94));
+    const sideStripeGeo = track(new THREE.BoxGeometry(bodyWidth - 0.06, 0.045, 2.35));
+
+    const hoodStripe = new THREE.Mesh(hoodStripeGeo, stripeMat);
+    hoodStripe.position.set(0, 0.795, 1.38);
+    hoodStripe.rotation.x = 0.13;
+    chassisGroup.add(hoodStripe);
+
+    const roofStripe = new THREE.Mesh(roofStripeGeo, stripeMat);
+    roofStripe.position.set(0, spec.id === 'r34' ? 1.34 : spec.id === 'fd3s' ? 1.23 : 1.28, -0.26);
+    chassisGroup.add(roofStripe);
+
+    const sideStripe = new THREE.Mesh(sideStripeGeo, stripeMat);
+    sideStripe.position.set(0, 0.44, 0.02);
+    chassisGroup.add(sideStripe);
   }
 
   // Part 6: Rear GT Wing / Spoiler
@@ -562,8 +588,8 @@ export function buildJapaneseCar(
     wheelSpinMeshes.push(spinGroup);
   }
 
-  // Part 12: White-Shirt Anime Driver Rig (standing beside car when idle/parked, seated inside when driving)
-  const driver = buildAnimeDriver(textures);
+  // Part 12: Anime Driver Rig (standing beside car when idle/parked, seated inside when driving)
+  const driver = buildAnimeDriver(textures, playerSkinId);
   driver.setMode('outside');
   root.add(driver.standingGroup);
   chassisGroup.add(driver.seatedGroup);

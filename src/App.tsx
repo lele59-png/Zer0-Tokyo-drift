@@ -7,20 +7,25 @@ import {
   BotLevel,
   CameraMode,
   CarId,
+  CarSkinId,
   ControlInputs,
   DEFAULT_GAME_SETTINGS,
   GameMode,
   GameSettings,
   HudTelemetry,
+  LiveryId,
   PHOTO_FILTERS,
   PhotoModeState,
+  PlayerSkinId,
   ReplayCameraMode,
   ReplayClipSource,
+  TitleId,
   TOUCH_LAYOUT_PRESETS,
   TouchLayoutMap,
   TrackMapId,
   WeatherMode,
 } from './types/game';
+import { loadDailyChallengeManagerState } from './engine/dailyChallenge';
 
 const SETTINGS_STORAGE_KEY = 'touge_drift_settings_v1';
 const TOUCH_LAYOUT_STORAGE_KEY = 'touge_drift_touch_layout_v3';
@@ -118,6 +123,9 @@ const INITIAL_TELEMETRY: HudTelemetry = {
     trackRecords: {},
     sessions: [],
   },
+  dailyChallenge: loadDailyChallengeManagerState().state,
+  carSkinId: 'default',
+  playerSkinId: 'takumi_hoodie',
 };
 
 function loadSavedSettings(): GameSettings {
@@ -569,6 +577,48 @@ export default function App() {
     engineRef.current?.clearCareerRecords();
   }, []);
 
+  const handleEquipLivery = useCallback((liveryId: LiveryId) => {
+    engineRef.current?.equipLivery(liveryId);
+  }, []);
+
+  const handleEquipTitle = useCallback((titleId: TitleId | null) => {
+    engineRef.current?.equipTitle(titleId);
+  }, []);
+
+  const handleSelectCarSkin = useCallback((skinId: CarSkinId) => {
+    engineRef.current?.selectCarSkin(skinId);
+  }, []);
+
+  const handleSelectPlayerSkin = useCallback((skinId: PlayerSkinId) => {
+    engineRef.current?.selectPlayerSkin(skinId);
+  }, []);
+
+  const handleApplyDailySetup = useCallback(() => {
+    const c = telemetry.dailyChallenge.challenge;
+    if (c.requiredMap && c.requiredMap !== selectedMap) {
+      setSelectedMap(c.requiredMap);
+      engineRef.current?.selectMap(c.requiredMap);
+    }
+    if (c.requiredCar && c.requiredCar !== selectedCar) {
+      setSelectedCar(c.requiredCar);
+      engineRef.current?.selectCar(c.requiredCar);
+    }
+    if (c.requiredWeather && c.requiredWeather !== weather) {
+      setWeather(c.requiredWeather);
+      engineRef.current?.setWeather(c.requiredWeather);
+    }
+    if (c.metric === 'race_wins' && gameMode !== 'race') {
+      setGameMode('race');
+      engineRef.current?.setGameMode('race');
+    }
+  }, [
+    gameMode,
+    selectedCar,
+    selectedMap,
+    telemetry.dailyChallenge.challenge,
+    weather,
+  ]);
+
   const handleCapturePhoto = useCallback(() => {
     const dataUrl = engineRef.current?.capturePhotoDataUrl();
     if (!dataUrl) return;
@@ -599,13 +649,13 @@ export default function App() {
     : 'none';
 
   return (
-    <main className="relative h-dvh w-screen overflow-hidden bg-[#080a0f]">
+    <main className="relative h-dvh w-dvw overflow-hidden bg-[#080a0f]">
       {/* Always-Landscape Stage (rotates 90deg seamlessly if device is held upright) */}
       <div
         className={
           isLandscapeRotated
-            ? 'fixed top-1/2 left-1/2 h-[100vw] w-[100dvh] -translate-x-1/2 -translate-y-1/2 rotate-90 overflow-hidden bg-[#080a0f]'
-            : 'relative h-full w-full overflow-hidden bg-[#080a0f]'
+            ? 'fixed top-1/2 left-1/2 h-[100vw] w-[100dvh] -translate-x-1/2 -translate-y-1/2 rotate-90 overflow-hidden bg-[#080a0f] [container-type:size]'
+            : 'relative h-full w-full overflow-hidden bg-[#080a0f] [container-type:size]'
         }
       >
         {/* Dedicated isolated WebGL canvas mount */}
@@ -677,6 +727,11 @@ export default function App() {
           onResetPhotoCamera={handleResetPhotoCamera}
           onCapturePhoto={handleCapturePhoto}
           onClearCareerRecords={handleClearCareerRecords}
+          onEquipLivery={handleEquipLivery}
+          onEquipTitle={handleEquipTitle}
+          onSelectCarSkin={handleSelectCarSkin}
+          onSelectPlayerSkin={handleSelectPlayerSkin}
+          onApplyDailySetup={handleApplyDailySetup}
         />
       </div>
     </main>

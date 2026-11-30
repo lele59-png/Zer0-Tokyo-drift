@@ -1,6 +1,261 @@
 import * as THREE from 'three';
+import { PLAYER_SKINS, PlayerSkinSpec } from '../types/game';
+
+export interface PlayerSkinTextureSet {
+  torsoMap: THREE.CanvasTexture;
+  sleeveMap: THREE.CanvasTexture;
+  pantsMap: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+export function createPlayerSkinTextures(
+  skin: PlayerSkinSpec,
+  maxAnisotropy: number,
+): PlayerSkinTextureSet {
+  // 1. Torso Texture (centered at u=0.5 / x=256 for CylinderGeometry rotated PI)
+  const shirtCanvas = document.createElement('canvas');
+  shirtCanvas.width = 512;
+  shirtCanvas.height = 512;
+  const shctx = shirtCanvas.getContext('2d')!;
+
+  shctx.fillStyle = skin.hoodieMainCss;
+  shctx.fillRect(0, 0, 512, 512);
+
+  // Subtle cel-shaded side & underarm shadows
+  shctx.fillStyle = skin.hoodieShadowCss;
+  shctx.fillRect(0, 0, 128, 512);
+  shctx.fillRect(384, 0, 128, 512);
+  shctx.fillRect(0, 450, 512, 62);
+
+  if (skin.style === 'tee') {
+    // Classic crew-neck t-shirt with dark collar trim & crisp manga folds
+    shctx.fillStyle = skin.hoodieShadowCss;
+    shctx.fillRect(0, 0, 512, 26);
+    shctx.strokeStyle = skin.accentCss;
+    shctx.lineWidth = 5;
+    shctx.beginPath();
+    shctx.moveTo(205, 0);
+    shctx.quadraticCurveTo(256, 44, 307, 0);
+    shctx.stroke();
+  } else if (skin.style === 'suit') {
+    // FIA Pro Racing Suit: collar strap, vertical racing stripes, belt & chest emblem
+    shctx.fillStyle = skin.accentCss;
+    shctx.fillRect(198, 0, 22, 512);
+    shctx.fillRect(292, 0, 22, 512);
+    shctx.fillStyle = '#0f172a';
+    shctx.fillRect(220, 0, 10, 512);
+    shctx.fillRect(282, 0, 10, 512);
+
+    // Center zipper + high racing collar
+    shctx.fillStyle = '#1e293b';
+    shctx.fillRect(251, 0, 10, 512);
+    shctx.fillStyle = '#e2e8f0';
+    shctx.fillRect(254, 0, 4, 512);
+
+    // Waist racing belt
+    shctx.fillStyle = '#0f172a';
+    shctx.fillRect(0, 420, 512, 44);
+    shctx.fillStyle = skin.accentCss;
+    shctx.fillRect(222, 426, 68, 32);
+  } else {
+    // Hoodie or Racing Jacket: open V-neck + zipper + chest pocket flaps + kangaroo pocket
+    shctx.fillStyle = skin.innerTeeCss;
+    shctx.beginPath();
+    shctx.moveTo(214, 0);
+    shctx.lineTo(298, 0);
+    shctx.lineTo(256, 134);
+    shctx.closePath();
+    shctx.fill();
+
+    shctx.strokeStyle = skin.accentCss;
+    shctx.lineWidth = 6;
+    shctx.beginPath();
+    shctx.moveTo(212, 0);
+    shctx.lineTo(256, 136);
+    shctx.lineTo(300, 0);
+    shctx.stroke();
+
+    // Vertical center zipper track
+    shctx.fillStyle = skin.accentCss;
+    shctx.fillRect(250, 134, 12, 378);
+    shctx.fillStyle = '#94a3b8';
+    shctx.fillRect(254, 134, 4, 378);
+    shctx.fillStyle = skin.accentDarkCss;
+    shctx.fillRect(249, 140, 14, 22);
+
+    if (skin.style === 'jacket') {
+      // Racing jacket shoulder/chest stripes
+      shctx.fillStyle = skin.accentCss;
+      shctx.fillRect(156, 148, 80, 26);
+      shctx.fillRect(276, 148, 80, 26);
+      shctx.fillStyle = '#ef4444';
+      shctx.fillRect(156, 178, 80, 8);
+      shctx.fillRect(276, 178, 80, 8);
+    } else {
+      // Hoodie chest pocket flaps
+      for (const px of [168, 282]) {
+        shctx.fillStyle = skin.accentCss;
+        shctx.fillRect(px, 152, 62, 24);
+        shctx.fillStyle = skin.accentDarkCss;
+        shctx.fillRect(px, 172, 62, 7);
+        shctx.strokeStyle = '#0f172a';
+        shctx.lineWidth = 3;
+        shctx.strokeRect(px, 152, 62, 24);
+        shctx.fillStyle = skin.hoodieShadowCss;
+        shctx.fillRect(px + 2, 179, 58, 36);
+        shctx.strokeStyle = '#475569';
+        shctx.lineWidth = 2.5;
+        shctx.strokeRect(px + 2, 179, 58, 36);
+      }
+
+      // Front kangaroo pocket
+      shctx.fillStyle = skin.hoodieShadowCss;
+      shctx.beginPath();
+      shctx.moveTo(186, 318);
+      shctx.lineTo(326, 318);
+      shctx.lineTo(360, 405);
+      shctx.lineTo(360, 470);
+      shctx.lineTo(152, 470);
+      shctx.lineTo(152, 405);
+      shctx.closePath();
+      shctx.fill();
+
+      shctx.strokeStyle = '#0f172a';
+      shctx.lineWidth = 4.5;
+      shctx.beginPath();
+      shctx.moveTo(186, 318);
+      shctx.lineTo(152, 412);
+      shctx.moveTo(326, 318);
+      shctx.lineTo(360, 412);
+      shctx.stroke();
+
+      shctx.fillStyle = '#090d16';
+      shctx.beginPath();
+      shctx.moveTo(182, 326);
+      shctx.lineTo(158, 398);
+      shctx.lineTo(166, 404);
+      shctx.lineTo(188, 336);
+      shctx.closePath();
+      shctx.fill();
+
+      shctx.beginPath();
+      shctx.moveTo(330, 326);
+      shctx.lineTo(354, 398);
+      shctx.lineTo(346, 404);
+      shctx.lineTo(324, 336);
+      shctx.closePath();
+      shctx.fill();
+    }
+  }
+
+  // Hem rib band + anime fabric folds
+  shctx.fillStyle = skin.hoodieShadowCss;
+  shctx.fillRect(0, 466, 512, 46);
+  shctx.strokeStyle = '#475569';
+  shctx.lineWidth = 3.5;
+  shctx.lineCap = 'round';
+  shctx.beginPath();
+  shctx.moveTo(154, 96);
+  shctx.quadraticCurveTo(195, 126, 228, 120);
+  shctx.moveTo(358, 96);
+  shctx.quadraticCurveTo(317, 126, 284, 120);
+  shctx.moveTo(165, 250);
+  shctx.quadraticCurveTo(210, 274, 240, 260);
+  shctx.moveTo(345, 252);
+  shctx.quadraticCurveTo(300, 276, 272, 262);
+  shctx.moveTo(45, 210);
+  shctx.quadraticCurveTo(90, 232, 118, 286);
+  shctx.moveTo(465, 210);
+  shctx.quadraticCurveTo(420, 232, 394, 286);
+  shctx.stroke();
+
+  const torsoMap = new THREE.CanvasTexture(shirtCanvas);
+  torsoMap.colorSpace = THREE.SRGBColorSpace;
+  torsoMap.anisotropy = maxAnisotropy;
+
+  // 2. Sleeve Texture
+  const sleeveCanvas = document.createElement('canvas');
+  sleeveCanvas.width = 256;
+  sleeveCanvas.height = 256;
+  const slctx = sleeveCanvas.getContext('2d')!;
+  slctx.fillStyle = skin.hoodieMainCss;
+  slctx.fillRect(0, 0, 256, 256);
+  slctx.fillStyle = skin.hoodieShadowCss;
+  slctx.fillRect(0, 0, 74, 256);
+
+  if (skin.style !== 'tee') {
+    slctx.fillStyle = skin.accentCss;
+    slctx.fillRect(0, 188, 256, 30);
+    slctx.fillStyle = skin.accentDarkCss;
+    slctx.fillRect(0, 216, 256, 6);
+  } else {
+    slctx.fillStyle = skin.hoodieShadowCss;
+    slctx.fillRect(0, 212, 256, 10);
+  }
+  slctx.strokeStyle = '#475569';
+  slctx.lineWidth = 3.5;
+  slctx.beginPath();
+  slctx.moveTo(42, 74);
+  slctx.quadraticCurveTo(118, 98, 198, 80);
+  slctx.moveTo(64, 136);
+  slctx.quadraticCurveTo(132, 152, 206, 130);
+  slctx.stroke();
+
+  const sleeveMap = new THREE.CanvasTexture(sleeveCanvas);
+  sleeveMap.colorSpace = THREE.SRGBColorSpace;
+  sleeveMap.anisotropy = maxAnisotropy;
+
+  // 3. Pants / Jeans Texture
+  const jeansCanvas = document.createElement('canvas');
+  jeansCanvas.width = 256;
+  jeansCanvas.height = 256;
+  const jctx = jeansCanvas.getContext('2d')!;
+  const denimGrad = jctx.createLinearGradient(0, 0, 256, 0);
+  denimGrad.addColorStop(0, skin.pantsDarkCss);
+  denimGrad.addColorStop(0.35, skin.pantsMidCss);
+  denimGrad.addColorStop(0.55, skin.pantsLightCss);
+  denimGrad.addColorStop(0.8, skin.pantsMidCss);
+  denimGrad.addColorStop(1, skin.pantsDarkCss);
+  jctx.fillStyle = denimGrad;
+  jctx.fillRect(0, 0, 256, 256);
+
+  if (skin.style === 'suit') {
+    jctx.fillStyle = skin.accentCss;
+    jctx.fillRect(20, 0, 14, 256);
+    jctx.fillRect(222, 0, 14, 256);
+  }
+
+  jctx.strokeStyle = '#0f172a';
+  jctx.lineWidth = 3;
+  jctx.beginPath();
+  jctx.moveTo(32, 0);
+  jctx.lineTo(32, 256);
+  jctx.moveTo(224, 0);
+  jctx.lineTo(224, 256);
+  jctx.moveTo(80, 92);
+  jctx.quadraticCurveTo(128, 108, 178, 94);
+  jctx.moveTo(74, 168);
+  jctx.quadraticCurveTo(128, 184, 184, 166);
+  jctx.stroke();
+
+  const pantsMap = new THREE.CanvasTexture(jeansCanvas);
+  pantsMap.colorSpace = THREE.SRGBColorSpace;
+  pantsMap.anisotropy = maxAnisotropy;
+
+  return {
+    torsoMap,
+    sleeveMap,
+    pantsMap,
+    dispose: () => {
+      torsoMap.dispose();
+      sleeveMap.dispose();
+      pantsMap.dispose();
+    },
+  };
+}
 
 export interface ProceduralTextures {
+  maxAnisotropy: number;
   asphaltMap: THREE.CanvasTexture;
   asphaltNormalMap: THREE.CanvasTexture;
   asphaltRoughness: THREE.CanvasTexture;
@@ -17,6 +272,8 @@ export interface ProceduralTextures {
   toonGradientMap: THREE.DataTexture;
   driverFaceMap: THREE.CanvasTexture;
   shirtFoldMap: THREE.CanvasTexture;
+  hoodieSleeveMap: THREE.CanvasTexture;
+  jeansFoldMap: THREE.CanvasTexture;
   tireMarkMap: THREE.CanvasTexture;
   citySignMap: THREE.CanvasTexture;
   cityFacadeMap: THREE.CanvasTexture;
@@ -24,6 +281,8 @@ export interface ProceduralTextures {
   f1AsphaltMap: THREE.CanvasTexture;
   f1SignMap: THREE.CanvasTexture;
   f1BoardMap: THREE.CanvasTexture;
+  practiceAsphaltMap: THREE.CanvasTexture;
+  practiceSignMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -336,87 +595,138 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   toonGradientMap.generateMipmaps = false;
   toonGradientMap.needsUpdate = true;
 
-  // 15. Anime Driver Face Texture (Calm Takumi-style expression)
+  // 15. Anime Driver Face Texture (Initial D calm focused expression matching reference)
   const faceCanvas = document.createElement('canvas');
-  faceCanvas.width = 256;
-  faceCanvas.height = 256;
+  faceCanvas.width = 512;
+  faceCanvas.height = 512;
   const fctx = faceCanvas.getContext('2d')!;
-  fctx.fillStyle = '#f2cbb0';
-  fctx.fillRect(0, 0, 256, 256);
-  // Subtle anime cel-shadow under brow & chin
-  fctx.fillStyle = '#d9a788';
-  fctx.fillRect(0, 0, 256, 62);
-  fctx.fillRect(0, 212, 256, 44);
-  // Sharp anime eyebrows
-  fctx.strokeStyle = '#24150e';
-  fctx.lineWidth = 6;
+  fctx.fillStyle = '#f3ccb0';
+  fctx.fillRect(0, 0, 512, 512);
+
+  // Subtle cel-shaded hair fringe shadow across forehead & soft jawline shadow
+  const foreheadShadow = fctx.createLinearGradient(0, 0, 0, 150);
+  foreheadShadow.addColorStop(0, '#d7a484');
+  foreheadShadow.addColorStop(0.7, '#e6b899');
+  foreheadShadow.addColorStop(1, 'rgba(243, 204, 176, 0)');
+  fctx.fillStyle = foreheadShadow;
+  fctx.fillRect(0, 0, 512, 150);
+
+  // Soft anime cheek & jaw rim shading
+  fctx.fillStyle = '#e0b090';
+  fctx.beginPath();
+  fctx.moveTo(0, 395);
+  fctx.quadraticCurveTo(256, 465, 512, 395);
+  fctx.lineTo(512, 512);
+  fctx.lineTo(0, 512);
+  fctx.closePath();
+  fctx.fill();
+
+  // Sharp, calm dark-brown anime eyebrows (slightly angled inward)
+  fctx.strokeStyle = '#2d1a11';
+  fctx.lineWidth = 10;
   fctx.lineCap = 'round';
   fctx.beginPath();
-  fctx.moveTo(64, 96);
-  fctx.lineTo(106, 101);
-  fctx.moveTo(192, 96);
-  fctx.lineTo(150, 101);
+  fctx.moveTo(116, 184);
+  fctx.quadraticCurveTo(164, 176, 212, 194);
+  fctx.moveTo(396, 184);
+  fctx.quadraticCurveTo(348, 176, 300, 194);
   fctx.stroke();
-  // Calm anime eyes (upper lash + iris + white highlight)
-  for (const ex of [85, 171]) {
-    fctx.fillStyle = '#f8fafc';
-    fctx.fillRect(ex - 16, 114, 32, 16);
-    fctx.fillStyle = '#1e1613';
+
+  // Calm Initial D anime eyes (defined upper lash + dark chestnut iris + glint)
+  for (const [idx, ex] of [166, 346].entries()) {
+    const dir = idx === 0 ? 1 : -1;
+    // Slight upper eyelid shadow
+    fctx.fillStyle = '#d9a788';
     fctx.beginPath();
-    fctx.arc(ex, 122, 9, 0, Math.PI * 2);
+    fctx.ellipse(ex, 224, 38, 22, 0, Math.PI, Math.PI * 2);
     fctx.fill();
-    fctx.fillStyle = '#ffffff';
-    fctx.fillRect(ex - 4, 116, 4, 4);
-    fctx.strokeStyle = '#140c08';
-    fctx.lineWidth = 5;
+
+    // Almond sclera
+    fctx.fillStyle = '#f8fafc';
     fctx.beginPath();
-    fctx.moveTo(ex - 19, 113);
-    fctx.lineTo(ex + 19, 115);
+    fctx.moveTo(ex - 36, 238);
+    fctx.quadraticCurveTo(ex, 215, ex + 36, 238);
+    fctx.quadraticCurveTo(ex, 255, ex - 36, 238);
+    fctx.closePath();
+    fctx.fill();
+
+    // Iris (warm dark brown)
+    fctx.fillStyle = '#3a2216';
+    fctx.beginPath();
+    fctx.ellipse(ex + dir * 2, 237, 17, 18, 0, 0, Math.PI * 2);
+    fctx.fill();
+
+    // Pupil
+    fctx.fillStyle = '#150c08';
+    fctx.beginPath();
+    fctx.arc(ex + dir * 2, 238, 8.5, 0, Math.PI * 2);
+    fctx.fill();
+
+    // Crisp anime highlight dot
+    fctx.fillStyle = '#ffffff';
+    fctx.beginPath();
+    fctx.arc(ex - 5, 229, 4.5, 0, Math.PI * 2);
+    fctx.fill();
+    fctx.fillRect(ex + 6, 242, 3, 3);
+
+    // Upper eyelid ink stroke (tapered)
+    fctx.strokeStyle = '#160d08';
+    fctx.lineWidth = 8.5;
+    fctx.beginPath();
+    fctx.moveTo(ex - 39, 236);
+    fctx.quadraticCurveTo(ex, 212, ex + 39, 237);
+    fctx.stroke();
+
+    // Subtle lower lash line
+    fctx.strokeStyle = '#734a37';
+    fctx.lineWidth = 3;
+    fctx.beginPath();
+    fctx.moveTo(ex - 20, 252);
+    fctx.quadraticCurveTo(ex, 256, ex + 20, 252);
     fctx.stroke();
   }
-  // Anime nose line & shadow
-  fctx.strokeStyle = '#9c6b4e';
-  fctx.lineWidth = 3;
+
+  // Anime nose bridge line + crisp shadow wedge
+  fctx.fillStyle = '#d39d7e';
   fctx.beginPath();
-  fctx.moveTo(128, 128);
-  fctx.lineTo(124, 154);
-  fctx.lineTo(132, 156);
-  fctx.stroke();
-  // Calm straight mouth
-  fctx.strokeStyle = '#7c4e3a';
-  fctx.lineWidth = 3.5;
+  fctx.moveTo(256, 252);
+  fctx.lineTo(246, 314);
+  fctx.lineTo(260, 318);
+  fctx.closePath();
+  fctx.fill();
+
+  fctx.strokeStyle = '#8b573e';
+  fctx.lineWidth = 4.5;
   fctx.beginPath();
-  fctx.moveTo(112, 184);
-  fctx.lineTo(144, 182);
+  fctx.moveTo(257, 252);
+  fctx.lineTo(250, 312);
+  fctx.lineTo(263, 316);
   fctx.stroke();
+
+  // Calm composed mouth + subtle under-lip shadow
+  fctx.strokeStyle = '#6f4232';
+  fctx.lineWidth = 5;
+  fctx.beginPath();
+  fctx.moveTo(222, 366);
+  fctx.quadraticCurveTo(256, 370, 290, 364);
+  fctx.stroke();
+
+  fctx.strokeStyle = '#d39f81';
+  fctx.lineWidth = 4;
+  fctx.beginPath();
+  fctx.moveTo(242, 382);
+  fctx.lineTo(270, 382);
+  fctx.stroke();
+
   const driverFaceMap = new THREE.CanvasTexture(faceCanvas);
   driverFaceMap.colorSpace = THREE.SRGBColorSpace;
+  driverFaceMap.anisotropy = maxAnisotropy;
 
-  // 16. White T-Shirt Anime Ink Crease Lines Texture
-  const shirtCanvas = document.createElement('canvas');
-  shirtCanvas.width = 256;
-  shirtCanvas.height = 256;
-  const shctx = shirtCanvas.getContext('2d')!;
-  shctx.fillStyle = '#f1f5f9';
-  shctx.fillRect(0, 0, 256, 256);
-  // Crew-neck collar rim
-  shctx.fillStyle = '#cbd5e1';
-  shctx.fillRect(0, 0, 256, 18);
-  // Crisp manga/anime shirt fold lines
-  shctx.strokeStyle = '#475569';
-  shctx.lineWidth = 3;
-  shctx.beginPath();
-  shctx.moveTo(52, 74);
-  shctx.quadraticCurveTo(115, 96, 168, 84);
-  shctx.moveTo(46, 148);
-  shctx.quadraticCurveTo(106, 166, 154, 142);
-  shctx.moveTo(192, 124);
-  shctx.quadraticCurveTo(148, 150, 114, 198);
-  shctx.moveTo(78, 206);
-  shctx.lineTo(138, 224);
-  shctx.stroke();
-  const shirtFoldMap = new THREE.CanvasTexture(shirtCanvas);
-  shirtFoldMap.colorSpace = THREE.SRGBColorSpace;
+  // 16. Default Player Skin Outfit Textures (Takumi Hoodie Kelabu)
+  const defaultSkinTex = createPlayerSkinTextures(PLAYER_SKINS[0], maxAnisotropy);
+  const shirtFoldMap = defaultSkinTex.torsoMap;
+  const hoodieSleeveMap = defaultSkinTex.sleeveMap;
+  const jeansFoldMap = defaultSkinTex.pantsMap;
 
   // 17. Procedural Tire Tread & Rubber Skid Decal Texture
   const tireCanvas = document.createElement('canvas');
@@ -639,7 +949,76 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   f1BoardMap.colorSpace = THREE.SRGBColorSpace;
   f1BoardMap.anisotropy = maxAnisotropy;
 
+  // 24. Proving Ground Wide 4-Lane Asphalt Albedo (36m highway & drift/racing training tarmac)
+  const prRoadCanvas = document.createElement('canvas');
+  prRoadCanvas.width = 512;
+  prRoadCanvas.height = 512;
+  const prctx = prRoadCanvas.getContext('2d')!;
+  prctx.fillStyle = '#202733';
+  prctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 12000; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 25 + Math.floor(Math.random() * 22);
+    const sz = Math.random() < 0.2 ? 2 : 1;
+    prctx.fillStyle = `rgb(${v},${v + 5},${v + 12})`;
+    prctx.fillRect(x, y, sz, sz);
+  }
+  // Four distinct rubberized racing & drift practice lanes
+  for (const cx of [74, 192, 320, 438]) {
+    const groove = prctx.createLinearGradient(cx - 38, 0, cx + 38, 0);
+    groove.addColorStop(0, 'rgba(10,14,20,0)');
+    groove.addColorStop(0.5, 'rgba(10,14,20,0.36)');
+    groove.addColorStop(1, 'rgba(10,14,20,0)');
+    prctx.fillStyle = groove;
+    prctx.fillRect(cx - 38, 0, 76, 512);
+  }
+  // Crisp outer white track-limit shoulder lines
+  prctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+  prctx.fillRect(10, 0, 10, 512);
+  prctx.fillRect(492, 0, 10, 512);
+  // Dashed white 4-lane dividers
+  prctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  for (const lx of [131, 375]) {
+    prctx.fillRect(lx, 24, 6, 188);
+    prctx.fillRect(lx, 280, 6, 188);
+  }
+  // Double amber training center divider
+  prctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
+  prctx.fillRect(248, 0, 6, 512);
+  prctx.fillRect(258, 0, 6, 512);
+  const practiceAsphaltMap = new THREE.CanvasTexture(prRoadCanvas);
+  practiceAsphaltMap.colorSpace = THREE.SRGBColorSpace;
+  practiceAsphaltMap.wrapS = THREE.RepeatWrapping;
+  practiceAsphaltMap.wrapT = THREE.RepeatWrapping;
+  practiceAsphaltMap.anisotropy = maxAnisotropy;
+
+  // 25. Proving Ground Training Gantry Sign Texture
+  const prSignCanvas = document.createElement('canvas');
+  prSignCanvas.width = 512;
+  prSignCanvas.height = 160;
+  const prs = prSignCanvas.getContext('2d')!;
+  prs.fillStyle = '#0f293a';
+  prs.fillRect(0, 0, 512, 160);
+  prs.fillStyle = '#f59e0b';
+  prs.fillRect(0, 0, 512, 14);
+  prs.fillRect(0, 146, 512, 14);
+  prs.strokeStyle = '#38bdf8';
+  prs.lineWidth = 4;
+  prs.strokeRect(10, 20, 492, 120);
+  prs.fillStyle = '#f8fafc';
+  prs.font = 'bold 34px sans-serif';
+  prs.textAlign = 'center';
+  prs.fillText('広域トレーニング · JALAN BESAR', 256, 72);
+  prs.fillStyle = '#fde047';
+  prs.font = 'bold 21px sans-serif';
+  prs.fillText('LATIHAN RACING & DRIFT · 36M 4-LORONG', 256, 116);
+  const practiceSignMap = new THREE.CanvasTexture(prSignCanvas);
+  practiceSignMap.colorSpace = THREE.SRGBColorSpace;
+  practiceSignMap.anisotropy = maxAnisotropy;
+
   return {
+    maxAnisotropy,
     asphaltMap,
     asphaltNormalMap,
     asphaltRoughness,
@@ -656,6 +1035,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     toonGradientMap,
     driverFaceMap,
     shirtFoldMap,
+    hoodieSleeveMap,
+    jeansFoldMap,
     tireMarkMap,
     citySignMap,
     cityFacadeMap,
@@ -663,6 +1044,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     f1AsphaltMap,
     f1SignMap,
     f1BoardMap,
+    practiceAsphaltMap,
+    practiceSignMap,
     dispose: () => {
       asphaltMap.dispose();
       asphaltNormalMap.dispose();
@@ -680,6 +1063,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       toonGradientMap.dispose();
       driverFaceMap.dispose();
       shirtFoldMap.dispose();
+      hoodieSleeveMap.dispose();
+      jeansFoldMap.dispose();
       tireMarkMap.dispose();
       citySignMap.dispose();
       cityFacadeMap.dispose();
@@ -687,6 +1072,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       f1AsphaltMap.dispose();
       f1SignMap.dispose();
       f1BoardMap.dispose();
+      practiceAsphaltMap.dispose();
+      practiceSignMap.dispose();
     },
   };
 }
