@@ -2,14 +2,19 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AtmosphereMode,
+  BOT_TIERS,
+  BotLevel,
+  BotTierSpec,
   CameraMode,
   CarId,
   CarSpec,
   ControlInputs,
   DEFAULT_GAME_SETTINGS,
+  GameMode,
   GameSettings,
   HudTelemetry,
   JAPANESE_CARS,
+  RacePhase,
   ReplayCameraMode,
   ReplayClipSource,
   TRACK_MAPS,
@@ -28,6 +33,7 @@ import {
 } from './replay';
 
 const BEST_SCORE_KEY = 'touge_drift_best_score_v1';
+const HIGHEST_BOT_KEY = 'touge_drift_highest_bot_v1';
 
 // Module-scope reusable math objects (Zero GC in render loop)
 const _vFwd = new THREE.Vector3();
@@ -35,6 +41,9 @@ const _vRight = new THREE.Vector3();
 const _vCamTarget = new THREE.Vector3();
 const _vLookTarget = new THREE.Vector3();
 const _vTrailPos = new THREE.Vector3();
+const _botFwd = new THREE.Vector3();
+const _botRight = new THREE.Vector3();
+const _botTrailPos = new THREE.Vector3();
 const _tracksideAnchor = new THREE.Vector3();
 const _replaySample: ReplayFrame = {
   time: 0,
@@ -170,6 +179,39 @@ export class DriftGameEngine {
   private previewOrbitAngle = -0.55;
   private animTime = 0;
 
+  // Race vs Bot AI state
+  private gameMode: GameMode = 'solo';
+  private botLevel: BotLevel = 1;
+  private highestBotBeaten = 0;
+  private botRig: CarModelRig | null = null;
+  private botPos = new THREE.Vector3();
+  private botYaw = 0;
+  private botSpeed = 0;
+  private botSteerAngle = 0;
+  private botWheelSpin = 0;
+  private botBodyRoll = 0;
+  private botBodyPitch = 0;
+  private botSlopePitch = 0;
+  private botSlopeRoll = 0;
+  private botDriftSlip = 0;
+  private botSampleIdx = 25;
+  private botPrevSampleIdx = 25;
+  private botLap = 1;
+  private botReachedMid = false;
+  private botFinished = false;
+  private botFinishTime: number | null = null;
+  private botTrailAccum = 0;
+  private racePhase: RacePhase = 'idle';
+  private raceCountdownTimer = 0;
+  private raceLastBeep = 4;
+  private raceElapsedTime = 0;
+  private playerRaceLap = 1;
+  private playerRaceProgress = 0;
+  private botRaceProgress = 0;
+  private playerRaceFinished = false;
+  private playerFinishTime: number | null = null;
+  private raceWinner: 'player' | 'bot' | null = null;
+
   // Inputs
   private readonly keysDown = new Set<string>();
   private touchInputs: ControlInputs = {
@@ -205,8 +247,11 @@ export class DriftGameEngine {
     try {
       const saved = localStorage.getItem(BEST_SCORE_KEY);
       if (saved) this.bestScore = parseInt(saved, 10) || 0;
+      const savedBot = localStorage.getItem(HIGHEST_BOT_KEY);
+      if (savedBot) this.highestBotBeaten = Math.min(5, Math.max(0, parseInt(savedBot, 10) || 0));
     } catch {
       this.bestScore = 0;
+      this.highestBotBeaten = 0;
     }
 
     this.isSoftwareGl = detectSoftwareWebGL();
@@ -287,10 +332,11 @@ export class DriftGameEngine {
 
     this.audio = new DriftAudioEngine();
 
-    // Build initial Japanese car
+    // Build initial Japanese car & Bot AI car
     this.carRig = buildJapaneseCar(this.carSpec, this.textures, this.isSoftwareGl);
     this.carRig.root.rotation.order = 'YXZ';
     this.scene.add(this.carRig.root);
+    this.rebuildBotRig();
 
     this.applyAtmosphere('night');
     this.applyGraphicsQuality(this.settings.graphicsQuality);
@@ -368,9 +414,96 @@ export class DriftGameEngine {
     this.isPlaying = playing;
     if (playing) {
       this.audio.unlock();
+      if (this.gameMode === 'race' && this.racePhase === 'idle') {
+        this.racePhase = 'countdown';
+        this.raceCountdownTimer = 2.7;
+        this.raceLastBeep = 4;
+      }
     } else {
       this.clearAllInputs();
     }
+  }
+
+  public setGameMode(mode: GameMode): void {
+    if (this.replayActive) this.stopReplay();
+    if (mode === this.gameMode) return;
+    this.gameMode = mode;
+    if (mode === 'race') {
+      if (!this.botRig) this.rebuildBotRig();
+      this.resetCarToStart();
+      if (this.isPlaying) {
+        this.racePhase = 'countdown';
+        this.raceCountdownTimer = 2.7;
+        this.raceLastBeep = 4;
+      }
+      const tier = this.getActiveBotTier();
+      this.triggerEvent(`LUMBA VS BOT LV.${tier.level} · ${tier.name.toUpperCase()}`, 'cyan');
+    } else {
+      if (this.botRig) this.botRig.root.visible = false;
+      this.racePhase = 'idle';
+      if (!this.isPlaying) {
+        this.resetCarToStart();
+      }
+      this.triggerEvent('MOD DRIFT SOLO', 'cyan');
+    }
+  }
+
+  public setBotLevel(level: BotLevel): void {
+    this.botLevel = level;
+    this.rebuildBotRig();
+    const tier = this.getActiveBotTier();
+    if (this.gameMode === 'race') {
+      this.resetCarToStart();
+      if (this.isPlaying) {
+        this.racePhase = 'countdown';
+        this.raceCountdownTimer = 2.7;
+        this.raceLastBeep = 4;
+      }
+    }
+    this.triggerEvent(
+      `BOT LV.${tier.level} (${tier.difficultyLabel.toUpperCase()}) · ${tier.name.toUpperCase()}`,
+      'amber',
+    );
+  }
+
+  public startRace(): void {
+    if (this.replayActive) this.stopReplay();
+    this.gameMode = 'race';
+    if (!this.botRig) this.rebuildBotRig();
+    this.resetCarToStart();
+    this.isPlaying = true;
+    this.audio.unlock();
+    this.racePhase = 'countdown';
+    this.raceCountdownTimer = 2.7;
+    this.raceLastBeep = 4;
+  }
+
+  private getActiveBotTier(): BotTierSpec {
+    return BOT_TIERS.find((b) => b.level === this.botLevel) ?? BOT_TIERS[0];
+  }
+
+  private rebuildBotRig(): void {
+    const tier = this.getActiveBotTier();
+    const baseSpec = JAPANESE_CARS.find((c) => c.id === tier.carId) ?? JAPANESE_CARS[0];
+    const rivalSpec: CarSpec = {
+      ...baseSpec,
+      name: tier.carName,
+      primaryColor: tier.liveryColor,
+      secondaryColor: tier.secondaryColor,
+      rimColor: tier.rimColor,
+      accentHex: tier.accentHex,
+    };
+    if (this.botRig) {
+      this.scene.remove(this.botRig.root);
+      this.botRig.dispose();
+    }
+    this.botRig = buildJapaneseCar(rivalSpec, this.textures, this.isSoftwareGl);
+    this.botRig.root.rotation.order = 'YXZ';
+    this.botRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
+    this.botRig.exhaustFlame.visible = false;
+    this.botRig.root.visible = this.gameMode === 'race' && !this.replayActive;
+    this.scene.add(this.botRig.root);
+    this.resetBotToGrid();
   }
 
   public selectCar(carId: CarId): void {
@@ -386,6 +519,11 @@ export class DriftGameEngine {
     this.lapCount = 1;
     this.bestLapTime = null;
     this.resetCarToStart();
+    if (this.gameMode === 'race' && this.isPlaying) {
+      this.racePhase = 'countdown';
+      this.raceCountdownTimer = 2.7;
+      this.raceLastBeep = 4;
+    }
     const spec = TRACK_MAPS.find((m) => m.id === nextMapId);
     this.triggerEvent(
       spec ? `MAP: ${spec.name.toUpperCase()}` : 'MAP DITUKAR',
@@ -448,6 +586,16 @@ export class DriftGameEngine {
     const showOutside = !this.replayActive && (!this.isPlaying || this.isParked);
     this.carRig.driver.setMode(showOutside ? 'outside' : 'inside');
     this.carRig.driver.updateIdle(this.animTime, this.steerAngle);
+
+    if (this.botRig) {
+      const botVisible = this.gameMode === 'race' && !this.replayActive;
+      this.botRig.root.visible = botVisible;
+      if (botVisible) {
+        const showBotOutside = !this.isPlaying || this.racePhase === 'idle';
+        this.botRig.driver.setMode(showBotOutside ? 'outside' : 'inside');
+        this.botRig.driver.updateIdle(this.animTime + 0.7, this.botSteerAngle);
+      }
+    }
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -659,11 +807,81 @@ export class DriftGameEngine {
     this.triggerEvent('KERETA RESET', 'cyan');
   }
 
+  private resetBotToGrid(): void {
+    const startIdx = this.track.startIndex;
+    const start = this.track.samples[startIdx];
+    this.botPos.set(
+      start.point.x + start.right.x * 2.35,
+      start.point.y,
+      start.point.z + start.right.z * 2.35,
+    );
+    this.botYaw = Math.atan2(start.flatTangent.x, start.flatTangent.z);
+    this.botSpeed = 0;
+    this.botSteerAngle = 0;
+    this.botWheelSpin = 0;
+    this.botBodyRoll = 0;
+    this.botBodyPitch = 0;
+    this.botDriftSlip = 0;
+    this.botSampleIdx = startIdx;
+    this.botPrevSampleIdx = startIdx;
+    this.botLap = 1;
+    this.botReachedMid = false;
+    this.botFinished = false;
+    this.botFinishTime = null;
+    this.botRaceProgress = 0;
+    this.botTrailAccum = 0;
+
+    if (this.botRig) {
+      this.botRig.exhaustFlame.visible = false;
+      this.botRig.chassisGroup.rotation.set(0, 0, 0);
+      this.updateBotGroundOrientation(
+        start.point.y,
+        start.slopeGradX,
+        start.slopeGradZ,
+        0.016,
+        true,
+      );
+      this.botRig.root.visible = this.gameMode === 'race' && !this.replayActive;
+    }
+  }
+
+  private updateBotGroundOrientation(
+    surfaceY: number,
+    slopeGradX: number,
+    slopeGradZ: number,
+    dt: number,
+    instant = false,
+  ): void {
+    if (!this.botRig) return;
+    this.botPos.y = surfaceY;
+    _botFwd.set(Math.sin(this.botYaw), 0, Math.cos(this.botYaw));
+    _botRight.set(Math.cos(this.botYaw), 0, -Math.sin(this.botYaw));
+    const slopeFwd = _botFwd.x * slopeGradX + _botFwd.z * slopeGradZ;
+    const slopeLeft = _botRight.x * slopeGradX + _botRight.z * slopeGradZ;
+    const targetSlopePitch = -Math.atan(slopeFwd);
+    const targetSlopeRoll = Math.atan(slopeLeft);
+    if (instant) {
+      this.botSlopePitch = targetSlopePitch;
+      this.botSlopeRoll = targetSlopeRoll;
+    } else {
+      this.botSlopePitch = THREE.MathUtils.damp(this.botSlopePitch, targetSlopePitch, 18, dt);
+      this.botSlopeRoll = THREE.MathUtils.damp(this.botSlopeRoll, targetSlopeRoll, 18, dt);
+    }
+    this.botRig.root.position.copy(this.botPos);
+    this.botRig.root.rotation.order = 'YXZ';
+    this.botRig.root.rotation.set(this.botSlopePitch, this.botYaw, this.botSlopeRoll);
+  }
+
   public resetCarToStart(): void {
     if (this.replayActive) this.stopReplay();
     const startIdx = this.track.startIndex;
     const start = this.track.samples[startIdx];
-    this.pos.set(start.point.x, start.point.y, start.point.z);
+    const laneOffset = this.gameMode === 'race' ? -2.35 : 0;
+    this.pos.set(
+      start.point.x + start.right.x * laneOffset,
+      start.point.y,
+      start.point.z + start.right.z * laneOffset,
+    );
     this.vel.set(0, 0, 0);
     this.yaw = Math.atan2(start.flatTangent.x, start.flatTangent.z);
     this.angularVel = 0;
@@ -678,6 +896,17 @@ export class DriftGameEngine {
     this.reachedMidSector = false;
     this.summitReachedThisRun = false;
     this.prevSampleIdx = startIdx;
+
+    this.racePhase = 'idle';
+    this.raceCountdownTimer = 0;
+    this.raceLastBeep = 4;
+    this.raceElapsedTime = 0;
+    this.playerRaceLap = 1;
+    this.playerRaceProgress = 0;
+    this.playerRaceFinished = false;
+    this.playerFinishTime = null;
+    this.raceWinner = null;
+
     this.effects.clearSkids();
 
     this.carRig.exhaustFlame.visible = false;
@@ -689,6 +918,8 @@ export class DriftGameEngine {
       0.016,
       true,
     );
+    this.resetBotToGrid();
+
     this.previewOrbitAngle = this.yaw - 0.55;
     this.syncDriverState();
 
@@ -728,6 +959,7 @@ export class DriftGameEngine {
       this.track.fujiSnowMaterial.emissiveIntensity = 0.36;
       this.carHeadlight.intensity = 9.5;
       this.carRig.headlightMaterial.emissiveIntensity = 2.6;
+      if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = 2.6;
     } else {
       // Sakura Sunset / Crisp Anime Dusk in Hakone
       const bg = new THREE.Color(0x301d34);
@@ -745,6 +977,7 @@ export class DriftGameEngine {
       this.track.fujiSnowMaterial.emissiveIntensity = 0.18;
       this.carHeadlight.intensity = 3.6;
       this.carRig.headlightMaterial.emissiveIntensity = 1.4;
+      if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = 1.4;
     }
   }
 
@@ -800,8 +1033,28 @@ export class DriftGameEngine {
           steerAnalog: 0,
         };
 
+    const isCountingDown =
+      this.isPlaying && this.gameMode === 'race' && this.racePhase === 'countdown';
+    if (isCountingDown) {
+      this.raceCountdownTimer = Math.max(0, this.raceCountdownTimer - dt);
+      const countInt = Math.ceil(this.raceCountdownTimer);
+      if (countInt >= 1 && countInt < this.raceLastBeep) {
+        this.raceLastBeep = countInt;
+        this.audio.playRaceTone(false);
+      }
+      if (this.raceCountdownTimer <= 0) {
+        this.racePhase = 'racing';
+        this.audio.playRaceTone(true);
+        const tier = this.getActiveBotTier();
+        this.triggerEvent(`MULA!! VS ${tier.name.toUpperCase()}`, 'cyan');
+      }
+    }
+
     if (this.isPlaying) {
       this.currentLapTime += dt;
+      if (this.gameMode === 'race' && this.racePhase === 'racing') {
+        this.raceElapsedTime += dt;
+      }
     }
 
     // Forward & local left (+X) unit vectors
@@ -929,8 +1182,8 @@ export class DriftGameEngine {
     // Reduce lateral slip according to lateral grip
     vLateral = THREE.MathUtils.damp(vLateral, 0, lateralGrip, dt);
 
-    // Parking Brake Lock (when stopped & Handbrake Park active)
-    if (this.isParked) {
+    // Parking Brake Lock OR Start-Line Countdown Lock
+    if (this.isParked || isCountingDown) {
       this.vel.set(0, 0, 0);
       this.angularVel = 0;
       vForward = 0;
@@ -939,14 +1192,16 @@ export class DriftGameEngine {
       speedKmh = 0;
       accelForce = 0;
 
-      if (inputs.throttle) {
-        this.parkThrottleHintTimer += dt;
-        if (this.parkThrottleHintTimer > 0.55) {
-          this.parkThrottleHintTimer = -2.0;
-          this.triggerEvent('HANDBRAKE PARK AKTIF · TEKAN P UNTUK LEPAS', 'amber');
+      if (this.isParked) {
+        if (inputs.throttle) {
+          this.parkThrottleHintTimer += dt;
+          if (this.parkThrottleHintTimer > 0.55) {
+            this.parkThrottleHintTimer = -2.0;
+            this.triggerEvent('HANDBRAKE PARK AKTIF · TEKAN P UNTUK LEPAS', 'amber');
+          }
+        } else {
+          this.parkThrottleHintTimer = 0;
         }
-      } else {
-        this.parkThrottleHintTimer = 0;
       }
     } else {
       // Subtle slope gravity drag when climbing / acceleration when descending
@@ -960,6 +1215,33 @@ export class DriftGameEngine {
         _vFwd.z * vForward + _vRight.z * vLateral,
       );
       this.pos.addScaledVector(this.vel, dt);
+
+      // Soft Car-to-Car fender bump collision against Bot car during Race
+      if (this.gameMode === 'race' && this.racePhase === 'racing') {
+        const dx = this.pos.x - this.botPos.x;
+        const dz = this.pos.z - this.botPos.z;
+        const distSq = dx * dx + dz * dz;
+        const minSep = 2.65;
+        if (distSq > 0.0001 && distSq < minSep * minSep) {
+          const dist = Math.sqrt(distSq);
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const overlap = minSep - dist;
+          this.pos.x += nx * overlap * 0.65;
+          this.pos.z += nz * overlap * 0.65;
+          this.botPos.x -= nx * overlap * 0.35;
+          this.botPos.z -= nz * overlap * 0.35;
+
+          const relVn = this.vel.x * nx + this.vel.z * nz;
+          if (relVn < 0) {
+            this.vel.x -= nx * relVn * 1.1;
+            this.vel.z -= nz * relVn * 1.1;
+            if (Math.abs(relVn) > 3.5) {
+              this.audio.playImpact();
+            }
+          }
+        }
+      }
     }
 
     // Track boundary, open mountain end barriers & guardrail collision
@@ -1023,13 +1305,24 @@ export class DriftGameEngine {
         if (this.currentLapTime > 8) {
           if (this.bestLapTime === null || this.currentLapTime < this.bestLapTime) {
             this.bestLapTime = this.currentLapTime;
-            this.triggerEvent('REKOD PUSINGAN BAHARU!', 'cyan');
-          } else {
+            if (this.gameMode !== 'race') {
+              this.triggerEvent('REKOD PUSINGAN BAHARU!', 'cyan');
+            }
+          } else if (this.gameMode !== 'race') {
             this.triggerEvent(`PUSINGAN ${this.lapCount} SELESAI`, 'cyan');
           }
           this.lapCount++;
           this.currentLapTime = 0;
           this.reachedMidSector = false;
+
+          if (this.gameMode === 'race' && this.racePhase === 'racing' && !this.playerRaceFinished) {
+            if (this.playerRaceLap < 2) {
+              this.playerRaceLap = 2;
+              this.triggerEvent('PUSINGAN TERAKHIR (2/2)!', 'cyan');
+            } else {
+              this.finishPlayerRace();
+            }
+          }
         }
       }
     } else {
@@ -1038,8 +1331,10 @@ export class DriftGameEngine {
         if (this.currentLapTime > 8) {
           if (this.bestLapTime === null || this.currentLapTime < this.bestLapTime) {
             this.bestLapTime = this.currentLapTime;
-            this.triggerEvent('REKOD PENDAKIAN PUNCAK! +1,500', 'cyan');
-          } else {
+            if (this.gameMode !== 'race') {
+              this.triggerEvent('REKOD PENDAKIAN PUNCAK! +1,500', 'cyan');
+            }
+          } else if (this.gameMode !== 'race') {
             this.triggerEvent('PUNCAK DICAPAI! +1,500', 'cyan');
           }
           this.totalScore += 1500;
@@ -1052,6 +1347,10 @@ export class DriftGameEngine {
             }
           }
           this.lapCount++;
+
+          if (this.gameMode === 'race' && this.racePhase === 'racing' && !this.playerRaceFinished) {
+            this.finishPlayerRace();
+          }
         }
       } else if (this.summitReachedThisRun && idx <= this.track.startIndex + 10) {
         // Player drove back down to start plaza -> begin next timed uphill run
@@ -1062,6 +1361,12 @@ export class DriftGameEngine {
       }
     }
     this.prevSampleIdx = idx;
+    this.playerRaceProgress = this.computeRaceProgress(
+      idx,
+      this.playerRaceLap,
+      this.reachedMidSector,
+      this.playerRaceFinished,
+    );
 
     // Active Drift Scoring & Clipping Zones
     const isDrifting =
@@ -1240,11 +1545,11 @@ export class DriftGameEngine {
     const ratio = THREE.MathUtils.clamp(speed / this.carSpec.maxSpeed, 0, 1);
     let gear = '1';
     let rpmRatio = 0.18;
-    if (this.isParked) {
-      gear = 'P';
+    if (this.isParked || isCountingDown) {
+      gear = this.isParked ? 'P' : 'N';
       this.parkedRevRpm = THREE.MathUtils.damp(
         this.parkedRevRpm,
-        inputs.throttle ? 0.84 : 0.16,
+        inputs.throttle ? 0.88 : 0.18,
         inputs.throttle ? 8 : 5,
         dt,
       );
@@ -1705,6 +2010,7 @@ export class DriftGameEngine {
       ? this.stepReplay(dt)
       : (() => {
           const p = this.stepPhysics(dt);
+          this.stepBotAi(dt);
           this.updateCamera(dt, p.speedKmh);
           return p;
         })();
@@ -1724,6 +2030,25 @@ export class DriftGameEngine {
       this.hudEmitTimer = 0;
       const bestPoints = this.replayRecorder.peekBestPoints();
       const recentDur = this.replayRecorder.getRecentDuration();
+      const activeTier = this.getActiveBotTier();
+      const totalLapsRequired = this.track.isClosed ? 2 : 1;
+      const raceDistTotal = this.track.isClosed
+        ? this.track.totalLength * 2
+        : this.track.totalLength *
+          ((this.track.finishIndex - this.track.startIndex) /
+            Math.max(1, this.track.samples.length));
+      const gapMeters = Math.round(
+        (this.playerRaceProgress - this.botRaceProgress) * raceDistTotal,
+      );
+      const playerPosition: 1 | 2 =
+        this.raceWinner === 'player'
+          ? 1
+          : this.raceWinner === 'bot'
+            ? 2
+            : this.playerRaceProgress >= this.botRaceProgress
+              ? 1
+              : 2;
+
       this.onTelemetry({
         speedKmh: phys.speedKmh,
         rpmRatio: phys.rpmRatio,
@@ -1767,6 +2092,29 @@ export class DriftGameEngine {
           replayBrake: _replaySample.brake,
           replayHandbrake: _replaySample.handbrake,
         },
+        race: {
+          mode: this.gameMode,
+          botLevel: this.botLevel,
+          botName: activeTier.name,
+          botTitle: activeTier.title,
+          botCarName: activeTier.carName,
+          botAccentHex: activeTier.accentHex,
+          difficultyLabel: activeTier.difficultyLabel,
+          phase: this.racePhase,
+          countdownSec: Math.ceil(this.raceCountdownTimer),
+          playerPosition,
+          gapMeters,
+          playerRaceProgress: this.playerRaceProgress,
+          botRaceProgress: this.botRaceProgress,
+          totalLapsRequired,
+          playerLap: this.playerRaceLap,
+          botLap: this.botLap,
+          winner: this.raceWinner,
+          raceElapsedTime: this.raceElapsedTime,
+          playerFinishTime: this.playerFinishTime,
+          botFinishTime: this.botFinishTime,
+          highestBotBeaten: this.highestBotBeaten,
+        },
       });
     }
 
@@ -1776,6 +2124,283 @@ export class DriftGameEngine {
       this.frameId = requestAnimationFrame(this.tick);
     }
   };
+
+  private computeRaceProgress(
+    sampleIdx: number,
+    lap: number,
+    reachedMid: boolean,
+    finished: boolean,
+  ): number {
+    if (finished) return 1;
+    const total = this.track.samples.length;
+    if (this.track.isClosed) {
+      let rel = (sampleIdx - this.track.startIndex + total) % total;
+      if (!reachedMid && rel > total * 0.78) {
+        rel = 0;
+      }
+      const lapFrac = rel / total;
+      return THREE.MathUtils.clamp((lap - 1 + lapFrac) / 2, 0, 0.999);
+    }
+    const span = Math.max(1, this.track.finishIndex - this.track.startIndex);
+    return THREE.MathUtils.clamp((sampleIdx - this.track.startIndex) / span, 0, 0.999);
+  }
+
+  private finishPlayerRace(): void {
+    this.playerRaceFinished = true;
+    this.playerFinishTime = this.raceElapsedTime;
+    this.playerRaceProgress = 1;
+    if (!this.raceWinner) {
+      this.raceWinner = 'player';
+      const bonus = 1000 * this.botLevel;
+      this.totalScore += bonus;
+      if (this.totalScore > this.bestScore) {
+        this.bestScore = this.totalScore;
+        try {
+          localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+        } catch {
+          // ignore storage error
+        }
+      }
+      if (this.botLevel > this.highestBotBeaten) {
+        this.highestBotBeaten = this.botLevel;
+        try {
+          localStorage.setItem(HIGHEST_BOT_KEY, String(this.highestBotBeaten));
+        } catch {
+          // ignore storage error
+        }
+      }
+      this.triggerEvent(`MENANG VS BOT LV.${this.botLevel}! +${bonus.toLocaleString()}`, 'amber');
+    } else {
+      this.triggerEvent(`TAMAT TEMPAT KE-2 VS BOT LV.${this.botLevel}`, 'red');
+    }
+    this.racePhase = 'finished';
+  }
+
+  private stepBotAi(dt: number): void {
+    if (!this.botRig || this.gameMode !== 'race') return;
+
+    if (!this.isPlaying || this.racePhase === 'idle' || this.racePhase === 'countdown') {
+      this.botRig.brakeLightMaterial.emissiveIntensity =
+        this.racePhase === 'countdown' ? 2.6 : 1.2;
+      this.botRig.exhaustFlame.visible = false;
+      return;
+    }
+
+    const tier = this.getActiveBotTier();
+    const baseSpec = JAPANESE_CARS.find((c) => c.id === tier.carId) ?? JAPANESE_CARS[0];
+    const samples = this.track.samples;
+    const totalSamples = samples.length;
+
+    const getSampleAt = (idx: number) => {
+      if (this.track.isClosed) {
+        const wrapped = ((idx % totalSamples) + totalSamples) % totalSamples;
+        return samples[wrapped];
+      }
+      return samples[THREE.MathUtils.clamp(idx, 0, totalSamples - 1)];
+    };
+
+    // Measure upcoming curvature across lookahead window
+    const curSample = getSampleAt(this.botSampleIdx);
+    let maxTurn = 0;
+    let signedTurn = 0;
+    for (const step of [8, 14, 22, 28]) {
+      const ahead = getSampleAt(this.botSampleIdx + step);
+      const crossY =
+        curSample.flatTangent.x * ahead.flatTangent.z -
+        curSample.flatTangent.z * ahead.flatTangent.x;
+      const dot = THREE.MathUtils.clamp(
+        curSample.flatTangent.x * ahead.flatTangent.x +
+          curSample.flatTangent.z * ahead.flatTangent.z,
+        -1,
+        1,
+      );
+      const ang = Math.acos(dot);
+      if (ang > maxTurn) {
+        maxTurn = ang;
+        signedTurn = Math.sign(crossY);
+      }
+    }
+
+    // Difficulty-scaled straight speed, corner grip speed, and adaptive race pressure
+    let targetSpeed = baseSpec.maxSpeed * tier.targetSpeedRatio;
+    if (maxTurn > 0.14) {
+      const cornerCap =
+        (16 + 34 * tier.cornerGripFactor) / Math.max(0.32, maxTurn * 1.95);
+      targetSpeed = Math.min(targetSpeed, cornerCap);
+    }
+
+    if (this.botFinished) {
+      targetSpeed = Math.min(targetSpeed, 14);
+    } else {
+      const progressGap = this.playerRaceProgress - this.botRaceProgress;
+      if (progressGap > 0.025) {
+        const boost = Math.min(0.18, progressGap * 1.8) * (0.35 + tier.rubberbandBoost * 4.5);
+        targetSpeed *= 1 + boost;
+      } else if (progressGap < -0.09 && tier.level <= 3) {
+        // Friendly breathing room on lower difficulties if bot gets way ahead
+        targetSpeed *= 0.91;
+      }
+    }
+
+    const prevSpeed = this.botSpeed;
+    const accelRate = this.botSpeed < targetSpeed ? baseSpec.accel * (0.85 + tier.level * 0.08) : 30;
+    this.botSpeed = THREE.MathUtils.damp(this.botSpeed, targetSpeed, accelRate * 0.14, dt);
+    const isBraking = this.botSpeed < prevSpeed - 0.18;
+
+    // Optimal inside apex offset + car-to-car overtake avoidance
+    let targetLateral = -signedTurn * 3.8 * tier.apexPrecision;
+    const dxP = this.pos.x - this.botPos.x;
+    const dzP = this.pos.z - this.botPos.z;
+    const distToPlayer = Math.hypot(dxP, dzP);
+    if (distToPlayer < 15) {
+      const fwdDot = dxP * Math.sin(this.botYaw) + dzP * Math.cos(this.botYaw);
+      if (fwdDot > -1) {
+        const playerClosest = this.track.getClosestSample(this.pos);
+        targetLateral = playerClosest.lateralOffset >= 0 ? -3.4 : 3.4;
+      }
+    }
+    targetLateral = THREE.MathUtils.clamp(targetLateral, -5.5, 5.5);
+
+    const lookOffset = Math.round(7 + this.botSpeed * 0.24);
+    const aimSample = getSampleAt(this.botSampleIdx + lookOffset);
+    const aimX = aimSample.point.x + aimSample.right.x * targetLateral;
+    const aimZ = aimSample.point.z + aimSample.right.z * targetLateral;
+    const desiredYaw = Math.atan2(aimX - this.botPos.x, aimZ - this.botPos.z);
+
+    let yawDiff = desiredYaw - this.botYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+
+    const turnRate = 3.2 + tier.apexPrecision * 2.4;
+    const yawStep = THREE.MathUtils.clamp(yawDiff * turnRate, -3.4, 3.4);
+    this.botYaw += yawStep * dt;
+
+    // Visual drift slide angle when sweeping high-speed corners
+    const isCornerSliding = maxTurn > 0.2 && this.botSpeed > 13;
+    const targetDriftSlip = isCornerSliding
+      ? THREE.MathUtils.clamp(yawStep * 0.24 * tier.driftAggression, -0.58, 0.58)
+      : 0;
+    this.botDriftSlip = THREE.MathUtils.damp(this.botDriftSlip, targetDriftSlip, 7, dt);
+
+    const renderYaw = this.botYaw + this.botDriftSlip;
+    this.botPos.x += Math.sin(this.botYaw) * this.botSpeed * dt;
+    this.botPos.z += Math.cos(this.botYaw) * this.botSpeed * dt;
+
+    const closest = this.track.getClosestSample(this.botPos);
+    const maxLat = GUARDRAIL_HALF_WIDTH - 1.35;
+    if (Math.abs(closest.lateralOffset) > maxLat) {
+      const sign = Math.sign(closest.lateralOffset);
+      const excess = Math.abs(closest.lateralOffset) - maxLat;
+      this.botPos.x -= closest.sample.right.x * sign * excess;
+      this.botPos.z -= closest.sample.right.z * sign * excess;
+    }
+
+    if (!this.track.isClosed && closest.index >= totalSamples - 5) {
+      this.botSpeed = Math.min(this.botSpeed, 4);
+    }
+
+    this.botSampleIdx = closest.index;
+
+    // Update Bot ground slope, roll, wheels & counter-steer visuals
+    const savedYaw = this.botYaw;
+    this.botYaw = renderYaw;
+    this.updateBotGroundOrientation(
+      closest.surfaceY,
+      closest.slopeGradX,
+      closest.slopeGradZ,
+      dt,
+    );
+    this.botYaw = savedYaw;
+
+    const targetRoll = THREE.MathUtils.clamp(-yawStep * 0.025, -0.075, 0.075);
+    const targetPitch = THREE.MathUtils.clamp((prevSpeed - this.botSpeed) * 0.04, -0.045, 0.045);
+    this.botBodyRoll = THREE.MathUtils.damp(this.botBodyRoll, targetRoll, 9, dt);
+    this.botBodyPitch = THREE.MathUtils.damp(this.botBodyPitch, targetPitch, 9, dt);
+    this.botRig.chassisGroup.rotation.z = this.botBodyRoll;
+    this.botRig.chassisGroup.rotation.x = this.botBodyPitch;
+
+    const targetSteer = isCornerSliding
+      ? -this.botDriftSlip * 0.85
+      : THREE.MathUtils.clamp(yawDiff * 0.7, -0.45, 0.45);
+    this.botSteerAngle = THREE.MathUtils.damp(this.botSteerAngle, targetSteer, 10, dt);
+    for (const pivot of this.botRig.frontWheelSteerPivots) {
+      pivot.rotation.y = this.botSteerAngle;
+    }
+
+    this.botWheelSpin += (this.botSpeed / 0.33) * dt;
+    for (const wheel of this.botRig.wheelSpinMeshes) {
+      wheel.rotation.x = this.botWheelSpin;
+    }
+
+    this.botRig.brakeLightMaterial.emissiveIntensity = isBraking ? 3.8 : 1.3;
+    this.botRig.exhaustFlame.visible =
+      !this.botFinished && this.botSpeed > 24 && Math.random() < 0.03 * tier.level;
+
+    // Bot tire smoke & skid marks when drifting corners
+    const botSlipMag = Math.abs(this.botDriftSlip);
+    if (botSlipMag > 0.15 && this.botSpeed > 11) {
+      this.botTrailAccum += this.botSpeed * dt;
+      if (this.botTrailAccum > (this.settings.graphicsQuality === 'low' ? 1.1 : 0.65)) {
+        this.botTrailAccum = 0;
+        _botFwd.set(Math.sin(renderYaw), 0, Math.cos(renderYaw));
+        _botRight.set(Math.cos(renderYaw), 0, -Math.sin(renderYaw));
+        const spawnSmoke = this.settings.graphicsQuality !== 'low';
+        for (const side of [-0.76, 0.76]) {
+          _botTrailPos.set(
+            this.botPos.x - _botFwd.x * 1.25 + _botRight.x * side,
+            this.botPos.y,
+            this.botPos.z - _botFwd.z * 1.25 + _botRight.z * side,
+          );
+          this.effects.spawnDriftTrail(
+            _botTrailPos.x,
+            this.botPos.y,
+            _botTrailPos.z,
+            this.botYaw,
+            this.botSlopePitch,
+            Math.min(0.9, botSlipMag * 1.7),
+            spawnSmoke,
+          );
+        }
+      }
+    }
+
+    // Track Bot lap & finish state
+    const idx = closest.index;
+    if (idx > totalSamples * 0.4 && idx < totalSamples * 0.7) {
+      this.botReachedMid = true;
+    }
+    if (this.track.isClosed) {
+      if (this.botPrevSampleIdx > totalSamples - 35 && idx < 35 && this.botReachedMid) {
+        this.botReachedMid = false;
+        if (this.botLap < 2) {
+          this.botLap = 2;
+        } else if (!this.botFinished) {
+          this.botFinished = true;
+          this.botFinishTime = this.raceElapsedTime;
+          this.botRaceProgress = 1;
+          if (!this.raceWinner) {
+            this.raceWinner = 'bot';
+            this.triggerEvent(`${tier.name.toUpperCase()} MENANG! TERUSKAN KEJAR!`, 'red');
+          }
+        }
+      }
+    } else if (idx >= this.track.finishIndex && this.botReachedMid && !this.botFinished) {
+      this.botFinished = true;
+      this.botFinishTime = this.raceElapsedTime;
+      this.botRaceProgress = 1;
+      if (!this.raceWinner) {
+        this.raceWinner = 'bot';
+        this.triggerEvent(`${tier.name.toUpperCase()} SAMPAI PUNCAK DAHULU!`, 'red');
+      }
+    }
+    this.botPrevSampleIdx = idx;
+    this.botRaceProgress = this.computeRaceProgress(
+      idx,
+      this.botLap,
+      this.botReachedMid,
+      this.botFinished,
+    );
+  }
 
   private clearAllInputs = (): void => {
     this.keysDown.clear();
@@ -1853,6 +2478,7 @@ export class DriftGameEngine {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.carRig.dispose();
+    this.botRig?.dispose();
     this.track.dispose();
     this.effects.dispose();
     this.textures.dispose();

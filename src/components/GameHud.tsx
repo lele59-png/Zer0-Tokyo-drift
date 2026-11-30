@@ -19,6 +19,8 @@ import {
   SlidersHorizontal,
   Smartphone,
   Sun,
+  Swords,
+  Trophy,
   Volume2,
   VolumeX,
   X,
@@ -26,10 +28,13 @@ import {
 } from 'lucide-react';
 import {
   AtmosphereMode,
+  BOT_TIERS,
+  BotLevel,
   CameraMode,
   CarId,
   ControlInputs,
   FpsLimit,
+  GameMode,
   GameSettings,
   GraphicsQuality,
   HudTelemetry,
@@ -43,9 +48,12 @@ import {
   TrackMapId,
 } from '../types/game';
 import { SteeringWheelControl } from './SteeringWheelControl';
+import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
 interface GameHudProps {
   isPlaying: boolean;
+  gameMode: GameMode;
+  botLevel: BotLevel;
   selectedMap: TrackMapId;
   selectedCar: CarId;
   cameraMode: CameraMode;
@@ -56,12 +64,17 @@ interface GameHudProps {
   editingLayout: boolean;
   showTouchControls: boolean;
   isFullscreen: boolean;
+  isLandscapeRotated: boolean;
   showPortraitPrompt: boolean;
   contextLost: boolean;
   settings: GameSettings;
   touchLayout: TouchLayoutMap;
   telemetry: HudTelemetry;
   onStartGame: () => void;
+  onSelectGameMode: (mode: GameMode) => void;
+  onSelectBotLevel: (level: BotLevel) => void;
+  onRestartRace: () => void;
+  onChallengeNextBot: () => void;
   onSelectMap: (mapId: TrackMapId) => void;
   onSelectCar: (id: CarId) => void;
   onSelectCamera: (mode: CameraMode) => void;
@@ -122,6 +135,8 @@ function formatLapTime(seconds: number): string {
 
 export const GameHud: React.FC<GameHudProps> = ({
   isPlaying,
+  gameMode,
+  botLevel,
   selectedMap,
   selectedCar,
   cameraMode,
@@ -132,12 +147,17 @@ export const GameHud: React.FC<GameHudProps> = ({
   editingLayout,
   showTouchControls,
   isFullscreen,
+  isLandscapeRotated,
   showPortraitPrompt,
   contextLost,
   settings,
   touchLayout,
   telemetry,
   onStartGame,
+  onSelectGameMode,
+  onSelectBotLevel,
+  onRestartRace,
+  onChallengeNextBot,
   onSelectMap,
   onSelectCar,
   onSelectCamera,
@@ -247,8 +267,14 @@ export const GameHud: React.FC<GameHudProps> = ({
   ) => {
     const drag = dragStateRef.current;
     if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
-    const xPct = Math.min(95, Math.max(5, (e.clientX / window.innerWidth) * 100));
-    const yPct = Math.min(94, Math.max(15, (e.clientY / window.innerHeight) * 100));
+    const rawX = isLandscapeRotated
+      ? (e.clientY / window.innerHeight) * 100
+      : (e.clientX / window.innerWidth) * 100;
+    const rawY = isLandscapeRotated
+      ? ((window.innerWidth - e.clientX) / window.innerWidth) * 100
+      : (e.clientY / window.innerHeight) * 100;
+    const xPct = Math.min(95, Math.max(5, rawX));
+    const yPct = Math.min(94, Math.max(15, rawY));
     onUpdateTouchLayout({
       ...touchLayout,
       [id]: {
@@ -306,6 +332,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       }}
       className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between"
     >
+      <OfflineIndicator />
       {/* Anime Radial Manga Speed-Lines Overlay at high speed or active drift */}
       {speedLinesOpacity > 0.01 && (
         <svg
@@ -445,7 +472,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }`}
               >
                 {btnId === 'steering' ? (
-                  <SteeringWheelControl disabled onSteerChange={() => {}} />
+                  <SteeringWheelControl
+                    disabled
+                    isLandscapeRotated={isLandscapeRotated}
+                    onSteerChange={() => {}}
+                  />
                 ) : (
                   meta.label
                 )}
@@ -668,8 +699,55 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          {/* Top-Center: Live Drift Points / Event Notification */}
+          {/* Top-Center: Live Race Standings Bar + Drift Points / Event Notification */}
           <div className="flex flex-col items-center gap-2">
+            {isPlaying && gameMode === 'race' && (
+              <div className="pointer-events-auto flex flex-col gap-1.5 rounded-xl border-2 border-amber-400/45 bg-[#080d18]/94 px-3.5 py-2 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+                <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs">
+                  <span
+                    className={`rounded px-2 py-0.5 font-display font-black tracking-wide ${
+                      telemetry.race.playerPosition === 1
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-rose-500 text-white'
+                    }`}
+                  >
+                    POS {telemetry.race.playerPosition}/2
+                  </span>
+                  <span className="font-mono-tabular font-bold text-slate-100">
+                    {telemetry.race.gapMeters >= 0
+                      ? `+${telemetry.race.gapMeters}m`
+                      : `${telemetry.race.gapMeters}m`}
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="font-semibold text-amber-300">
+                    vs {telemetry.race.botName} (Lv.{telemetry.race.botLevel} · {telemetry.race.difficultyLabel})
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="font-mono-tabular text-sky-300">
+                    {selectedMap === 'mountain'
+                      ? `${Math.round(telemetry.race.playerRaceProgress * 100)}% Puncak`
+                      : `Pusingan ${telemetry.race.playerLap}/${telemetry.race.totalLapsRequired}`}
+                  </span>
+                </div>
+                <div className="relative h-2 w-56 sm:w-64 rounded-full bg-slate-800">
+                  <div
+                    className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-amber-400"
+                    style={{
+                      left: `${Math.min(100, Math.max(0, telemetry.race.botRaceProgress * 100))}%`,
+                    }}
+                    title={telemetry.race.botName}
+                  />
+                  <div
+                    className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-sky-400"
+                    style={{
+                      left: `${Math.min(100, Math.max(0, telemetry.race.playerRaceProgress * 100))}%`,
+                    }}
+                    title="Anda"
+                  />
+                </div>
+              </div>
+            )}
+
             {telemetry.activeDriftPoints > 0 && (
               <div className="rounded-xl border-2 border-amber-400/70 bg-[#080d18]/94 px-4 py-2 text-center shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
                 <div className="flex items-baseline justify-center gap-2.5">
@@ -787,51 +865,219 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
+      {/* Race Start Countdown Overlay */}
+      {isPlaying &&
+        !editingLayout &&
+        !isReplay &&
+        gameMode === 'race' &&
+        telemetry.race.phase === 'countdown' && (
+          <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
+            <div className="rounded-2xl border-2 border-amber-400/70 bg-[#080d18]/92 px-8 py-4 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
+              <div className="font-display text-xs font-bold tracking-widest text-amber-300 uppercase">
+                Lumba vs {telemetry.race.botName} (Lv.{telemetry.race.botLevel} · {telemetry.race.difficultyLabel})
+              </div>
+              <div className="mt-1 font-display text-6xl font-black text-white">
+                {Math.max(1, telemetry.race.countdownSec)}
+              </div>
+              <div className="mt-1 text-[11px] text-slate-300">
+                Tekan GAS untuk bersedia berlepas!
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Race Finish Result Card */}
+      {isPlaying &&
+        !editingLayout &&
+        !isReplay &&
+        gameMode === 'race' &&
+        telemetry.race.phase === 'finished' && (
+          <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center p-4">
+            <div className="pointer-events-auto flex w-[min(460px,92vw)] flex-col items-center gap-3 rounded-2xl border-2 border-amber-400/60 bg-[#080d18]/96 px-6 py-5 text-center shadow-[6px_6px_0_rgba(2,6,23,0.95)]">
+              <div className="flex items-center gap-2">
+                <Trophy
+                  className={`h-6 w-6 ${
+                    telemetry.race.winner === 'player' ? 'text-amber-400' : 'text-rose-400'
+                  }`}
+                />
+                <h2
+                  className={`font-display text-2xl font-black tracking-wide ${
+                    telemetry.race.winner === 'player' ? 'text-amber-300' : 'text-rose-300'
+                  }`}
+                >
+                  {telemetry.race.winner === 'player' ? 'ANDA MENANG!!' : 'BOT MENANG!'}
+                </h2>
+              </div>
+
+              <p className="text-xs text-slate-300">
+                Lawan: <strong className="text-white">{telemetry.race.botName}</strong> ·{' '}
+                {telemetry.race.botTitle} (Lv.{telemetry.race.botLevel} · {telemetry.race.difficultyLabel})
+              </p>
+
+              <div className="grid w-full grid-cols-2 gap-2 rounded-xl border border-white/10 bg-slate-900/90 p-3 text-xs">
+                <div>
+                  <div className="text-slate-400">Masa Anda</div>
+                  <div className="mt-0.5 font-mono-tabular text-base font-bold text-sky-300">
+                    {telemetry.race.playerFinishTime !== null
+                      ? formatLapTime(telemetry.race.playerFinishTime)
+                      : '--:--.-'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400">Masa Bot</div>
+                  <div className="mt-0.5 font-mono-tabular text-base font-bold text-amber-300">
+                    {telemetry.race.botFinishTime !== null
+                      ? formatLapTime(telemetry.race.botFinishTime)
+                      : 'Masih berlumba'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {telemetry.race.winner === 'player' && botLevel < 5 && (
+                  <button
+                    type="button"
+                    onClick={onChallengeNextBot}
+                    className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-4 py-2 font-display text-xs font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
+                  >
+                    <Swords className="h-3.5 w-3.5" />
+                    <span>Cabar Bot Lv.{botLevel + 1}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onRestartRace}
+                  className="flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 font-display text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Lumba Semula</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode('solo')}
+                  className="rounded-lg border border-white/15 bg-slate-900 px-3.5 py-2 font-display text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                >
+                  Tukar ke Solo
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
       {/* Center Start Prompt Banner */}
       {!isPlaying && !editingLayout && !isReplay && (
         <div className="pointer-events-none relative z-20 flex flex-col items-center justify-end pb-2">
-          <div className="pointer-events-auto flex flex-col items-center gap-2.5 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-5 py-3.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
-            {/* Two-Map Selector directly visible on Start Card */}
-            <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg bg-slate-900/90 p-1">
-              {TRACK_MAPS.map((m) => {
-                const active = m.id === selectedMap;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => onSelectMap(m.id)}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    {m.id === 'mountain' ? (
-                      <Mountain className="h-3.5 w-3.5" />
-                    ) : (
-                      <Route className="h-3.5 w-3.5" />
-                    )}
-                    <span>{m.shortLabel}</span>
-                  </button>
-                );
-              })}
+          <div className="pointer-events-auto flex max-w-[min(640px,95vw)] flex-col items-center gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-4 py-3 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
+            {/* Mode + Map Selector Row */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode('solo')}
+                  className={`rounded-md px-3 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                    gameMode === 'solo'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  Drift Solo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode('race')}
+                  className={`flex items-center gap-1 rounded-md px-3 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                    gameMode === 'race'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Swords className="h-3.5 w-3.5" />
+                  <span>Lumba vs Bot</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+                {TRACK_MAPS.map((m) => {
+                  const active = m.id === selectedMap;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onSelectMap(m.id)}
+                      className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {m.id === 'mountain' ? (
+                        <Mountain className="h-3.5 w-3.5" />
+                      ) : (
+                        <Route className="h-3.5 w-3.5" />
+                      )}
+                      <span>{m.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <p className="text-xs font-medium text-slate-300">
-              {activeMap.description} · {activeMap.jpName}
-            </p>
+
+            {/* Bot Level Difficulty Picker (Lv 1 to Lv 5 Boss) when Race mode active */}
+            {gameMode === 'race' ? (
+              <div className="flex w-full flex-col items-center gap-1.5 rounded-lg border border-amber-400/25 bg-slate-900/80 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-center gap-1">
+                  {BOT_TIERS.map((tier) => {
+                    const active = tier.level === botLevel;
+                    const beaten = telemetry.race.highestBotBeaten >= tier.level;
+                    return (
+                      <button
+                        key={tier.level}
+                        type="button"
+                        onClick={() => onSelectBotLevel(tier.level)}
+                        className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-[11px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'border border-white/10 bg-slate-950/70 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>Lv.{tier.level}</span>
+                        <span className="opacity-80">· {tier.difficultyLabel}</span>
+                        {beaten && <Check className="h-3 w-3 text-emerald-500" />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Lawan:{' '}
+                  <strong className="text-amber-300">
+                    {telemetry.race.botName} ({telemetry.race.botTitle})
+                  </strong>{' '}
+                  · {telemetry.race.botCarName} ·{' '}
+                  {(BOT_TIERS.find((b) => b.level === botLevel) ?? BOT_TIERS[0]).description}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs font-medium text-slate-300">
+                {activeMap.description} · {activeMap.jpName}
+              </p>
+            )}
+
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={onStartGame}
                 className="rounded-lg bg-red-600 px-6 py-2 font-display text-sm font-bold tracking-wide text-white transition-colors hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Mula Memandu
+                {gameMode === 'race'
+                  ? `Mula Lumba vs Bot Lv.${botLevel}`
+                  : 'Mula Memandu'}
               </button>
               <button
                 type="button"
                 onClick={onToggleFullscreen}
                 className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-900 px-4 py-2 font-display text-xs font-semibold text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
               >
+                <span className="sr-only">{isFullscreen ? 'Keluar Skrin Penuh' : 'Skrin Penuh'}</span>
                 {isFullscreen ? (
                   <>
                     <Minimize2 className="h-3.5 w-3.5" />
@@ -844,6 +1090,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </>
                 )}
               </button>
+              <PWAInstallButton />
               {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
                 <button
                   type="button"
@@ -878,6 +1125,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             className="pointer-events-auto fixed"
           >
             <SteeringWheelControl
+              isLandscapeRotated={isLandscapeRotated}
               onSteerChange={(analog) =>
                 onTouchInput({
                   steerAnalog: analog,
@@ -1388,7 +1636,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
                     </div>
 
-                    <div className="border-t border-white/10 pt-2.5">
+                    <div className="border-t border-white/10 pt-2.5 flex flex-col gap-2">
                       <button
                         type="button"
                         onClick={onToggleFullscreen}
@@ -1406,6 +1654,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                           </>
                         )}
                       </button>
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
+                        <span>Mod Landskap: Sentiasa Aktif</span>
+                        <PWAInstallButton />
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1432,7 +1684,38 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
 
             {/* Main Dock Bar */}
-            <div className="flex max-w-[min(1140px,96vw)] flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2.5 py-2">
+            <div className="flex max-w-[min(1180px,97vw)] flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2.5 py-2">
+              {/* Mode & Bot Difficulty Switcher */}
+              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode(gameMode === 'race' ? 'solo' : 'race')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    gameMode === 'race'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                  }`}
+                  title="Tukar antara Drift Solo & Lumba vs Bot"
+                >
+                  <Swords className="h-3.5 w-3.5" />
+                  <span>{gameMode === 'race' ? `Bot Lv.${botLevel}` : 'Solo'}</span>
+                </button>
+                {gameMode === 'race' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectBotLevel(((botLevel % 5) + 1) as BotLevel)
+                    }
+                    className="rounded-md border border-amber-400/40 bg-slate-950/80 px-2 py-1 text-[11px] font-bold text-amber-300 hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                    title="Tukar Tahap Kesukaran Bot (Lv.1 - Lv.5)"
+                  >
+                    {telemetry.race.difficultyLabel} ↻
+                  </button>
+                )}
+              </div>
+
+              <div className="hidden h-5 w-px bg-white/10 sm:block" />
+
               {/* Two-Map Selection Segmented Buttons */}
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 {TRACK_MAPS.map((m) => {

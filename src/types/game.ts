@@ -166,6 +166,148 @@ export interface ReplayPlaybackState {
   replayHandbrake: boolean;
 }
 
+export type GameMode = 'solo' | 'race';
+
+export type BotLevel = 1 | 2 | 3 | 4 | 5;
+
+export interface BotTierSpec {
+  level: BotLevel;
+  name: string;
+  title: string;
+  carId: CarId;
+  carName: string;
+  liveryColor: number;
+  secondaryColor: number;
+  rimColor: number;
+  accentHex: string;
+  difficultyLabel: string;
+  description: string;
+  targetSpeedRatio: number; // multiplier on car max speed
+  cornerGripFactor: number; // higher = faster corner entry/exit
+  apexPrecision: number;    // 0..1 racing line tightness
+  rubberbandBoost: number;  // 0..0.16 catch-up aggressiveness when behind
+  driftAggression: number;  // 0..1 visual slide angle & smoke
+}
+
+export const BOT_TIERS: BotTierSpec[] = [
+  {
+    level: 1,
+    name: 'Kenji',
+    title: 'Pemandu Jalanan',
+    carId: 'ae86',
+    carName: 'Trueno AE86 Biru',
+    liveryColor: 0x0ea5e9,
+    secondaryColor: 0x111827,
+    rimColor: 0xe2e8f0,
+    accentHex: '#38bdf8',
+    difficultyLabel: 'Mudah',
+    description: 'Santai · Sesuai untuk pemanasan',
+    targetSpeedRatio: 0.68,
+    cornerGripFactor: 0.78,
+    apexPrecision: 0.45,
+    rubberbandBoost: 0.0,
+    driftAggression: 0.35,
+  },
+  {
+    level: 2,
+    name: 'Iketani',
+    title: 'Akina SpeedStars',
+    carId: 's15',
+    carName: 'Silvia S15 Zamrud',
+    liveryColor: 0x10b981,
+    secondaryColor: 0x111827,
+    rimColor: 0xf1f5f9,
+    accentHex: '#34d399',
+    difficultyLabel: 'Sederhana',
+    description: 'Stabil di selekoh sederhana',
+    targetSpeedRatio: 0.79,
+    cornerGripFactor: 0.87,
+    apexPrecision: 0.65,
+    rubberbandBoost: 0.04,
+    driftAggression: 0.55,
+  },
+  {
+    level: 3,
+    name: 'Keisuke',
+    title: 'RedSuns Ace',
+    carId: 'fd3s',
+    carName: 'RX-7 FD3S Jingga',
+    liveryColor: 0xf97316,
+    secondaryColor: 0x18181b,
+    rimColor: 0xfacc15,
+    accentHex: '#fb923c',
+    difficultyLabel: 'Sukar',
+    description: 'Drift agresif di setiap apex',
+    targetSpeedRatio: 0.9,
+    cornerGripFactor: 0.97,
+    apexPrecision: 0.82,
+    rubberbandBoost: 0.08,
+    driftAggression: 0.78,
+  },
+  {
+    level: 4,
+    name: 'Takeshi',
+    title: 'NightKids Elite',
+    carId: 'r34',
+    carName: 'Skyline GT-R Ungu',
+    liveryColor: 0x8b5cf6,
+    secondaryColor: 0x0f172a,
+    rimColor: 0xfbbf24,
+    accentHex: '#a78bfa',
+    difficultyLabel: 'Elit',
+    description: 'Kuasa penuh GT-R · Sukar dipotong',
+    targetSpeedRatio: 1.0,
+    cornerGripFactor: 1.06,
+    apexPrecision: 0.92,
+    rubberbandBoost: 0.12,
+    driftAggression: 0.9,
+  },
+  {
+    level: 5,
+    name: 'Bunta',
+    title: 'Raja Touge',
+    carId: 'r34',
+    carName: 'Raja Touge Merah Emas',
+    liveryColor: 0xdc2626,
+    secondaryColor: 0x090d16,
+    rimColor: 0xfbbf24,
+    accentHex: '#f87171',
+    difficultyLabel: 'Boss',
+    description: 'Garis apex sempurna · Kelajuan maksimum',
+    targetSpeedRatio: 1.09,
+    cornerGripFactor: 1.15,
+    apexPrecision: 0.99,
+    rubberbandBoost: 0.16,
+    driftAggression: 1.0,
+  },
+];
+
+export type RacePhase = 'idle' | 'countdown' | 'racing' | 'finished';
+
+export interface RaceTelemetry {
+  mode: GameMode;
+  botLevel: BotLevel;
+  botName: string;
+  botTitle: string;
+  botCarName: string;
+  botAccentHex: string;
+  difficultyLabel: string;
+  phase: RacePhase;
+  countdownSec: number;
+  playerPosition: 1 | 2;
+  gapMeters: number;
+  playerRaceProgress: number;
+  botRaceProgress: number;
+  totalLapsRequired: number;
+  playerLap: number;
+  botLap: number;
+  winner: 'player' | 'bot' | null;
+  raceElapsedTime: number;
+  playerFinishTime: number | null;
+  botFinishTime: number | null;
+  highestBotBeaten: number;
+}
+
 export interface HudTelemetry {
   speedKmh: number;
   rpmRatio: number; // 0..1
@@ -186,6 +328,7 @@ export interface HudTelemetry {
   altitudeMeters: number;
   fps: number;
   replay: ReplayPlaybackState;
+  race: RaceTelemetry;
 }
 
 export type TouchButtonId = 'steering' | 'brake' | 'handbrake' | 'throttle';

@@ -144,6 +144,21 @@ export class DriftAudioEngine {
     osc.stop(now + 0.21);
   }
 
+  public playRaceTone(isGo: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isGo ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isGo ? 880 : 520, now);
+    gain.gain.setValueAtTime(isGo ? 0.24 : 0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.34 : 0.16));
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + (isGo ? 0.35 : 0.17));
+  }
+
   private playBlowOff(): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;

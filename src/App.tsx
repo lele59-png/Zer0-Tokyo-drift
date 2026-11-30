@@ -3,10 +3,13 @@ import { DriftGameEngine } from './engine/DriftGameEngine';
 import { GameHud } from './components/GameHud';
 import {
   AtmosphereMode,
+  BOT_TIERS,
+  BotLevel,
   CameraMode,
   CarId,
   ControlInputs,
   DEFAULT_GAME_SETTINGS,
+  GameMode,
   GameSettings,
   HudTelemetry,
   ReplayCameraMode,
@@ -57,6 +60,29 @@ const INITIAL_TELEMETRY: HudTelemetry = {
     replayThrottle: false,
     replayBrake: false,
     replayHandbrake: false,
+  },
+  race: {
+    mode: 'solo',
+    botLevel: 1,
+    botName: BOT_TIERS[0].name,
+    botTitle: BOT_TIERS[0].title,
+    botCarName: BOT_TIERS[0].carName,
+    botAccentHex: BOT_TIERS[0].accentHex,
+    difficultyLabel: BOT_TIERS[0].difficultyLabel,
+    phase: 'idle',
+    countdownSec: 0,
+    playerPosition: 1,
+    gapMeters: 0,
+    playerRaceProgress: 0,
+    botRaceProgress: 0,
+    totalLapsRequired: 2,
+    playerLap: 1,
+    botLap: 1,
+    winner: null,
+    raceElapsedTime: 0,
+    playerFinishTime: null,
+    botFinishTime: null,
+    highestBotBeaten: 0,
   },
 };
 
@@ -125,6 +151,8 @@ export default function App() {
   const engineRef = useRef<DriftGameEngine | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [gameMode, setGameMode] = useState<GameMode>('solo');
+  const [botLevel, setBotLevel] = useState<BotLevel>(1);
   const [selectedMap, setSelectedMap] = useState<TrackMapId>('circuit');
   const [selectedCar, setSelectedCar] = useState<CarId>('ae86');
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
@@ -137,8 +165,9 @@ export default function App() {
   const [touchLayout, setTouchLayout] = useState<TouchLayoutMap>(loadSavedTouchLayout);
   const [showTouchControls, setShowTouchControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isPortraitMobile, setIsPortraitMobile] = useState(false);
-  const [portraitDismissed, setPortraitDismissed] = useState(false);
+  const [isLandscapeRotated, setIsLandscapeRotated] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
+  );
   const [contextLost, setContextLost] = useState(false);
   const [telemetry, setTelemetry] = useState<HudTelemetry>(INITIAL_TELEMETRY);
 
@@ -160,42 +189,88 @@ export default function App() {
     };
   }, []);
 
-  // Track Fullscreen & Portrait orientation state
+  const lockLandscapeOrientation = useCallback(async () => {
+    try {
+      const orientation = screen.orientation as unknown as {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (orientation?.lock) {
+        await orientation.lock('landscape').catch(async () => {
+          await orientation.lock?.('landscape-primary').catch(() => {});
+        });
+      }
+    } catch {
+      // Ignore unsupported orientation lock (e.g., iOS Safari or non-fullscreen desktop)
+    }
+  }, []);
+
+  // Keep stage always in landscape (native lock when supported + rotated CSS stage fallback)
   useEffect(() => {
     const updateOrientation = () => {
-      const portrait = window.innerHeight > window.innerWidth && window.innerWidth < 820;
-      setIsPortraitMobile(portrait);
+      const portrait = window.innerHeight > window.innerWidth;
+      setIsLandscapeRotated(portrait);
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
     };
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (active) {
+        void lockLandscapeOrientation();
+      }
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
     };
 
-    updateOrientation();
-    window.addEventListener('resize', updateOrientation);
+    const onResize = () => {
+      setIsLandscapeRotated(window.innerHeight > window.innerWidth);
+    };
+
+    void lockLandscapeOrientation();
+    window.addEventListener('orientationchange', updateOrientation);
+    window.addEventListener('resize', onResize);
     document.addEventListener('fullscreenchange', onFsChange);
     return () => {
-      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+      window.removeEventListener('resize', onResize);
       document.removeEventListener('fullscreenchange', onFsChange);
     };
-  }, []);
+  }, [lockLandscapeOrientation]);
+
+  // Ensure Three.js canvas matches rotated landscape container dimensions immediately
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isLandscapeRotated]);
+
+  const enterLandscapeFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement
+          .requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
+          .catch(() => document.documentElement.requestFullscreen());
+      }
+      await lockLandscapeOrientation();
+    } catch {
+      // Ignore fullscreen denial in restricted iframes
+    }
+  }, [lockLandscapeOrientation]);
 
   const handleToggleFullscreen = useCallback(async () => {
     try {
       if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-        const orientation = screen.orientation as unknown as {
-          lock?: (mode: string) => Promise<void>;
-        };
-        if (orientation?.lock) {
-          await orientation.lock('landscape').catch(() => {});
-        }
+        await enterLandscapeFullscreen();
       } else {
         await document.exitFullscreen();
       }
     } catch {
       // Ignore fullscreen denial in restricted iframes
     }
-  }, []);
+  }, [enterLandscapeFullscreen]);
 
   // Global keyboard shortcuts: Camera (C), Reset (R), Hide Dock (H), Mute (M), Fullscreen (F), Park (P), Replay (V)
   useEffect(() => {
@@ -247,7 +322,37 @@ export default function App() {
     setIsPlaying(true);
     setSettingsOpen(false);
     setEditingLayout(false);
-    engineRef.current?.setPlaying(true);
+    if (gameMode === 'race') {
+      engineRef.current?.startRace();
+    } else {
+      engineRef.current?.setPlaying(true);
+    }
+    void enterLandscapeFullscreen();
+  }, [enterLandscapeFullscreen, gameMode]);
+
+  const handleSelectGameMode = useCallback((mode: GameMode) => {
+    setGameMode(mode);
+    engineRef.current?.setGameMode(mode);
+  }, []);
+
+  const handleSelectBotLevel = useCallback((level: BotLevel) => {
+    setBotLevel(level);
+    engineRef.current?.setBotLevel(level);
+  }, []);
+
+  const handleChallengeNextBot = useCallback(() => {
+    const nextLevel = Math.min(5, botLevel + 1) as BotLevel;
+    setBotLevel(nextLevel);
+    setGameMode('race');
+    setIsPlaying(true);
+    engineRef.current?.setBotLevel(nextLevel);
+    engineRef.current?.startRace();
+  }, [botLevel]);
+
+  const handleRestartRace = useCallback(() => {
+    setGameMode('race');
+    setIsPlaying(true);
+    engineRef.current?.startRace();
   }, []);
 
   const handleSelectCar = useCallback((id: CarId) => {
@@ -352,56 +457,72 @@ export default function App() {
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-[#080a0f]">
-      {/* Dedicated isolated WebGL canvas mount */}
+      {/* Always-Landscape Stage (rotates 90deg seamlessly if device is held upright) */}
       <div
-        ref={canvasMountRef}
-        className="absolute inset-0 h-full w-full"
-        aria-label="Paparan 3D Permainan Drift Kereta Jepun"
-      />
+        className={
+          isLandscapeRotated
+            ? 'fixed top-1/2 left-1/2 h-[100vw] w-[100dvh] -translate-x-1/2 -translate-y-1/2 rotate-90 overflow-hidden bg-[#080a0f]'
+            : 'relative h-full w-full overflow-hidden bg-[#080a0f]'
+        }
+      >
+        {/* Dedicated isolated WebGL canvas mount */}
+        <div
+          ref={canvasMountRef}
+          className="absolute inset-0 h-full w-full"
+          aria-label="Paparan 3D Permainan Drift Kereta Jepun"
+        />
 
-      {/* Semantic HUD Overlay */}
-      <GameHud
-        isPlaying={isPlaying}
-        selectedMap={selectedMap}
-        selectedCar={selectedCar}
-        cameraMode={cameraMode}
-        atmosphere={atmosphere}
-        muted={muted}
-        dockCollapsed={dockCollapsed}
-        settingsOpen={settingsOpen}
-        editingLayout={editingLayout}
-        showTouchControls={showTouchControls}
-        isFullscreen={isFullscreen}
-        showPortraitPrompt={isPortraitMobile && !portraitDismissed}
-        contextLost={contextLost}
-        settings={settings}
-        touchLayout={touchLayout}
-        telemetry={telemetry}
-        onStartGame={handleStartGame}
-        onSelectMap={handleSelectMap}
-        onSelectCar={handleSelectCar}
-        onSelectCamera={handleSelectCamera}
-        onToggleAtmosphere={handleToggleAtmosphere}
-        onToggleMute={handleToggleMute}
-        onToggleDock={() => setDockCollapsed((v) => !v)}
-        onToggleSettings={() => setSettingsOpen((v) => !v)}
-        onToggleTouch={() => setShowTouchControls((v) => !v)}
-        onToggleFullscreen={() => void handleToggleFullscreen()}
-        onDismissPortraitPrompt={() => setPortraitDismissed(true)}
-        onEnterLayoutEditor={handleEnterLayoutEditor}
-        onExitLayoutEditor={() => setEditingLayout(false)}
-        onResetCar={handleResetCar}
-        onUpdateSettings={handleUpdateSettings}
-        onUpdateTouchLayout={handleUpdateTouchLayout}
-        onTouchInput={handleTouchInput}
-        onToggleParkBrake={handleToggleParkBrake}
-        onStartReplay={handleStartReplay}
-        onStopReplay={handleStopReplay}
-        onToggleReplayPause={handleToggleReplayPause}
-        onSelectReplaySpeed={handleSelectReplaySpeed}
-        onSeekReplay={handleSeekReplay}
-        onSelectReplayCamera={handleSelectReplayCamera}
-      />
+        {/* Semantic HUD Overlay */}
+        <GameHud
+          isPlaying={isPlaying}
+          gameMode={gameMode}
+          botLevel={botLevel}
+          selectedMap={selectedMap}
+          selectedCar={selectedCar}
+          cameraMode={cameraMode}
+          atmosphere={atmosphere}
+          muted={muted}
+          dockCollapsed={dockCollapsed}
+          settingsOpen={settingsOpen}
+          editingLayout={editingLayout}
+          showTouchControls={showTouchControls}
+          isFullscreen={isFullscreen}
+          isLandscapeRotated={isLandscapeRotated}
+          showPortraitPrompt={false}
+          contextLost={contextLost}
+          settings={settings}
+          touchLayout={touchLayout}
+          telemetry={telemetry}
+          onStartGame={handleStartGame}
+          onSelectGameMode={handleSelectGameMode}
+          onSelectBotLevel={handleSelectBotLevel}
+          onRestartRace={handleRestartRace}
+          onChallengeNextBot={handleChallengeNextBot}
+          onSelectMap={handleSelectMap}
+          onSelectCar={handleSelectCar}
+          onSelectCamera={handleSelectCamera}
+          onToggleAtmosphere={handleToggleAtmosphere}
+          onToggleMute={handleToggleMute}
+          onToggleDock={() => setDockCollapsed((v) => !v)}
+          onToggleSettings={() => setSettingsOpen((v) => !v)}
+          onToggleTouch={() => setShowTouchControls((v) => !v)}
+          onToggleFullscreen={() => void handleToggleFullscreen()}
+          onDismissPortraitPrompt={() => {}}
+          onEnterLayoutEditor={handleEnterLayoutEditor}
+          onExitLayoutEditor={() => setEditingLayout(false)}
+          onResetCar={handleResetCar}
+          onUpdateSettings={handleUpdateSettings}
+          onUpdateTouchLayout={handleUpdateTouchLayout}
+          onTouchInput={handleTouchInput}
+          onToggleParkBrake={handleToggleParkBrake}
+          onStartReplay={handleStartReplay}
+          onStopReplay={handleStopReplay}
+          onToggleReplayPause={handleToggleReplayPause}
+          onSelectReplaySpeed={handleSelectReplaySpeed}
+          onSeekReplay={handleSeekReplay}
+          onSelectReplayCamera={handleSelectReplayCamera}
+        />
+      </div>
     </main>
   );
 }

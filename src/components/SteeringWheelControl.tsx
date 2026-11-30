@@ -4,12 +4,14 @@ interface SteeringWheelControlProps {
   onSteerChange: (steerAnalog: number) => void;
   disabled?: boolean;
   externalAngleDeg?: number;
+  isLandscapeRotated?: boolean;
 }
 
 export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
   onSteerChange,
   disabled = false,
   externalAngleDeg,
+  isLandscapeRotated = false,
 }) => {
   const [steerVal, setSteerVal] = useState(0); // -1 (right) .. +1 (left)
   const [isDragging, setIsDragging] = useState(false);
@@ -42,9 +44,15 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
     e.stopPropagation();
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const radius = Math.max(40, rect.width / 2);
-    const dxFromCenter = e.clientX - centerX;
+    const pointerCoord = isLandscapeRotated ? e.clientY : e.clientX;
+    const centerX = isLandscapeRotated
+      ? rect.top + rect.height / 2
+      : rect.left + rect.width / 2;
+    const radius = Math.max(
+      40,
+      (isLandscapeRotated ? rect.height : rect.width) / 2,
+    );
+    const dxFromCenter = pointerCoord - centerX;
 
     // Gentle tap-zone bias if user taps left/right rim directly, while preserving smooth drag
     let baseSteer = 0;
@@ -54,7 +62,7 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
 
     dragRef.current = {
       pointerId: e.pointerId,
-      startX: e.clientX,
+      startX: pointerCoord,
       baseSteer,
       centerX,
       radius,
@@ -74,7 +82,8 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
     if (!drag || drag.pointerId !== e.pointerId) return;
     e.preventDefault();
 
-    const deltaX = e.clientX - drag.startX;
+    const pointerCoord = isLandscapeRotated ? e.clientY : e.clientX;
+    const deltaX = pointerCoord - drag.startX;
     // Left drag (negative deltaX) => positive steer (+1 left)
     const nextSteer = drag.baseSteer + -deltaX / (drag.radius * 0.88);
     applySteer(nextSteer);
