@@ -1,3 +1,5 @@
+import { WeatherMode } from '../types/game';
+
 export class DriftAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -99,7 +101,12 @@ export class DriftAudioEngine {
     }
   }
 
-  public update(rpmRatio: number, throttle: boolean, slipIntensity: number): void {
+  public update(
+    rpmRatio: number,
+    throttle: boolean,
+    slipIntensity: number,
+    weather: WeatherMode = 'clear',
+  ): void {
     if (!this.initialized || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
@@ -122,9 +129,15 @@ export class DriftAudioEngine {
     this.prevThrottle = throttle;
 
     if (this.screechGain && this.screechFilter) {
-      const targetScreech = Math.min(0.28, slipIntensity * 0.28);
+      const screechScale = weather === 'snow' ? 0.16 : weather === 'rain' ? 0.21 : 0.28;
+      const baseFreq = weather === 'snow' ? 680 : weather === 'rain' ? 820 : 1150;
+      const targetScreech = Math.min(screechScale, slipIntensity * screechScale);
       this.screechGain.gain.setTargetAtTime(targetScreech, now, 0.04);
-      this.screechFilter.frequency.setTargetAtTime(1150 + slipIntensity * 650, now, 0.06);
+      this.screechFilter.frequency.setTargetAtTime(
+        baseFreq + slipIntensity * 650,
+        now,
+        0.06,
+      );
     }
   }
 

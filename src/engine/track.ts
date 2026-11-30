@@ -37,6 +37,7 @@ export interface TougeTrack {
   totalLength: number;
   clipZones: ClipZone[];
   lampMaterial: THREE.MeshToonMaterial;
+  roadMaterial: THREE.MeshToonMaterial;
   groundMaterial: THREE.MeshToonMaterial;
   fujiSnowMaterial: THREE.MeshToonMaterial;
   setSkyMode: (mode: 'night' | 'sakura') => void;
@@ -1240,6 +1241,7 @@ export function buildTougeTrack(
     totalLength,
     clipZones,
     lampMaterial,
+    roadMaterial: roadMat,
     groundMaterial: groundMat,
     fujiSnowMaterial,
     setSkyMode,

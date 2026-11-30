@@ -17,6 +17,7 @@ import {
   TOUCH_LAYOUT_PRESETS,
   TouchLayoutMap,
   TrackMapId,
+  WeatherMode,
 } from './types/game';
 
 const SETTINGS_STORAGE_KEY = 'touge_drift_settings_v1';
@@ -41,6 +42,7 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   progressNorm: 0,
   altitudeMeters: 0,
   fps: 60,
+  weather: 'clear',
   replay: {
     active: false,
     paused: false,
@@ -157,6 +159,7 @@ export default function App() {
   const [selectedCar, setSelectedCar] = useState<CarId>('ae86');
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [atmosphere, setAtmosphere] = useState<AtmosphereMode>('night');
+  const [weather, setWeather] = useState<WeatherMode>('clear');
   const [muted, setMuted] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -378,6 +381,16 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectAtmosphere = useCallback((mode: AtmosphereMode) => {
+    setAtmosphere(mode);
+    engineRef.current?.setAtmosphere(mode);
+  }, []);
+
+  const handleSelectWeather = useCallback((nextWeather: WeatherMode) => {
+    setWeather(nextWeather);
+    engineRef.current?.setWeather(nextWeather);
+  }, []);
+
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
@@ -481,6 +494,7 @@ export default function App() {
           selectedCar={selectedCar}
           cameraMode={cameraMode}
           atmosphere={atmosphere}
+          weather={weather}
           muted={muted}
           dockCollapsed={dockCollapsed}
           settingsOpen={settingsOpen}
@@ -502,6 +516,8 @@ export default function App() {
           onSelectCar={handleSelectCar}
           onSelectCamera={handleSelectCamera}
           onToggleAtmosphere={handleToggleAtmosphere}
+          onSelectAtmosphere={handleSelectAtmosphere}
+          onSelectWeather={handleSelectWeather}
           onToggleMute={handleToggleMute}
           onToggleDock={() => setDockCollapsed((v) => !v)}
           onToggleSettings={() => setSettingsOpen((v) => !v)}

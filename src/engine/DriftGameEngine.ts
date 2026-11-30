@@ -19,11 +19,14 @@ import {
   ReplayClipSource,
   TRACK_MAPS,
   TrackMapId,
+  WEATHER_SPECS,
+  WeatherMode,
 } from '../types/game';
 import { buildJapaneseCar, CarModelRig } from './cars';
 import { buildTougeTrack, GUARDRAIL_HALF_WIDTH, TougeTrack } from './track';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { DriftEffectsManager } from './particles';
+import { WeatherEffectsManager } from './weather';
 import { DriftAudioEngine } from './audio';
 import {
   ReplayClip,
@@ -95,6 +98,7 @@ export class DriftGameEngine {
   private track: TougeTrack;
   private mapId: TrackMapId = 'circuit';
   private readonly effects: DriftEffectsManager;
+  private readonly weatherEffects: WeatherEffectsManager;
   private readonly audio: DriftAudioEngine;
   private readonly envMapTexture: THREE.Texture;
 
@@ -107,6 +111,7 @@ export class DriftGameEngine {
   private carSpec = JAPANESE_CARS[0];
   private cameraMode: CameraMode = 'chase';
   private atmosphere: AtmosphereMode = 'night';
+  private weather: WeatherMode = 'clear';
   private settings: GameSettings = { ...DEFAULT_GAME_SETTINGS };
   private isPlaying = false;
 
@@ -330,6 +335,9 @@ export class DriftGameEngine {
     this.effects = new DriftEffectsManager(this.textures);
     this.scene.add(this.effects.group);
 
+    this.weatherEffects = new WeatherEffectsManager();
+    this.scene.add(this.weatherEffects.group);
+
     this.audio = new DriftAudioEngine();
 
     // Build initial Japanese car & Bot AI car
@@ -363,6 +371,11 @@ export class DriftGameEngine {
     this.settings = { ...next };
     if (prevQuality !== next.graphicsQuality) {
       this.applyGraphicsQuality(next.graphicsQuality);
+      this.weatherEffects.setWeather(
+        this.weather,
+        this.atmosphere,
+        next.graphicsQuality,
+      );
     }
   }
 
@@ -603,7 +616,17 @@ export class DriftGameEngine {
   }
 
   public setAtmosphere(mode: AtmosphereMode): void {
-    this.applyAtmosphere(mode);
+    this.applyAtmosphereAndWeather(mode, this.weather);
+  }
+
+  public setWeather(mode: WeatherMode): void {
+    if (mode === this.weather) return;
+    this.applyAtmosphereAndWeather(this.atmosphere, mode);
+    const spec = WEATHER_SPECS[mode];
+    this.triggerEvent(
+      `CUACA: ${spec.label.toUpperCase()} · CENGKAMAN ${Math.round(spec.gripMultiplier * 100)}%`,
+      mode === 'fog' ? 'amber' : 'cyan',
+    );
   }
 
   public setMuted(muted: boolean): void {
@@ -940,45 +963,85 @@ export class DriftGameEngine {
   }
 
   private applyAtmosphere(mode: AtmosphereMode): void {
+    this.applyAtmosphereAndWeather(mode, this.weather);
+  }
+
+  private applyAtmosphereAndWeather(mode: AtmosphereMode, weather: WeatherMode): void {
     this.atmosphere = mode;
+    this.weather = weather;
     this.track.setSkyMode(mode);
-    if (mode === 'night') {
-      // Initial D Fifth Stage midnight cobalt-teal mountain pass
-      const bg = new THREE.Color(0x0a1729);
-      this.scene.background = bg;
-      this.scene.fog = new THREE.FogExp2(0x0a1729, 0.002);
+
+    const isNight = mode === 'night';
+    let bgHex = isNight ? 0x0a1729 : 0x301d34;
+    let fogDensity = isNight ? 0.002 : 0.0018;
+    let groundHex = isNight ? 0x11242b : 0x1d3126;
+    let roadHex = 0xffffff;
+    let keyIntensity = isNight ? 1.55 : 2.1;
+    let fillIntensity = isNight ? 0.95 : 1.0;
+    let headlightSpot = isNight ? 9.5 : 3.6;
+    let headlightMatIntensity = isNight ? 2.6 : 1.4;
+    let fujiSnowEmissive = isNight ? 0.36 : 0.18;
+
+    if (weather === 'rain') {
+      bgHex = isNight ? 0x0b1828 : 0x262033;
+      fogDensity = 0.0092;
+      groundHex = isNight ? 0x0d1c24 : 0x182622;
+      roadHex = 0x6c7a8e; // wet dark asphalt sheen
+      keyIntensity *= 0.78;
+      headlightSpot = isNight ? 12.5 : 5.8;
+      headlightMatIntensity = isNight ? 3.2 : 2.0;
+    } else if (weather === 'fog') {
+      bgHex = isNight ? 0x162436 : 0x45394f;
+      fogDensity = 0.022;
+      groundHex = isNight ? 0x12222b : 0x23302b;
+      roadHex = 0xc8d4e3;
+      keyIntensity *= 0.72;
+      fillIntensity *= 0.95;
+      headlightSpot = isNight ? 13.5 : 6.4;
+      headlightMatIntensity = isNight ? 3.4 : 2.2;
+    } else if (weather === 'snow') {
+      bgHex = isNight ? 0x1b2c40 : 0x4c4861;
+      fogDensity = 0.0108;
+      groundHex = isNight ? 0x5c768a : 0x9fb2c2; // frost & light snow cover
+      roadHex = 0xdbeafe; // icy frosty sheen
+      keyIntensity *= 0.92;
+      fillIntensity *= 1.15;
+      fujiSnowEmissive = 0.45;
+      headlightSpot = isNight ? 11.5 : 4.8;
+      headlightMatIntensity = isNight ? 3.0 : 1.8;
+    }
+
+    const bg = new THREE.Color(bgHex);
+    this.scene.background = bg;
+    this.scene.fog = new THREE.FogExp2(bgHex, fogDensity);
+
+    if (isNight) {
       this.keyLight.color.setHex(0xdbeafe);
-      this.keyLight.intensity = 1.55;
       this.fillLight.color.setHex(0x38bdf8);
       this.fillLight.groundColor.setHex(0x0f1f30);
-      this.fillLight.intensity = 0.95;
       this.rimLight.color.setHex(0xf59e0b);
       this.rimLight.intensity = 0.85;
-      this.track.lampMaterial.emissiveIntensity = 3.0;
-      this.track.groundMaterial.color.setHex(0x11242b);
-      this.track.fujiSnowMaterial.emissiveIntensity = 0.36;
-      this.carHeadlight.intensity = 9.5;
-      this.carRig.headlightMaterial.emissiveIntensity = 2.6;
-      if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = 2.6;
+      this.track.lampMaterial.emissiveIntensity = weather === 'clear' ? 3.0 : 3.6;
     } else {
-      // Sakura Sunset / Crisp Anime Dusk in Hakone
-      const bg = new THREE.Color(0x301d34);
-      this.scene.background = bg;
-      this.scene.fog = new THREE.FogExp2(0x301d34, 0.0018);
       this.keyLight.color.setHex(0xffb480);
-      this.keyLight.intensity = 2.1;
       this.fillLight.color.setHex(0xf9a8d4);
       this.fillLight.groundColor.setHex(0x1d2b25);
-      this.fillLight.intensity = 1.0;
       this.rimLight.color.setHex(0xfde047);
       this.rimLight.intensity = 0.8;
-      this.track.lampMaterial.emissiveIntensity = 1.4;
-      this.track.groundMaterial.color.setHex(0x1d3126);
-      this.track.fujiSnowMaterial.emissiveIntensity = 0.18;
-      this.carHeadlight.intensity = 3.6;
-      this.carRig.headlightMaterial.emissiveIntensity = 1.4;
-      if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = 1.4;
+      this.track.lampMaterial.emissiveIntensity = weather === 'clear' ? 1.4 : 2.4;
     }
+
+    this.keyLight.intensity = keyIntensity;
+    this.fillLight.intensity = fillIntensity;
+    this.track.groundMaterial.color.setHex(groundHex);
+    this.track.roadMaterial.color.setHex(roadHex);
+    this.track.fujiSnowMaterial.emissiveIntensity = fujiSnowEmissive;
+    this.carHeadlight.intensity = headlightSpot;
+    this.carRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
+    if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
+
+    this.effects.setWeather(weather);
+    this.weatherEffects.setWeather(weather, mode, this.settings.graphicsQuality);
   }
 
   private triggerEvent(text: string, tone: 'amber' | 'cyan' | 'red'): void {
@@ -1102,22 +1165,25 @@ export class DriftGameEngine {
       dt,
     );
 
-    // Acceleration & Braking / Reverse
+    // Weather grip & surface traction modifiers
+    const wSpec = WEATHER_SPECS[this.weather];
+
+    // Acceleration & Braking / Reverse (affected dynamically by wet/snow surface grip)
     let accelForce = 0;
     if (inputs.throttle) {
       const speedFactor = Math.max(0.25, 1 - Math.abs(vForward) / (this.carSpec.maxSpeed * 1.15));
-      accelForce = this.carSpec.accel * speedFactor;
+      accelForce = this.carSpec.accel * speedFactor * wSpec.accelMultiplier;
     } else if (inputs.brake) {
       if (vForward > 1.5) {
-        accelForce = -38; // strong foot brake
+        accelForce = -38 * wSpec.brakeMultiplier; // longer braking distance in rain/snow
       } else {
-        accelForce = -16; // reverse gear
+        accelForce = -16 * wSpec.accelMultiplier; // reverse gear
       }
     }
 
     if (inputs.handbrake && !this.isParked) {
       // Clutch-kick / e-brake initiation: keep momentum if throttle is held, scrub speed if coasting
-      const handbrakeDrag = inputs.throttle ? 2.2 : 6.4;
+      const handbrakeDrag = inputs.throttle ? 2.2 : 6.4 * wSpec.brakeMultiplier;
       accelForce -= Math.sign(vForward) * handbrakeDrag;
     }
 
@@ -1132,18 +1198,17 @@ export class DriftGameEngine {
     const isPowerOversteer =
       inputs.throttle && Math.abs(rawSteerDir) > 0.32 && speedKmh > 28;
 
-    // Handbrake drops rear lateral grip sharply so the tail kicks out cleanly;
-    // strong throttle + steering sustains smooth power-oversteer through hairpins.
+    // Handbrake drops rear lateral grip sharply; rain/snow lowers lateral tire bite
     let lateralGrip: number;
     if (inputs.handbrake && speed > 4.0) {
-      lateralGrip = this.carSpec.driftGrip * 0.54;
+      lateralGrip = this.carSpec.driftGrip * 0.54 * wSpec.gripMultiplier;
     } else {
       const baseSlide = Math.min(1, slipAngleDeg / 22);
       const slidingFactor = isPowerOversteer ? Math.max(baseSlide, 0.72) : baseSlide;
       const targetGrip = isPowerOversteer
         ? this.carSpec.driftGrip * 0.88
         : this.carSpec.driftGrip;
-      lateralGrip = THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor);
+      lateralGrip = THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor) * wSpec.gripMultiplier;
     }
 
     // Yaw rate: steering authority + realistic sensitivity scaling + handbrake kick
@@ -1154,17 +1219,20 @@ export class DriftGameEngine {
       : isPowerOversteer || slipAngleDeg > 12
         ? 1.16
         : 1.0;
+    const weatherTurnAuthority = 0.86 + 0.14 * wSpec.gripMultiplier;
     const desiredAngularVel =
       (this.steerAngle / baseMaxLock) *
       this.carSpec.steerResponse *
+      weatherTurnAuthority *
       speedSteerScale *
       dirSign *
       driftYawBoost;
 
-    // Natural drift counter-steer assist so holding an angle feels smooth & controllable
+    // Natural drift counter-steer assist (subtler on snow/rain so slides flow naturally)
     const selfAlignTorque =
       -slipAngleRad *
       1.15 *
+      (0.65 + 0.35 * wSpec.gripMultiplier) *
       (inputs.handbrake ? 0.25 : inputs.throttle ? 0.38 : 0.75);
     this.angularVel = THREE.MathUtils.damp(
       this.angularVel,
@@ -1378,7 +1446,7 @@ export class DriftGameEngine {
 
     if (isDrifting) {
       this.driftEndTimer = 1.15;
-      const rate = (slipAngleDeg * 1.3 + speedKmh * 0.6) * 3.8;
+      const rate = (slipAngleDeg * 1.3 + speedKmh * 0.6) * 3.8 * wSpec.driftBonusMultiplier;
       this.activeDriftPoints += rate * this.comboMultiplier * dt;
 
       if (this.activeDriftPoints > 2500 && this.comboMultiplier < 5) {
@@ -1502,10 +1570,13 @@ export class DriftGameEngine {
       this.carRig.exhaustFlame.visible = false;
     }
 
-    // Spawn Drift Tire Smoke & Skid Marks aligned along velocity trajectory & road slope
+    // Spawn Drift Tire Smoke / Rain & Snow Rooster-Tail Spray
+    const isWetOrSnow = this.weather === 'rain' || this.weather === 'snow';
     const slipIntensity = isDrifting
       ? THREE.MathUtils.clamp((slipAngleDeg - 8) / 38 + (inputs.handbrake ? 0.35 : 0), 0.15, 1.0)
-      : 0;
+      : isWetOrSnow && this.isPlaying && !this.isParked && speedKmh > 42
+        ? THREE.MathUtils.clamp((speedKmh - 42) / 160, 0.14, 0.35)
+        : 0;
 
     const trailThreshold =
       this.settings.graphicsQuality === 'low'
@@ -1571,7 +1642,7 @@ export class DriftGameEngine {
       );
     }
 
-    this.audio.update(rpmRatio, inputs.throttle, slipIntensity);
+    this.audio.update(rpmRatio, inputs.throttle, slipIntensity, this.weather);
 
     // Record frame into Replay ring buffer while actively driving
     if (this.isPlaying) {
@@ -2017,6 +2088,13 @@ export class DriftGameEngine {
 
     this.syncDriverState();
     this.track.updateScenery(dt, this.pos, this.settings.graphicsQuality !== 'low');
+    this.weatherEffects.update(
+      this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
+      this.pos,
+      Math.sin(this.yaw),
+      Math.cos(this.yaw),
+      this.vel.length(),
+    );
     this.effects.update(
       this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
       this.camera.quaternion,
@@ -2072,6 +2150,7 @@ export class DriftGameEngine {
         progressNorm: phys.progressNorm,
         altitudeMeters: Math.round(this.pos.y),
         fps: this.measuredFps,
+        weather: this.weather,
         replay: {
           active: this.replayActive,
           paused: this.replayPaused,
@@ -2221,11 +2300,14 @@ export class DriftGameEngine {
       }
     }
 
-    // Difficulty-scaled straight speed, corner grip speed, and adaptive race pressure
-    let targetSpeed = baseSpec.maxSpeed * tier.targetSpeedRatio;
+    // Difficulty-scaled straight speed, corner grip speed (weather-aware), and adaptive race pressure
+    const wSpec = WEATHER_SPECS[this.weather];
+    const botWeatherGrip = 0.74 + 0.26 * wSpec.gripMultiplier;
+    let targetSpeed = baseSpec.maxSpeed * tier.targetSpeedRatio * (0.9 + 0.1 * wSpec.accelMultiplier);
     if (maxTurn > 0.14) {
       const cornerCap =
-        (16 + 34 * tier.cornerGripFactor) / Math.max(0.32, maxTurn * 1.95);
+        ((16 + 34 * tier.cornerGripFactor) * botWeatherGrip) /
+        Math.max(0.32, maxTurn * 1.95);
       targetSpeed = Math.min(targetSpeed, cornerCap);
     }
 
@@ -2243,7 +2325,10 @@ export class DriftGameEngine {
     }
 
     const prevSpeed = this.botSpeed;
-    const accelRate = this.botSpeed < targetSpeed ? baseSpec.accel * (0.85 + tier.level * 0.08) : 30;
+    const accelRate =
+      this.botSpeed < targetSpeed
+        ? baseSpec.accel * (0.85 + tier.level * 0.08) * wSpec.accelMultiplier
+        : 30 * wSpec.brakeMultiplier;
     this.botSpeed = THREE.MathUtils.damp(this.botSpeed, targetSpeed, accelRate * 0.14, dt);
     const isBraking = this.botSpeed < prevSpeed - 0.18;
 
@@ -2275,10 +2360,11 @@ export class DriftGameEngine {
     const yawStep = THREE.MathUtils.clamp(yawDiff * turnRate, -3.4, 3.4);
     this.botYaw += yawStep * dt;
 
-    // Visual drift slide angle when sweeping high-speed corners
+    // Visual drift slide angle when sweeping high-speed corners (wider in rain/snow)
     const isCornerSliding = maxTurn > 0.2 && this.botSpeed > 13;
+    const weatherSlipScale = 1 + (1 - wSpec.gripMultiplier) * 0.45;
     const targetDriftSlip = isCornerSliding
-      ? THREE.MathUtils.clamp(yawStep * 0.24 * tier.driftAggression, -0.58, 0.58)
+      ? THREE.MathUtils.clamp(yawStep * 0.24 * tier.driftAggression * weatherSlipScale, -0.64, 0.64)
       : 0;
     this.botDriftSlip = THREE.MathUtils.damp(this.botDriftSlip, targetDriftSlip, 7, dt);
 
@@ -2481,6 +2567,7 @@ export class DriftGameEngine {
     this.botRig?.dispose();
     this.track.dispose();
     this.effects.dispose();
+    this.weatherEffects.dispose();
     this.textures.dispose();
     this.envMapTexture.dispose();
     this.audio.dispose();

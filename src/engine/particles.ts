@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WeatherMode } from '../types/game';
 import { ProceduralTextures } from './textures';
 
 interface SmokeParticle {
@@ -16,10 +17,12 @@ export class DriftEffectsManager {
   private readonly smokeCount = 140;
   private readonly smokeParticles: SmokeParticle[] = [];
   private readonly smokeMesh: THREE.InstancedMesh;
+  private readonly smokeMat: THREE.MeshBasicMaterial;
   private smokeCursor = 0;
 
   private readonly skidCount = 340;
   private readonly skidMesh: THREE.InstancedMesh;
+  private readonly skidMat: THREE.MeshBasicMaterial;
   private skidCursor = 0;
 
   private readonly dummy = new THREE.Object3D();
@@ -36,6 +39,7 @@ export class DriftEffectsManager {
       depthWrite: false,
       color: 0xe2e8f0,
     });
+    this.smokeMat = smokeMat;
     this.disposables.push(smokeGeo, smokeMat);
 
     this.smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, this.smokeCount);
@@ -67,6 +71,7 @@ export class DriftEffectsManager {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
+    this.skidMat = skidMat;
     this.disposables.push(skidGeo, skidMat);
 
     this.skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, this.skidCount);
@@ -149,6 +154,29 @@ export class DriftEffectsManager {
 
     if (dirty) {
       this.smokeMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public setWeather(weather: WeatherMode): void {
+    if (weather === 'rain') {
+      this.smokeMat.color.setHex(0xcbd5e1);
+      this.smokeMat.opacity = 0.46;
+      this.skidMat.opacity = 0.28;
+    } else if (weather === 'snow') {
+      this.smokeMat.color.setHex(0xf8fafc);
+      this.smokeMat.opacity = 0.56;
+      this.skidMat.color.setHex(0x1e293b);
+      this.skidMat.opacity = 0.4;
+    } else if (weather === 'fog') {
+      this.smokeMat.color.setHex(0xd8e2ed);
+      this.smokeMat.opacity = 0.44;
+      this.skidMat.color.setHex(0x090a0e);
+      this.skidMat.opacity = 0.52;
+    } else {
+      this.smokeMat.color.setHex(0xe2e8f0);
+      this.smokeMat.opacity = 0.42;
+      this.skidMat.color.setHex(0x090a0e);
+      this.skidMat.opacity = 0.62;
     }
   }
 

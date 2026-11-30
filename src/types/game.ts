@@ -34,6 +34,74 @@ export type CameraMode = 'chase' | 'drift' | 'hood';
 
 export type AtmosphereMode = 'night' | 'sakura';
 
+export type WeatherMode = 'clear' | 'rain' | 'fog' | 'snow';
+
+export interface WeatherSpec {
+  id: WeatherMode;
+  label: string;
+  shortLabel: string;
+  gripMultiplier: number;
+  accelMultiplier: number;
+  brakeMultiplier: number;
+  driftBonusMultiplier: number;
+  visibilityMeters: number;
+  description: string;
+}
+
+export const WEATHER_SPECS: Record<WeatherMode, WeatherSpec> = {
+  clear: {
+    id: 'clear',
+    label: 'Cerah',
+    shortLabel: 'Cerah',
+    gripMultiplier: 1.0,
+    accelMultiplier: 1.0,
+    brakeMultiplier: 1.0,
+    driftBonusMultiplier: 1.0,
+    visibilityMeters: 520,
+    description: 'Asfalt kering · Cengkaman tayar penuh & penglihatan jelas',
+  },
+  rain: {
+    id: 'rain',
+    label: 'Hujan Lebat',
+    shortLabel: 'Hujan',
+    gripMultiplier: 0.7,
+    accelMultiplier: 0.88,
+    brakeMultiplier: 0.74,
+    driftBonusMultiplier: 1.25,
+    visibilityMeters: 110,
+    description: 'Jalan basah licin (70% cengkaman) · Drift lebih panjang',
+  },
+  fog: {
+    id: 'fog',
+    label: 'Kabus Gunung',
+    shortLabel: 'Kabus',
+    gripMultiplier: 0.9,
+    accelMultiplier: 0.96,
+    brakeMultiplier: 0.9,
+    driftBonusMultiplier: 1.15,
+    visibilityMeters: 48,
+    description: 'Kabus tebal Touge (jarak nampak ~48m) · Jalan sedikit lembap',
+  },
+  snow: {
+    id: 'snow',
+    label: 'Salji Turun',
+    shortLabel: 'Salji',
+    gripMultiplier: 0.5,
+    accelMultiplier: 0.78,
+    brakeMultiplier: 0.56,
+    driftBonusMultiplier: 1.4,
+    visibilityMeters: 95,
+    description: 'Salji nipis sangat licin (50% cengkaman) · Brek lebih awal',
+  },
+};
+
+export const WEATHER_MODES: WeatherSpec[] = [
+  WEATHER_SPECS.clear,
+  WEATHER_SPECS.rain,
+  WEATHER_SPECS.fog,
+  WEATHER_SPECS.snow,
+];
+
 export interface CarSpec {
   id: CarId;
   name: string;
@@ -327,6 +395,7 @@ export interface HudTelemetry {
   progressNorm: number; // 0..1 along circuit/climb
   altitudeMeters: number;
   fps: number;
+  weather: WeatherMode;
   replay: ReplayPlaybackState;
   race: RaceTelemetry;
 }

@@ -51,6 +51,12 @@ jobs:
       - name: Sync web assets ke Android
         run: bunx cap sync android
 
+      - name: Pasang ikon APK rasmi
+        run: |
+          if [ -d android-res ]; then
+            cp -r android-res/* android/app/src/main/res/
+          fi
+
       - name: Set versionCode & versionName
         run: |
           sed -i -E "s/versionCode [0-9]+/versionCode $APP_VERSION_CODE/" android/app/build.gradle

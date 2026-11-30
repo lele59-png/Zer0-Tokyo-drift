@@ -4,6 +4,9 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CloudFog,
+  CloudRain,
+  Eye,
   Film,
   Gamepad2,
   Maximize2,
@@ -18,6 +21,7 @@ import {
   Route,
   SlidersHorizontal,
   Smartphone,
+  Snowflake,
   Sun,
   Swords,
   Trophy,
@@ -46,6 +50,9 @@ import {
   TouchButtonId,
   TouchLayoutMap,
   TrackMapId,
+  WEATHER_MODES,
+  WEATHER_SPECS,
+  WeatherMode,
 } from '../types/game';
 import { SteeringWheelControl } from './SteeringWheelControl';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
@@ -58,6 +65,7 @@ interface GameHudProps {
   selectedCar: CarId;
   cameraMode: CameraMode;
   atmosphere: AtmosphereMode;
+  weather: WeatherMode;
   muted: boolean;
   dockCollapsed: boolean;
   settingsOpen: boolean;
@@ -79,6 +87,8 @@ interface GameHudProps {
   onSelectCar: (id: CarId) => void;
   onSelectCamera: (mode: CameraMode) => void;
   onToggleAtmosphere: () => void;
+  onSelectAtmosphere: (mode: AtmosphereMode) => void;
+  onSelectWeather: (weather: WeatherMode) => void;
   onToggleMute: () => void;
   onToggleDock: () => void;
   onToggleSettings: () => void;
@@ -141,6 +151,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   selectedCar,
   cameraMode,
   atmosphere,
+  weather,
   muted,
   dockCollapsed,
   settingsOpen,
@@ -162,6 +173,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onSelectCar,
   onSelectCamera,
   onToggleAtmosphere,
+  onSelectAtmosphere,
+  onSelectWeather,
   onToggleMute,
   onToggleDock,
   onToggleSettings,
@@ -183,6 +196,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onSelectReplayCamera,
 }) => {
   const [linkSteering, setLinkSteering] = useState(true);
+  const [atmosphereOpen, setAtmosphereOpen] = useState(false);
   const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
@@ -201,11 +215,18 @@ export const GameHud: React.FC<GameHudProps> = ({
     JAPANESE_CARS.find((c) => c.id === selectedCar) ?? JAPANESE_CARS[0];
   const activeMap =
     TRACK_MAPS.find((m) => m.id === selectedMap) ?? TRACK_MAPS[0];
+  const activeWeather = WEATHER_SPECS[weather];
 
   const rpmSegments = 16;
   const activeSegments = Math.round(telemetry.rpmRatio * rpmSegments);
   const isReplay = telemetry.replay.active;
   const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
+
+  useEffect(() => {
+    if (settingsOpen || dockCollapsed || editingLayout || isReplay) {
+      setAtmosphereOpen(false);
+    }
+  }, [settingsOpen, dockCollapsed, editingLayout, isReplay]);
 
   useEffect(() => {
     if (canShowParkButton && activeDrift) {
@@ -696,6 +717,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </strong>{' '}
                 FPS
               </span>
+              {weather !== 'clear' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-sky-300">
+                    {activeWeather.shortLabel}{' '}
+                    <strong className="font-mono-tabular text-amber-300">
+                      {Math.round(activeWeather.gripMultiplier * 100)}% Grip
+                    </strong>
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -1396,6 +1428,118 @@ export const GameHud: React.FC<GameHudProps> = ({
               dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
             }`}
           >
+            {/* Atmosphere & Weather Popover anchored above bottom dock */}
+            {atmosphereOpen && !settingsOpen && !dockCollapsed && (
+              <div className="mb-2 w-[min(540px,95vw)] rounded-xl border border-sky-400/35 bg-[#0a0d14]/96 p-3.5 text-xs text-slate-200 shadow-2xl">
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                  <div className="flex items-center gap-2">
+                    {atmosphere === 'night' ? (
+                      <Moon className="h-4 w-4 text-indigo-300" />
+                    ) : (
+                      <Sun className="h-4 w-4 text-pink-300" />
+                    )}
+                    <span className="font-display text-sm font-bold text-slate-100">
+                      Suasana & Cuaca Touge
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAtmosphereOpen(false)}
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                    aria-label="Tutup Panel Cuaca"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="mt-2.5 flex flex-col gap-2.5">
+                  <div>
+                    <div className="mb-1 text-[11px] font-semibold text-slate-400">
+                      Masa & Suasana Langit
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-900 p-1">
+                      <button
+                        type="button"
+                        onClick={() => onSelectAtmosphere('night')}
+                        className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
+                          atmosphere === 'night'
+                            ? 'bg-indigo-400 text-slate-950'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Moon className="h-3.5 w-3.5" />
+                        <span>Malam Tengah Malam</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectAtmosphere('sakura')}
+                        className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-display text-xs font-bold transition-colors cursor-pointer ${
+                          atmosphere === 'sakura'
+                            ? 'bg-pink-400 text-slate-950'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Sun className="h-3.5 w-3.5" />
+                        <span>Senja Sakura</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-400">
+                        Keadaan Cuaca (Cengkaman Tayar & Jarak Penglihatan)
+                      </span>
+                      <span className="font-mono-tabular text-sky-300">
+                        +{Math.round((activeWeather.driftBonusMultiplier - 1) * 100)}% Skor Drift
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {WEATHER_MODES.map((w) => {
+                        const active = w.id === weather;
+                        return (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => onSelectWeather(w.id)}
+                            className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'border-sky-400 bg-sky-400/20 text-white'
+                                : 'border-white/10 bg-slate-900/90 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 font-display text-xs font-bold">
+                              {w.id === 'clear' ? (
+                                <Sun className="h-3.5 w-3.5 text-amber-300" />
+                              ) : w.id === 'rain' ? (
+                                <CloudRain className="h-3.5 w-3.5 text-sky-300" />
+                              ) : w.id === 'fog' ? (
+                                <CloudFog className="h-3.5 w-3.5 text-slate-300" />
+                              ) : (
+                                <Snowflake className="h-3.5 w-3.5 text-cyan-200" />
+                              )}
+                              <span>{w.shortLabel}</span>
+                            </div>
+                            <div className="font-mono-tabular text-[10px] text-slate-400">
+                              Grip {Math.round(w.gripMultiplier * 100)}% · ~{w.visibilityMeters}m
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/80 px-3 py-1.5 text-[11px] text-slate-300">
+                    <span>{activeWeather.description}</span>
+                    <span className="flex items-center gap-1 font-mono-tabular text-amber-300 shrink-0">
+                      <Eye className="h-3.5 w-3.5" />
+                      {activeWeather.visibilityMeters}m
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Settings Drawer directly anchored above bottom dock */}
             {settingsOpen && !dockCollapsed && (
               <div className="mb-2 max-h-[65dvh] w-[min(680px,95vw)] overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/95 p-4 text-xs text-slate-200">
@@ -1654,6 +1798,59 @@ export const GameHud: React.FC<GameHudProps> = ({
                           </>
                         )}
                       </button>
+                      <div className="border-t border-white/10 pt-2.5">
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <span className="font-semibold text-slate-200">
+                            Suasana & Cuaca
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-sky-300">
+                            Grip {Math.round(activeWeather.gripMultiplier * 100)}% · ~{activeWeather.visibilityMeters}m
+                          </span>
+                        </div>
+                        <div className="mb-1.5 grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-1">
+                          <button
+                            type="button"
+                            onClick={() => onSelectAtmosphere('night')}
+                            className={`flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-semibold cursor-pointer ${
+                              atmosphere === 'night'
+                                ? 'bg-indigo-400 text-slate-950'
+                                : 'text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            <Moon className="h-3 w-3" />
+                            <span>Malam</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSelectAtmosphere('sakura')}
+                            className={`flex items-center justify-center gap-1 rounded-md py-1 text-[11px] font-semibold cursor-pointer ${
+                              atmosphere === 'sakura'
+                                ? 'bg-pink-400 text-slate-950'
+                                : 'text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            <Sun className="h-3 w-3" />
+                            <span>Sakura</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-900 p-1">
+                          {WEATHER_MODES.map((w) => (
+                            <button
+                              key={w.id}
+                              type="button"
+                              onClick={() => onSelectWeather(w.id)}
+                              className={`rounded-md py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                weather === w.id
+                                  ? 'bg-sky-400 text-slate-950'
+                                  : 'text-slate-300 hover:bg-slate-800'
+                              }`}
+                            >
+                              {w.shortLabel}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
                         <span>Mod Landskap: Sentiasa Aktif</span>
                         <PWAInstallButton />
@@ -1800,36 +1997,48 @@ export const GameHud: React.FC<GameHudProps> = ({
 
               <div className="hidden h-5 w-px bg-white/10 sm:block" />
 
-              {/* Atmosphere, Settings, Audio, Touch, Fullscreen & Reset */}
+              {/* Atmosphere & Weather, Settings, Audio, Touch, Fullscreen & Reset */}
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={onToggleAtmosphere}
-                  className="flex items-center gap-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-                  title="Tukar Suasana"
+                  onClick={() => {
+                    if (settingsOpen) onToggleSettings();
+                    setAtmosphereOpen((v) => !v);
+                  }}
+                  onDoubleClick={onToggleAtmosphere}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    atmosphereOpen || weather !== 'clear'
+                      ? 'border-sky-400/60 bg-sky-500/15 text-sky-200'
+                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  title="Tukar Suasana (Malam/Sakura) & Cuaca (Cerah/Hujan/Kabus/Salji)"
                 >
                   {atmosphere === 'night' ? (
-                    <>
-                      <Moon className="h-3.5 w-3.5 text-indigo-300" />
-                      <span>Malam</span>
-                    </>
+                    <Moon className="h-3.5 w-3.5 text-indigo-300" />
                   ) : (
-                    <>
-                      <Sun className="h-3.5 w-3.5 text-pink-300" />
-                      <span>Sakura</span>
-                    </>
+                    <Sun className="h-3.5 w-3.5 text-pink-300" />
                   )}
+                  {weather === 'rain' && <CloudRain className="h-3.5 w-3.5 text-sky-300" />}
+                  {weather === 'fog' && <CloudFog className="h-3.5 w-3.5 text-slate-300" />}
+                  {weather === 'snow' && <Snowflake className="h-3.5 w-3.5 text-cyan-200" />}
+                  <span>
+                    {atmosphere === 'night' ? 'Malam' : 'Sakura'}
+                    {weather !== 'clear' ? ` · ${activeWeather.shortLabel}` : ''}
+                  </span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={onToggleSettings}
+                  onClick={() => {
+                    setAtmosphereOpen(false);
+                    onToggleSettings();
+                  }}
                   className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                     settingsOpen
                       ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
                       : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
                   }`}
-                  title="Tetapan Stereng, Tombol Skrin, Grafik & FPS"
+                  title="Tetapan Stereng, Cuaca, Tombol Skrin, Grafik & FPS"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                   <span>Tetapan</span>
