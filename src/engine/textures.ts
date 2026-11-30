@@ -17,6 +17,10 @@ export interface ProceduralTextures {
   toonGradientMap: THREE.DataTexture;
   driverFaceMap: THREE.CanvasTexture;
   shirtFoldMap: THREE.CanvasTexture;
+  tireMarkMap: THREE.CanvasTexture;
+  citySignMap: THREE.CanvasTexture;
+  cityFacadeMap: THREE.CanvasTexture;
+  crosswalkMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -178,17 +182,34 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   sctx.fillRect(0, 0, 128, 256);
   const shadowMap = new THREE.CanvasTexture(shadowCanvas);
 
-  // 8. Soft Smoke Particle Sprite Texture
+  // 8. Multi-Lobed Organic Smoke Particle Sprite Texture
   const smokeCanvas = document.createElement('canvas');
-  smokeCanvas.width = 128;
-  smokeCanvas.height = 128;
+  smokeCanvas.width = 256;
+  smokeCanvas.height = 256;
   const smctx = smokeCanvas.getContext('2d')!;
-  const smGrad = smctx.createRadialGradient(64, 64, 8, 64, 64, 60);
-  smGrad.addColorStop(0, 'rgba(241,245,249,0.72)');
-  smGrad.addColorStop(0.45, 'rgba(226,232,240,0.36)');
-  smGrad.addColorStop(1, 'rgba(203,213,225,0)');
-  smctx.fillStyle = smGrad;
-  smctx.fillRect(0, 0, 128, 128);
+  smctx.clearRect(0, 0, 256, 256);
+
+  const puffLobes: Array<[number, number, number, number]> = [
+    [128, 128, 86, 0.48],
+    [98, 114, 62, 0.36],
+    [156, 112, 60, 0.34],
+    [104, 150, 58, 0.32],
+    [152, 148, 56, 0.30],
+    [128, 92, 52, 0.28],
+    [128, 160, 48, 0.26],
+  ];
+  for (const [cx, cy, r, peak] of puffLobes) {
+    const lobeGrad = smctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+    lobeGrad.addColorStop(0, `rgba(255,255,255,${peak})`);
+    lobeGrad.addColorStop(0.42, `rgba(248,250,252,${peak * 0.58})`);
+    lobeGrad.addColorStop(0.75, `rgba(241,245,249,${peak * 0.18})`);
+    lobeGrad.addColorStop(1, 'rgba(241,245,249,0)');
+    smctx.fillStyle = lobeGrad;
+    smctx.beginPath();
+    smctx.arc(cx, cy, r, 0, Math.PI * 2);
+    smctx.fill();
+  }
+
   const smokeMap = new THREE.CanvasTexture(smokeCanvas);
   smokeMap.colorSpace = THREE.SRGBColorSpace;
 
@@ -394,6 +415,140 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const shirtFoldMap = new THREE.CanvasTexture(shirtCanvas);
   shirtFoldMap.colorSpace = THREE.SRGBColorSpace;
 
+  // 17. Procedural Tire Tread & Rubber Skid Decal Texture
+  const tireCanvas = document.createElement('canvas');
+  tireCanvas.width = 128;
+  tireCanvas.height = 256;
+  const tmctx = tireCanvas.getContext('2d')!;
+  tmctx.clearRect(0, 0, 128, 256);
+
+  // Horizontal tire contact profile: feathered outer edges + distinct tread blocks/ribs
+  const profileGrad = tmctx.createLinearGradient(0, 0, 128, 0);
+  profileGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
+  profileGrad.addColorStop(0.12, 'rgba(255,255,255,0.88)');
+  profileGrad.addColorStop(0.32, 'rgba(255,255,255,0.96)');
+  profileGrad.addColorStop(0.41, 'rgba(255,255,255,0.34)'); // inner tread groove
+  profileGrad.addColorStop(0.46, 'rgba(255,255,255,0.92)');
+  profileGrad.addColorStop(0.54, 'rgba(255,255,255,0.92)');
+  profileGrad.addColorStop(0.59, 'rgba(255,255,255,0.34)'); // inner tread groove
+  profileGrad.addColorStop(0.68, 'rgba(255,255,255,0.96)');
+  profileGrad.addColorStop(0.88, 'rgba(255,255,255,0.88)');
+  profileGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+  tmctx.fillStyle = profileGrad;
+  tmctx.fillRect(0, 0, 128, 256);
+
+  // Subtle diagonal tread sipes & rubber scrub striations (destination-out + soft overlay)
+  tmctx.globalCompositeOperation = 'destination-out';
+  tmctx.strokeStyle = 'rgba(0,0,0,0.28)';
+  tmctx.lineWidth = 3;
+  for (let y = -16; y < 272; y += 20) {
+    tmctx.beginPath();
+    tmctx.moveTo(10, y);
+    tmctx.lineTo(48, y + 9);
+    tmctx.moveTo(118, y);
+    tmctx.lineTo(80, y + 9);
+    tmctx.stroke();
+  }
+  // Micro asphalt grain breakup so skid marks integrate organically with road texture
+  for (let i = 0; i < 950; i++) {
+    const gx = 8 + Math.random() * 112;
+    const gy = Math.random() * 256;
+    tmctx.fillStyle = `rgba(0,0,0,${0.08 + Math.random() * 0.22})`;
+    tmctx.fillRect(gx, gy, 1.5, 3 + Math.random() * 5);
+  }
+  tmctx.globalCompositeOperation = 'source-over';
+
+  const tireMarkMap = new THREE.CanvasTexture(tireCanvas);
+  tireMarkMap.colorSpace = THREE.SRGBColorSpace;
+  tireMarkMap.wrapS = THREE.ClampToEdgeWrapping;
+  tireMarkMap.wrapT = THREE.RepeatWrapping;
+  tireMarkMap.anisotropy = maxAnisotropy;
+
+  // 18. Tokyo Urban Expressway Overhead Gantry Sign Texture
+  const citySignCanvas = document.createElement('canvas');
+  citySignCanvas.width = 512;
+  citySignCanvas.height = 160;
+  const csg = citySignCanvas.getContext('2d')!;
+  csg.fillStyle = '#0c3b7a';
+  csg.fillRect(0, 0, 512, 160);
+  csg.strokeStyle = '#f8fafc';
+  csg.lineWidth = 6;
+  csg.strokeRect(8, 8, 496, 144);
+  csg.fillStyle = '#22d3ee';
+  csg.fillRect(22, 22, 74, 42);
+  csg.fillStyle = '#082f49';
+  csg.font = 'bold 26px sans-serif';
+  csg.textAlign = 'center';
+  csg.fillText('C1', 59, 52);
+  csg.fillStyle = '#f8fafc';
+  csg.font = 'bold 34px sans-serif';
+  csg.fillText('東京 都心環状 · TOKYO', 292, 56);
+  csg.fillStyle = '#fde047';
+  csg.font = 'bold 24px sans-serif';
+  csg.fillText('渋谷 SHIBUYA ↗ · 首都高 DRIFT', 256, 118);
+  const citySignMap = new THREE.CanvasTexture(citySignCanvas);
+  citySignMap.colorSpace = THREE.SRGBColorSpace;
+  citySignMap.anisotropy = maxAnisotropy;
+
+  // 19. Procedural Anime City Skyscraper Lit Window Grid Facade Texture
+  const facadeCanvas = document.createElement('canvas');
+  facadeCanvas.width = 256;
+  facadeCanvas.height = 512;
+  const fdc = facadeCanvas.getContext('2d')!;
+  fdc.fillStyle = '#0f172a';
+  fdc.fillRect(0, 0, 256, 512);
+  // Subtle concrete/glass vertical structural ribs
+  fdc.fillStyle = '#1e293b';
+  for (let x = 0; x < 256; x += 32) {
+    fdc.fillRect(x, 0, 4, 512);
+  }
+  for (let y = 0; y < 512; y += 32) {
+    fdc.fillRect(0, y, 256, 4);
+  }
+  const winPalette = ['#fef08a', '#bae6fd', '#38bdf8', '#fde68a', '#f9a8d4', '#172554'];
+  let fSeed = 9012;
+  const fRand = () => {
+    fSeed = (fSeed * 1664525 + 1013904223) % 4294967296;
+    return fSeed / 4294967296;
+  };
+  for (let row = 0; row < 16; row++) {
+    const floorLitBias = row < 3 ? 0.8 : fRand();
+    for (let col = 0; col < 8; col++) {
+      const wx = col * 32 + 7;
+      const wy = row * 32 + 8;
+      const r = fRand();
+      if (r < 0.42 + floorLitBias * 0.28) {
+        const colIdx = Math.floor(fRand() * (winPalette.length - 1));
+        fdc.fillStyle = winPalette[colIdx];
+      } else {
+        fdc.fillStyle = '#172554';
+      }
+      fdc.fillRect(wx, wy, 20, 18);
+      // Subtle curtain/mullion detail
+      fdc.fillStyle = 'rgba(15, 23, 42, 0.35)';
+      fdc.fillRect(wx + 9, wy, 2, 18);
+    }
+  }
+  const cityFacadeMap = new THREE.CanvasTexture(facadeCanvas);
+  cityFacadeMap.colorSpace = THREE.SRGBColorSpace;
+  cityFacadeMap.wrapS = THREE.RepeatWrapping;
+  cityFacadeMap.wrapT = THREE.RepeatWrapping;
+  cityFacadeMap.anisotropy = maxAnisotropy;
+
+  // 20. Japanese Urban Zebra Crosswalk Texture
+  const cwCanvas = document.createElement('canvas');
+  cwCanvas.width = 256;
+  cwCanvas.height = 128;
+  const cwc = cwCanvas.getContext('2d')!;
+  cwc.clearRect(0, 0, 256, 128);
+  cwc.fillStyle = 'rgba(241, 245, 249, 0.9)';
+  for (let x = 10; x < 246; x += 34) {
+    cwc.fillRect(x, 8, 19, 112);
+  }
+  const crosswalkMap = new THREE.CanvasTexture(cwCanvas);
+  crosswalkMap.colorSpace = THREE.SRGBColorSpace;
+  crosswalkMap.anisotropy = maxAnisotropy;
+
   return {
     asphaltMap,
     asphaltNormalMap,
@@ -411,6 +566,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     toonGradientMap,
     driverFaceMap,
     shirtFoldMap,
+    tireMarkMap,
+    citySignMap,
+    cityFacadeMap,
+    crosswalkMap,
     dispose: () => {
       asphaltMap.dispose();
       asphaltNormalMap.dispose();
@@ -428,6 +587,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       toonGradientMap.dispose();
       driverFaceMap.dispose();
       shirtFoldMap.dispose();
+      tireMarkMap.dispose();
+      citySignMap.dispose();
+      cityFacadeMap.dispose();
+      crosswalkMap.dispose();
     },
   };
 }

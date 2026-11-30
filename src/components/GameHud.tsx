@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Aperture,
+  Award,
+  Building2,
   Camera,
   Check,
   ChevronDown,
@@ -27,6 +29,7 @@ import {
   Snowflake,
   Sun,
   Swords,
+  Trash2,
   Trophy,
   Volume2,
   VolumeX,
@@ -121,6 +124,7 @@ interface GameHudProps {
   onUpdatePhotoSettings: (patch: Partial<Omit<PhotoModeState, 'active'>>) => void;
   onResetPhotoCamera: () => void;
   onCapturePhoto: () => void;
+  onClearCareerRecords: () => void;
 }
 
 const TOUCH_BUTTON_META: Record<
@@ -215,9 +219,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   onUpdatePhotoSettings,
   onResetPhotoCamera,
   onCapturePhoto,
+  onClearCareerRecords,
 }) => {
   const [linkSteering, setLinkSteering] = useState(true);
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
+  const [careerOpen, setCareerOpen] = useState(false);
+  const [confirmClearCareer, setConfirmClearCareer] = useState(false);
   const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
@@ -247,8 +254,16 @@ export const GameHud: React.FC<GameHudProps> = ({
   useEffect(() => {
     if (settingsOpen || dockCollapsed || editingLayout || isReplay || isPhoto) {
       setAtmosphereOpen(false);
+      setCareerOpen(false);
+      setConfirmClearCareer(false);
     }
   }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto]);
+
+  useEffect(() => {
+    if (!careerOpen) {
+      setConfirmClearCareer(false);
+    }
+  }, [careerOpen]);
 
   useEffect(() => {
     if (canShowParkButton && activeDrift) {
@@ -916,12 +931,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </strong>
               </span>
               <span aria-hidden="true">·</span>
-              <span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (settingsOpen) onToggleSettings();
+                  setAtmosphereOpen(false);
+                  setCareerOpen((v) => !v);
+                }}
+                className="rounded px-1 -mx-1 hover:bg-white/10 transition-colors cursor-pointer"
+                title="Buka Papan Rekod Kerjaya (Career Records)"
+              >
                 Rekod{' '}
                 <strong className="font-mono-tabular text-amber-400">
                   {telemetry.bestScore.toLocaleString()}
                 </strong>
-              </span>
+              </button>
               <span aria-hidden="true">·</span>
               {selectedMap === 'mountain' ? (
                 <>
@@ -1308,6 +1332,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                     >
                       {m.id === 'mountain' ? (
                         <Mountain className="h-3.5 w-3.5" />
+                      ) : m.id === 'city' ? (
+                        <Building2 className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -1387,6 +1413,27 @@ export const GameHud: React.FC<GameHudProps> = ({
                 )}
               </button>
               <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => {
+                  if (settingsOpen) onToggleSettings();
+                  setAtmosphereOpen(false);
+                  setCareerOpen((v) => !v);
+                }}
+                className={`flex items-center gap-1.5 rounded-lg border px-4 py-2 font-display text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  careerOpen
+                    ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                    : 'border-amber-400/45 bg-amber-500/12 text-amber-200 hover:bg-amber-500/22'
+                }`}
+              >
+                <Award className="h-3.5 w-3.5" />
+                <span>
+                  Career Records
+                  {telemetry.career.sessions.length > 0
+                    ? ` (${telemetry.career.sessions.length})`
+                    : ''}
+                </span>
+              </button>
               {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
                 <button
                   type="button"
@@ -1701,8 +1748,240 @@ export const GameHud: React.FC<GameHudProps> = ({
               dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
             }`}
           >
+            {/* Career Records Leaderboard Popover anchored above bottom dock */}
+            {careerOpen && !atmosphereOpen && !settingsOpen && !dockCollapsed && (
+              <div className="mb-2 max-h-[66dvh] w-[min(720px,95vw)] overflow-y-auto rounded-xl border border-amber-400/35 bg-[#0a0d14]/96 p-3.5 text-xs text-slate-200 shadow-2xl">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Award className="h-4 w-4 text-amber-400" />
+                    <span className="font-display text-sm font-bold text-slate-100">
+                      Career Records · Rekod Kerjaya Drift
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {telemetry.career.sessions.length > 0 && (
+                      confirmClearCareer ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearCareerRecords();
+                              setConfirmClearCareer(false);
+                            }}
+                            className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-500 cursor-pointer"
+                          >
+                            Sahkan Padam
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearCareer(false)}
+                            className="rounded-md border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearCareer(true)}
+                          className="flex items-center gap-1 rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-red-300 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Padam Rekod</span>
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCareerOpen(false)}
+                      className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      aria-label="Tutup Career Records"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Career Summary Stats */}
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-lg border border-amber-400/25 bg-slate-900/90 px-3 py-2">
+                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Skor Sesi Terbaik
+                    </div>
+                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-amber-300">
+                      {telemetry.career.bestOverallScore.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-sky-400/20 bg-slate-900/90 px-3 py-2">
+                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Kombo Drift Terbaik
+                    </div>
+                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-sky-300">
+                      {telemetry.career.bestSingleDrift.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2">
+                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Sudut Puncak
+                    </div>
+                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-emerald-300">
+                      {telemetry.career.peakDriftAngleDeg}°
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2">
+                    <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Jumlah Sesi
+                    </div>
+                    <div className="mt-0.5 font-mono-tabular text-base font-bold text-slate-100">
+                      {telemetry.career.totalSessions}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Per-Track Best Records */}
+                <div className="mt-3">
+                  <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+                    Rekod Mengikut Litar
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                    {TRACK_MAPS.map((m) => {
+                      const rec = telemetry.career.trackRecords[m.id];
+                      return (
+                        <div
+                          key={m.id}
+                          className="rounded-lg border border-white/10 bg-slate-900/80 px-2.5 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="flex items-center gap-1 font-display text-[11px] font-bold text-slate-100">
+                              {m.id === 'mountain' ? (
+                                <Mountain className="h-3 w-3 text-sky-300" />
+                              ) : m.id === 'city' ? (
+                                <Building2 className="h-3 w-3 text-cyan-300" />
+                              ) : (
+                                <Route className="h-3 w-3 text-emerald-300" />
+                              )}
+                              {m.shortLabel}
+                            </span>
+                            <span className="font-mono-tabular text-xs font-bold text-amber-300">
+                              {rec ? rec.bestSessionScore.toLocaleString() : '—'}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                            <span className="truncate">{rec ? rec.carName : 'Tiada rekod'}</span>
+                            <span className="font-mono-tabular text-cyan-300 shrink-0 ml-1">
+                              {rec?.bestLapTime !== null && rec?.bestLapTime !== undefined
+                                ? formatLapTime(rec.bestLapTime)
+                                : '--:--.-'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Ranked Session Records Table */}
+                <div className="mt-3">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-slate-400">
+                      Sesi Drift Terbaik (Disimpan Lokal)
+                    </span>
+                    <span className="font-mono-tabular text-slate-400">
+                      Jumlah Kerjaya: {telemetry.career.cumulativeDriftScore.toLocaleString()}
+                    </span>
+                  </div>
+
+                  {telemetry.career.sessions.length === 0 ? (
+                    <div className="rounded-lg border border-white/10 bg-slate-900/60 px-4 py-5 text-center text-xs text-slate-400">
+                      Belum ada sesi drift direkodkan. Mula memandu dan tamatkan satu drift untuk menyimpan rekod kerjaya anda!
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {telemetry.career.sessions.map((entry, idx) => {
+                        const dateStr = new Date(entry.timestamp).toLocaleDateString('ms-MY', {
+                          day: '2-digit',
+                          month: 'short',
+                        });
+                        return (
+                          <div
+                            key={entry.id}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                              idx === 0
+                                ? 'border-amber-400/45 bg-amber-500/10'
+                                : 'border-white/10 bg-slate-900/80'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-display text-xs font-black ${
+                                  idx === 0
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : idx === 1
+                                      ? 'bg-slate-200 text-slate-950'
+                                      : idx === 2
+                                        ? 'bg-orange-400 text-slate-950'
+                                        : 'bg-slate-800 text-slate-300'
+                                }`}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-display text-xs font-bold text-slate-100 truncate">
+                                    {entry.carName}
+                                  </span>
+                                  <span className="text-[10px] text-sky-300 shrink-0">
+                                    · {entry.mapName}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-slate-400">
+                                  <span>
+                                    Kombo Terbaik:{' '}
+                                    <strong className="font-mono-tabular text-slate-200">
+                                      +{entry.bestSingleDrift.toLocaleString()}
+                                    </strong>
+                                  </span>
+                                  <span>·</span>
+                                  <span>
+                                    Puncak{' '}
+                                    <strong className="font-mono-tabular text-emerald-300">
+                                      {entry.peakAngleDeg}°
+                                    </strong>
+                                  </span>
+                                  <span>·</span>
+                                  <span>
+                                    <strong className="font-mono-tabular text-slate-200">
+                                      {entry.peakSpeedKmh}
+                                    </strong>{' '}
+                                    km/j
+                                  </span>
+                                  <span>·</span>
+                                  <span>{dateStr}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="text-right shrink-0">
+                              <div className="font-mono-tabular text-sm font-bold text-amber-300">
+                                {entry.sessionScore.toLocaleString()}
+                              </div>
+                              {entry.bestLapTime !== null && (
+                                <div className="font-mono-tabular text-[10px] text-cyan-300">
+                                  Lap {formatLapTime(entry.bestLapTime)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Atmosphere & Weather Popover anchored above bottom dock */}
-            {atmosphereOpen && !settingsOpen && !dockCollapsed && (
+            {atmosphereOpen && !settingsOpen && !careerOpen && !dockCollapsed && (
               <div className="mb-2 w-[min(540px,95vw)] rounded-xl border border-sky-400/35 bg-[#0a0d14]/96 p-3.5 text-xs text-slate-200 shadow-2xl">
                 <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                   <div className="flex items-center gap-2">
@@ -2186,7 +2465,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
               <div className="hidden h-5 w-px bg-white/10 sm:block" />
 
-              {/* Two-Map Selection Segmented Buttons */}
+              {/* Map Selection Segmented Buttons */}
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 {TRACK_MAPS.map((m) => {
                   const active = m.id === selectedMap;
@@ -2203,6 +2482,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                     >
                       {m.id === 'mountain' ? (
                         <Mountain className="h-3.5 w-3.5" />
+                      ) : m.id === 'city' ? (
+                        <Building2 className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -2276,6 +2557,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   onClick={() => {
                     if (settingsOpen) onToggleSettings();
+                    setCareerOpen(false);
                     setAtmosphereOpen((v) => !v);
                   }}
                   onDoubleClick={onToggleAtmosphere}
@@ -2304,6 +2586,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   onClick={() => {
                     setAtmosphereOpen(false);
+                    setCareerOpen(false);
                     onToggleSettings();
                   }}
                   className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
@@ -2315,6 +2598,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                   <span>Tetapan</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (settingsOpen) onToggleSettings();
+                    setAtmosphereOpen(false);
+                    setCareerOpen((v) => !v);
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    careerOpen
+                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  title="Papan Rekod Kerjaya (Career Records)"
+                >
+                  <Award className="h-3.5 w-3.5 text-amber-400" />
+                  <span>
+                    Rekod
+                    {telemetry.career.sessions.length > 0
+                      ? ` (${telemetry.career.sessions.length})`
+                      : ''}
+                  </span>
                 </button>
 
                 <button

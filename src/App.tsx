@@ -96,6 +96,15 @@ const INITIAL_TELEMETRY: HudTelemetry = {
     rollDeg: 0,
     filter: 'none',
   },
+  career: {
+    bestOverallScore: 0,
+    bestSingleDrift: 0,
+    peakDriftAngleDeg: 0,
+    totalSessions: 0,
+    cumulativeDriftScore: 0,
+    trackRecords: {},
+    sessions: [],
+  },
 };
 
 function loadSavedSettings(): GameSettings {
@@ -539,6 +548,10 @@ export default function App() {
     engineRef.current?.resetPhotoCamera();
   }, []);
 
+  const handleClearCareerRecords = useCallback(() => {
+    engineRef.current?.clearCareerRecords();
+  }, []);
+
   const handleCapturePhoto = useCallback(() => {
     const dataUrl = engineRef.current?.capturePhotoDataUrl();
     if (!dataUrl) return;
@@ -646,6 +659,7 @@ export default function App() {
           onUpdatePhotoSettings={handleUpdatePhotoSettings}
           onResetPhotoCamera={handleResetPhotoCamera}
           onCapturePhoto={handleCapturePhoto}
+          onClearCareerRecords={handleClearCareerRecords}
         />
       </div>
     </main>

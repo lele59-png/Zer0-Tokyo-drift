@@ -1,6 +1,6 @@
 export type CarId = 'ae86' | 's15' | 'fd3s' | 'r34';
 
-export type TrackMapId = 'circuit' | 'mountain';
+export type TrackMapId = 'circuit' | 'mountain' | 'city';
 
 export interface TrackMapSpec {
   id: TrackMapId;
@@ -27,6 +27,14 @@ export const TRACK_MAPS: TrackMapSpec[] = [
     jpName: '秋名ヒルクライム',
     description: 'Pendakian gunung curam dengan selekoh hairpin bertingkat',
     isPointToPoint: true,
+  },
+  {
+    id: 'city',
+    name: 'Tokyo · Jalan Bandar',
+    shortLabel: 'Jalan Bandar',
+    jpName: '東京シティ · 首都高',
+    description: 'Litar jalan bandar bercahaya neon dengan selekoh 90° & lebuh raya lurus',
+    isPointToPoint: false,
   },
 ];
 
@@ -422,6 +430,39 @@ export interface RaceTelemetry {
   highestBotBeaten: number;
 }
 
+export interface CareerRecordEntry {
+  id: string;
+  sessionScore: number;
+  bestSingleDrift: number;
+  peakAngleDeg: number;
+  peakSpeedKmh: number;
+  bestLapTime: number | null;
+  carId: CarId;
+  carName: string;
+  mapId: TrackMapId;
+  mapName: string;
+  weather: WeatherMode;
+  timestamp: number;
+}
+
+export interface CareerTrackRecord {
+  bestSessionScore: number;
+  bestSingleDrift: number;
+  bestLapTime: number | null;
+  carId: CarId;
+  carName: string;
+}
+
+export interface CareerRecordsState {
+  bestOverallScore: number;
+  bestSingleDrift: number;
+  peakDriftAngleDeg: number;
+  totalSessions: number;
+  cumulativeDriftScore: number;
+  trackRecords: Partial<Record<TrackMapId, CareerTrackRecord>>;
+  sessions: CareerRecordEntry[];
+}
+
 export interface HudTelemetry {
   speedKmh: number;
   rpmRatio: number; // 0..1
@@ -445,6 +486,7 @@ export interface HudTelemetry {
   photo: PhotoModeState;
   replay: ReplayPlaybackState;
   race: RaceTelemetry;
+  career: CareerRecordsState;
 }
 
 export type TouchButtonId = 'steering' | 'brake' | 'handbrake' | 'throttle';

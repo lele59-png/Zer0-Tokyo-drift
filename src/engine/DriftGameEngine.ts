@@ -6,6 +6,8 @@ import {
   BotLevel,
   BotTierSpec,
   CameraMode,
+  CareerRecordEntry,
+  CareerRecordsState,
   CarId,
   CarSpec,
   ControlInputs,
@@ -40,6 +42,103 @@ import {
 
 const BEST_SCORE_KEY = 'touge_drift_best_score_v1';
 const HIGHEST_BOT_KEY = 'touge_drift_highest_bot_v1';
+const CAREER_RECORDS_KEY = 'touge_drift_career_records_v1';
+const MAX_CAREER_SESSIONS = 10;
+
+function createEmptyCareerRecords(): CareerRecordsState {
+  return {
+    bestOverallScore: 0,
+    bestSingleDrift: 0,
+    peakDriftAngleDeg: 0,
+    totalSessions: 0,
+    cumulativeDriftScore: 0,
+    trackRecords: {},
+    sessions: [],
+  };
+}
+
+function loadCareerRecords(fallbackBestScore: number): CareerRecordsState {
+  const empty = createEmptyCareerRecords();
+  try {
+    const raw = localStorage.getItem(CAREER_RECORDS_KEY);
+    if (!raw) {
+      empty.bestOverallScore = fallbackBestScore;
+      return empty;
+    }
+    const parsed = JSON.parse(raw) as Partial<CareerRecordsState>;
+    const sessions: CareerRecordEntry[] = Array.isArray(parsed.sessions)
+      ? parsed.sessions
+          .filter(
+            (s): s is CareerRecordEntry =>
+              Boolean(s) &&
+              typeof s.id === 'string' &&
+              typeof s.sessionScore === 'number' &&
+              typeof s.carName === 'string' &&
+              typeof s.mapId === 'string',
+          )
+          .map((s): CareerRecordEntry => {
+            const mapId: TrackMapId =
+              s.mapId === 'mountain' || s.mapId === 'city' ? s.mapId : 'circuit';
+            const weather: WeatherMode =
+              s.weather === 'rain' || s.weather === 'fog' || s.weather === 'snow'
+                ? s.weather
+                : 'clear';
+            const carId: CarId =
+              s.carId === 's15' || s.carId === 'fd3s' || s.carId === 'r34' ? s.carId : 'ae86';
+            return {
+              id: s.id,
+              sessionScore: Math.max(0, Math.round(s.sessionScore)),
+              bestSingleDrift: Math.max(0, Math.round(s.bestSingleDrift || 0)),
+              peakAngleDeg: Math.max(0, Math.round(s.peakAngleDeg || 0)),
+              peakSpeedKmh: Math.max(0, Math.round(s.peakSpeedKmh || 0)),
+              bestLapTime: typeof s.bestLapTime === 'number' ? s.bestLapTime : null,
+              carId,
+              carName: s.carName,
+              mapId,
+              mapName: typeof s.mapName === 'string' ? s.mapName : 'Hakone',
+              weather,
+              timestamp: typeof s.timestamp === 'number' ? s.timestamp : Date.now(),
+            };
+          })
+          .sort(
+            (a, b) =>
+              b.sessionScore - a.sessionScore ||
+              b.bestSingleDrift - a.bestSingleDrift ||
+              b.timestamp - a.timestamp,
+          )
+          .slice(0, MAX_CAREER_SESSIONS)
+      : [];
+
+    const bestFromSessions = sessions.reduce(
+      (max, item) => Math.max(max, item.sessionScore),
+      0,
+    );
+    return {
+      bestOverallScore: Math.max(
+        fallbackBestScore,
+        Math.round(Number(parsed.bestOverallScore) || 0),
+        bestFromSessions,
+      ),
+      bestSingleDrift: Math.max(0, Math.round(Number(parsed.bestSingleDrift) || 0)),
+      peakDriftAngleDeg: Math.max(0, Math.round(Number(parsed.peakDriftAngleDeg) || 0)),
+      totalSessions: Math.max(sessions.length, Math.round(Number(parsed.totalSessions) || 0)),
+      cumulativeDriftScore: Math.max(0, Math.round(Number(parsed.cumulativeDriftScore) || 0)),
+      trackRecords:
+        parsed.trackRecords && typeof parsed.trackRecords === 'object'
+          ? { ...parsed.trackRecords }
+          : {},
+      sessions,
+    };
+  } catch {
+    empty.bestOverallScore = fallbackBestScore;
+    return empty;
+  }
+}
+
+// Slip-angle thresholds for the particle-based drift smoke system
+const DRIFT_SMOKE_SLIP_THRESHOLD_DEG = 8.0;
+const DRIFT_SMOKE_FULL_SLIP_DEG = 42.0;
+const DRIFT_SMOKE_MIN_SPEED_KMH = 14;
 
 // Module-scope reusable math objects (Zero GC in render loop)
 const _vFwd = new THREE.Vector3();
@@ -47,10 +146,14 @@ const _vRight = new THREE.Vector3();
 const _vCamTarget = new THREE.Vector3();
 const _vLookTarget = new THREE.Vector3();
 const _vTrailPos = new THREE.Vector3();
+const _vTireOffset = new THREE.Vector3();
+const _vTireSmokeVel = new THREE.Vector3();
 const _botFwd = new THREE.Vector3();
 const _botRight = new THREE.Vector3();
 const _botTrailPos = new THREE.Vector3();
 const _tracksideAnchor = new THREE.Vector3();
+const _vShakeRight = new THREE.Vector3();
+const _vShakeUp = new THREE.Vector3();
 const _replaySample: ReplayFrame = {
   time: 0,
   posX: 0,
@@ -129,10 +232,9 @@ export class DriftGameEngine {
   private bodyPitch = 0;
   private carSlopePitch = 0;
   private carSlopeRoll = 0;
-  private trailAccum = 0;
+  private smokeEmitAccum = 0;
   private prevThrottle = false;
   private exhaustFlameTimer = 0;
-  private smokeToggle = false;
   private isParked = false;
   private parkedRevRpm = 0.16;
   private parkThrottleHintTimer = 0;
@@ -147,7 +249,7 @@ export class DriftGameEngine {
   private replayClipSource: ReplayClipSource = 'best';
   private replayCameraMode: ReplayCameraMode = 'auto';
   private replayAutoCutIndex = -1;
-  private replayTrailAccum = 0;
+  private replaySmokeAccum = 0;
   private replayPrevPosX = 0;
   private replayPrevPosZ = 0;
   private savedLiveState: {
@@ -181,11 +283,24 @@ export class DriftGameEngine {
   private lastEventTone: 'amber' | 'cyan' | 'red' | null = null;
   private eventBannerTimer = 0;
 
-  // Camera smoothing state
+  // Career Records & Active Session Persistence
+  private careerRecords: CareerRecordsState = createEmptyCareerRecords();
+  private careerSnapshot: CareerRecordsState = createEmptyCareerRecords();
+  private sessionId = '';
+  private sessionRecorded = false;
+  private sessionScore = 0;
+  private sessionBestSingleDrift = 0;
+  private sessionPeakAngleDeg = 0;
+  private sessionPeakSpeedKmh = 0;
+
+  // Camera smoothing & dynamic screen shake state
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private previewOrbitAngle = -0.55;
   private animTime = 0;
+  private cameraShakeIntensity = 0;
+  private cameraShakeImpact = 0;
+  private cameraShakePhase = 0;
 
   // Handbrake-Parked & Photo Mode interactive orbit state
   private isLandscapeRotated = false;
@@ -238,7 +353,7 @@ export class DriftGameEngine {
   private botReachedMid = false;
   private botFinished = false;
   private botFinishTime: number | null = null;
-  private botTrailAccum = 0;
+  private botSmokeAccum = 0;
   private racePhase: RacePhase = 'idle';
   private raceCountdownTimer = 0;
   private raceLastBeep = 4;
@@ -291,6 +406,11 @@ export class DriftGameEngine {
       this.bestScore = 0;
       this.highestBotBeaten = 0;
     }
+
+    this.careerRecords = loadCareerRecords(this.bestScore);
+    this.bestScore = Math.max(this.bestScore, this.careerRecords.bestOverallScore);
+    this.syncCareerSnapshot();
+    this.beginFreshCareerSession();
 
     this.isSoftwareGl = detectSoftwareWebGL();
     this.renderer = new THREE.WebGLRenderer({
@@ -561,6 +681,10 @@ export class DriftGameEngine {
   public selectCar(carId: CarId): void {
     const found = JAPANESE_CARS.find((c) => c.id === carId);
     if (!found || found.id === this.carSpec.id) return;
+    if (this.sessionScore > 0) {
+      this.totalScore = 0;
+      this.beginFreshCareerSession();
+    }
     this.applyCarSpec(found);
   }
 
@@ -589,6 +713,8 @@ export class DriftGameEngine {
     this.track.dispose();
     this.track = buildTougeTrack(nextMapId, this.textures, this.isSoftwareGl);
     this.scene.add(this.track.group);
+    this.effects.clearSkids();
+    this.effects.clearSmoke();
     this.applyAtmosphere(this.atmosphere);
   }
 
@@ -683,6 +809,8 @@ export class DriftGameEngine {
   public enterPhotoMode(): void {
     if (this.photoModeActive) return;
     this.photoModeActive = true;
+    this.cameraShakeIntensity = 0;
+    this.cameraShakeImpact = 0;
     this.clearAllInputs();
     this.orbitPointers.clear();
 
@@ -858,8 +986,9 @@ export class DriftGameEngine {
     this.replayPaused = false;
     this.replayTime = 0;
     this.replayAutoCutIndex = -1;
-    this.replayTrailAccum = 0;
+    this.replaySmokeAccum = 0;
     this.effects.clearSkids();
+    this.effects.clearSmoke();
 
     if (clip.mapId !== this.mapId) {
       this.swapTrackMap(clip.mapId);
@@ -886,6 +1015,7 @@ export class DriftGameEngine {
     this.replayPaused = false;
     this.replayClip = null;
     this.effects.clearSkids();
+    this.effects.clearSmoke();
 
     if (this.savedLiveState) {
       const s = this.savedLiveState;
@@ -946,7 +1076,9 @@ export class DriftGameEngine {
     if (!this.replayActive || !this.replayClip) return;
     this.replayTime = THREE.MathUtils.clamp(timeSec, 0, this.replayClip.duration);
     this.replayAutoCutIndex = -1;
+    this.replaySmokeAccum = 0;
     this.effects.clearSkids();
+    this.effects.clearSmoke();
     this.updateTracksideAnchor(this.replayTime);
   }
 
@@ -969,11 +1101,14 @@ export class DriftGameEngine {
     this.bodyRoll = 0;
     this.bodyPitch = 0;
     this.isParked = false;
+    this.cameraShakeIntensity = 0;
+    this.cameraShakeImpact = 0;
     this.exhaustFlameTimer = 0;
     this.activeDriftPoints = 0;
     this.comboMultiplier = 1;
     this.carRig.exhaustFlame.visible = false;
     this.carRig.chassisGroup.rotation.set(0, 0, 0);
+    this.effects.endAllTireStreams();
     this.updateCarGroundOrientation(
       closest.surfaceY,
       closest.slopeGradX,
@@ -1006,7 +1141,7 @@ export class DriftGameEngine {
     this.botFinished = false;
     this.botFinishTime = null;
     this.botRaceProgress = 0;
-    this.botTrailAccum = 0;
+    this.botSmokeAccum = 0;
 
     if (this.botRig) {
       this.botRig.exhaustFlame.visible = false;
@@ -1066,9 +1201,15 @@ export class DriftGameEngine {
     this.bodyRoll = 0;
     this.bodyPitch = 0;
     this.isParked = false;
+    this.cameraShakeIntensity = 0;
+    this.cameraShakeImpact = 0;
     this.exhaustFlameTimer = 0;
     this.activeDriftPoints = 0;
     this.comboMultiplier = 1;
+    if (this.sessionScore > 0 || this.totalScore > 0) {
+      this.totalScore = 0;
+      this.beginFreshCareerSession();
+    }
     this.currentLapTime = 0;
     this.reachedMidSector = false;
     this.summitReachedThisRun = false;
@@ -1084,7 +1225,9 @@ export class DriftGameEngine {
     this.playerFinishTime = null;
     this.raceWinner = null;
 
+    this.smokeEmitAccum = 0;
     this.effects.clearSkids();
+    this.effects.clearSmoke();
 
     this.carRig.exhaustFlame.visible = false;
     this.carRig.chassisGroup.rotation.set(0, 0, 0);
@@ -1187,13 +1330,20 @@ export class DriftGameEngine {
 
     this.keyLight.intensity = keyIntensity;
     this.fillLight.intensity = fillIntensity;
-    this.track.groundMaterial.color.setHex(groundHex);
+    const finalGroundHex =
+      this.mapId === 'city' && weather !== 'snow'
+        ? isNight
+          ? 0x0f172a
+          : 0x1e2433
+        : groundHex;
+    this.track.groundMaterial.color.setHex(finalGroundHex);
     this.track.roadMaterial.color.setHex(roadHex);
     this.track.fujiSnowMaterial.emissiveIntensity = fujiSnowEmissive;
     this.carHeadlight.intensity = headlightSpot;
     this.carRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
     if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
 
+    this.effects.setAtmosphere(mode);
     this.effects.setWeather(weather);
     this.weatherEffects.setWeather(weather, mode, this.settings.graphicsQuality);
   }
@@ -1458,7 +1608,14 @@ export class DriftGameEngine {
           if (relVn < 0) {
             this.vel.x -= nx * relVn * 1.1;
             this.vel.z -= nz * relVn * 1.1;
-            if (Math.abs(relVn) > 3.5) {
+            const impactMag = Math.abs(relVn);
+            if (impactMag > 2.0) {
+              this.cameraShakeImpact = Math.max(
+                this.cameraShakeImpact,
+                THREE.MathUtils.clamp((impactMag - 2.0) / 14, 0.15, 0.9),
+              );
+            }
+            if (impactMag > 3.5) {
               this.audio.playImpact();
             }
           }
@@ -1489,6 +1646,12 @@ export class DriftGameEngine {
         this.vel.z -= closest.sample.right.z * sign * vOut * 1.35;
         this.vel.multiplyScalar(0.76);
 
+        if (vOut > 2.0) {
+          this.cameraShakeImpact = Math.max(
+            this.cameraShakeImpact,
+            THREE.MathUtils.clamp((vOut - 2.0) / 16, 0.18, 1.0),
+          );
+        }
         if (vOut > 5.5) {
           this.audio.playImpact();
           if (this.activeDriftPoints > 80) {
@@ -1527,6 +1690,7 @@ export class DriftGameEngine {
         if (this.currentLapTime > 8) {
           if (this.bestLapTime === null || this.currentLapTime < this.bestLapTime) {
             this.bestLapTime = this.currentLapTime;
+            this.recordCareerLapTime(this.bestLapTime);
             if (this.gameMode !== 'race') {
               this.triggerEvent('REKOD PUSINGAN BAHARU!', 'cyan');
             }
@@ -1553,6 +1717,7 @@ export class DriftGameEngine {
         if (this.currentLapTime > 8) {
           if (this.bestLapTime === null || this.currentLapTime < this.bestLapTime) {
             this.bestLapTime = this.currentLapTime;
+            this.recordCareerLapTime(this.bestLapTime);
             if (this.gameMode !== 'race') {
               this.triggerEvent('REKOD PENDAKIAN PUNCAK! +1,500', 'cyan');
             }
@@ -1560,14 +1725,7 @@ export class DriftGameEngine {
             this.triggerEvent('PUNCAK DICAPAI! +1,500', 'cyan');
           }
           this.totalScore += 1500;
-          if (this.totalScore > this.bestScore) {
-            this.bestScore = this.totalScore;
-            try {
-              localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
-            } catch {
-              // ignore storage errors
-            }
-          }
+          this.recordCareerScoreEvent(1500);
           this.lapCount++;
 
           if (this.gameMode === 'race' && this.racePhase === 'racing' && !this.playerRaceFinished) {
@@ -1598,8 +1756,19 @@ export class DriftGameEngine {
       speedKmh > 20 &&
       (slipAngleDeg > 9 || (inputs.handbrake && speedKmh > 22 && Math.abs(rawSteerDir) > 0.12));
 
+    if (this.isPlaying && !this.isParked) {
+      const roundedSpeed = Math.round(speedKmh);
+      if (roundedSpeed > this.sessionPeakSpeedKmh) {
+        this.sessionPeakSpeedKmh = roundedSpeed;
+      }
+    }
+
     if (isDrifting) {
       this.driftEndTimer = 1.15;
+      const roundedAngle = Math.round(slipAngleDeg);
+      if (roundedAngle > this.sessionPeakAngleDeg) {
+        this.sessionPeakAngleDeg = roundedAngle;
+      }
       const rate = (slipAngleDeg * 1.3 + speedKmh * 0.6) * 3.8 * wSpec.driftBonusMultiplier;
       this.activeDriftPoints += rate * this.comboMultiplier * dt;
 
@@ -1628,14 +1797,7 @@ export class DriftGameEngine {
       if (this.driftEndTimer <= 0) {
         const banked = Math.round(this.activeDriftPoints);
         this.totalScore += banked;
-        if (this.totalScore > this.bestScore) {
-          this.bestScore = this.totalScore;
-          try {
-            localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
-          } catch {
-            // ignore storage errors
-          }
-        }
+        this.recordCareerScoreEvent(banked, banked);
         this.replayRecorder.notifyDriftEnded(
           banked,
           this.carSpec.id,
@@ -1724,46 +1886,185 @@ export class DriftGameEngine {
       this.carRig.exhaustFlame.visible = false;
     }
 
-    // Spawn Drift Tire Smoke / Rain & Snow Rooster-Tail Spray
+    // Particle-Based Drift Tire Smoke (triggered when slip angle exceeds threshold) & Skid Marks
     const isWetOrSnow = this.weather === 'rain' || this.weather === 'snow';
-    const slipIntensity = isDrifting
-      ? THREE.MathUtils.clamp((slipAngleDeg - 8) / 38 + (inputs.handbrake ? 0.35 : 0), 0.15, 1.0)
-      : isWetOrSnow && this.isPlaying && !this.isParked && speedKmh > 42
-        ? THREE.MathUtils.clamp((speedKmh - 42) / 160, 0.14, 0.35)
+    const slipThresholdExceeded =
+      this.isPlaying &&
+      !this.isParked &&
+      speedKmh >= DRIFT_SMOKE_MIN_SPEED_KMH &&
+      slipAngleDeg >= DRIFT_SMOKE_SLIP_THRESHOLD_DEG;
+    const isHandbrakeSlide =
+      this.isPlaying &&
+      !this.isParked &&
+      inputs.handbrake &&
+      speedKmh >= 10 &&
+      (slipAngleDeg >= 4.5 || Math.abs(rawSteerDir) > 0.12);
+    const isSmokeDrifting = slipThresholdExceeded || isHandbrakeSlide;
+
+    let smokeIntensity = 0;
+    if (isSmokeDrifting) {
+      const angleNorm = THREE.MathUtils.clamp(
+        (slipAngleDeg - DRIFT_SMOKE_SLIP_THRESHOLD_DEG) /
+          (DRIFT_SMOKE_FULL_SLIP_DEG - DRIFT_SMOKE_SLIP_THRESHOLD_DEG),
+        0,
+        1,
+      );
+      const handbrakeBoost = inputs.handbrake ? 0.24 : 0;
+      const throttleBoost = inputs.throttle ? 0.14 : 0;
+      smokeIntensity = THREE.MathUtils.clamp(
+        0.22 + angleNorm * 0.72 + handbrakeBoost + throttleBoost,
+        0.2,
+        1.0,
+      );
+    }
+
+    const sprayIntensity =
+      !isSmokeDrifting && isWetOrSnow && this.isPlaying && !this.isParked && speedKmh > 42
+        ? THREE.MathUtils.clamp((speedKmh - 42) / 160, 0.14, 0.34)
         : 0;
 
-    const trailThreshold =
-      this.settings.graphicsQuality === 'low'
-        ? 0.95
+    const qualityScale =
+      this.isSoftwareGl || this.settings.graphicsQuality === 'low'
+        ? 0.42
         : this.settings.graphicsQuality === 'medium'
-          ? 0.56
-          : 0.48;
+          ? 0.75
+          : 1.0;
 
-    if (slipIntensity > 0.12) {
-      this.trailAccum += speed * dt;
-      if (this.trailAccum > trailThreshold) {
-        this.trailAccum = 0;
-        const travelYaw = speed > 1.5 ? Math.atan2(this.vel.x, this.vel.z) : this.yaw;
-        this.smokeToggle = !this.smokeToggle;
-        const spawnSmoke = this.settings.graphicsQuality !== 'low' || this.smokeToggle;
+    // 1. Decal-Based Road-Conforming Tire Mark System (drifting + any tire traction loss)
+    const isLaunchWheelspin =
+      this.isPlaying &&
+      !this.isParked &&
+      inputs.throttle &&
+      speedKmh >= 6 &&
+      speedKmh < 38 &&
+      (Math.abs(rawSteerDir) > 0.36 || (this.weather !== 'clear' && vForward > 2));
+    const isHardBrakeLockup =
+      this.isPlaying &&
+      !this.isParked &&
+      inputs.brake &&
+      vForward > 6.5 &&
+      (speedKmh > 46 || this.weather === 'rain' || this.weather === 'snow');
+    const isMinorLateralScrub =
+      this.isPlaying && !this.isParked && speedKmh >= 18 && slipAngleDeg >= 5.5;
 
-        for (const side of [-0.78, 0.78]) {
-          _vTrailPos.set(
-            this.pos.x - _vFwd.x * 1.28 + _vRight.x * side,
-            this.pos.y,
-            this.pos.z - _vFwd.z * 1.28 + _vRight.z * side,
-          );
-          this.effects.spawnDriftTrail(
-            _vTrailPos.x,
-            this.pos.y,
-            _vTrailPos.z,
-            travelYaw,
-            this.carSlopePitch,
-            slipIntensity,
-            spawnSmoke,
-          );
+    const rearTractionLoss =
+      isSmokeDrifting || isLaunchWheelspin || isHardBrakeLockup || isMinorLateralScrub;
+    const frontTractionLoss =
+      isHardBrakeLockup || (isSmokeDrifting && slipAngleDeg >= 20 && speedKmh >= 24);
+
+    const rearDecalIntensity = isSmokeDrifting
+      ? smokeIntensity
+      : isHardBrakeLockup
+        ? THREE.MathUtils.clamp(speedKmh / 125, 0.35, 0.78)
+        : isLaunchWheelspin
+          ? 0.42
+          : isMinorLateralScrub
+            ? THREE.MathUtils.clamp((slipAngleDeg - 5.0) / 10, 0.16, 0.38)
+            : 0;
+    const frontDecalIntensity = isHardBrakeLockup
+      ? THREE.MathUtils.clamp(speedKmh / 130, 0.32, 0.74)
+      : THREE.MathUtils.clamp((slipAngleDeg - 18) / 28, 0.16, 0.45);
+
+    const decalStepDist =
+      this.settings.graphicsQuality === 'low' || this.isSoftwareGl ? 0.72 : 0.42;
+    const travelYaw = speed > 1.2 ? Math.atan2(this.vel.x, this.vel.z) : this.yaw;
+
+    // Rear Left & Rear Right continuous tire decals projected flush onto road plane
+    for (const [streamId, side] of [
+      ['playerRL', 0.84],
+      ['playerRR', -0.84],
+    ] as const) {
+      _vTrailPos.set(
+        this.pos.x - _vFwd.x * 1.3 + _vRight.x * side,
+        0,
+        this.pos.z - _vFwd.z * 1.3 + _vRight.z * side,
+      );
+      const wheelSurfaceY =
+        closest.surfaceY +
+        (_vTrailPos.x - this.pos.x) * closest.slopeGradX +
+        (_vTrailPos.z - this.pos.z) * closest.slopeGradZ;
+      this.effects.updateTireDecal(
+        streamId,
+        _vTrailPos.x,
+        wheelSurfaceY,
+        _vTrailPos.z,
+        travelYaw,
+        rearDecalIntensity,
+        rearTractionLoss,
+        decalStepDist,
+      );
+    }
+
+    // Front Left & Front Right tire decals on heavy ABS-lockup braking or deep-angle scrub
+    for (const [streamId, side] of [
+      ['playerFL', 0.84],
+      ['playerFR', -0.84],
+    ] as const) {
+      _vTrailPos.set(
+        this.pos.x + _vFwd.x * 1.32 + _vRight.x * side,
+        0,
+        this.pos.z + _vFwd.z * 1.32 + _vRight.z * side,
+      );
+      const wheelSurfaceY =
+        closest.surfaceY +
+        (_vTrailPos.x - this.pos.x) * closest.slopeGradX +
+        (_vTrailPos.z - this.pos.z) * closest.slopeGradZ;
+      this.effects.updateTireDecal(
+        streamId,
+        _vTrailPos.x,
+        wheelSurfaceY,
+        _vTrailPos.z,
+        travelYaw,
+        frontDecalIntensity,
+        frontTractionLoss,
+        decalStepDist,
+      );
+    }
+
+    // 2. Particle-Based Drift Smoke / Wet Spray (time-based cadence per rear tire)
+    const activePlumeIntensity = isSmokeDrifting ? smokeIntensity : sprayIntensity;
+    if (activePlumeIntensity > 0.05) {
+      const emitRateHz =
+        (isSmokeDrifting ? 16 + activePlumeIntensity * 34 : 8 + activePlumeIntensity * 14) *
+        qualityScale;
+      this.smokeEmitAccum += dt * emitRateHz;
+
+      if (this.smokeEmitAccum >= 1) {
+        const puffsPerTire = Math.min(2, Math.floor(this.smokeEmitAccum));
+        this.smokeEmitAccum -= puffsPerTire;
+
+        const latSign = Math.abs(vLateral) > 0.35 ? Math.sign(vLateral) : 0;
+        const kickBack = 1.6 + activePlumeIntensity * 2.8;
+        const kickLat = 0.65 + activePlumeIntensity * 1.5;
+
+        for (let p = 0; p < puffsPerTire; p++) {
+          for (const side of [-0.84, 0.84]) {
+            _vTireOffset
+              .set(side, 0.14, -1.3)
+              .applyEuler(this.carRig.root.rotation)
+              .add(this.pos);
+
+            _vTireSmokeVel.set(
+              this.vel.x * 0.22 - _vFwd.x * kickBack - _vRight.x * latSign * kickLat,
+              0.65 + activePlumeIntensity * 1.15,
+              this.vel.z * 0.22 - _vFwd.z * kickBack - _vRight.z * latSign * kickLat,
+            );
+
+            this.effects.spawnSmokePuff({
+              x: _vTireOffset.x,
+              y: _vTireOffset.y,
+              z: _vTireOffset.z,
+              vx: _vTireSmokeVel.x,
+              vy: _vTireSmokeVel.y,
+              vz: _vTireSmokeVel.z,
+              intensity: activePlumeIntensity,
+              isSprayOnly: !isSmokeDrifting,
+            });
+          }
         }
       }
+    } else {
+      this.smokeEmitAccum = 0;
     }
 
     // Compute simulated 6-speed gearbox & RPM for HUD & Audio
@@ -1796,7 +2097,7 @@ export class DriftGameEngine {
       );
     }
 
-    this.audio.update(rpmRatio, inputs.throttle, slipIntensity, this.weather);
+    this.audio.update(rpmRatio, inputs.throttle, isSmokeDrifting ? smokeIntensity : 0, this.weather);
 
     // Record frame into Replay ring buffer while actively driving
     if (this.isPlaying) {
@@ -1841,11 +2142,61 @@ export class DriftGameEngine {
     };
   }
 
-  private updateCamera(dt: number, speedKmh: number): void {
+  private applyCameraShake(
+    dt: number,
+    speedKmh: number,
+    slipAngleDeg: number,
+    modeScale: number,
+  ): void {
+    this.cameraShakeImpact = Math.max(0, this.cameraShakeImpact - dt * 5.2);
+
+    const speedNorm = THREE.MathUtils.clamp((speedKmh - 20) / 145, 0, 1);
+    const driftFactor =
+      speedKmh > 16 && slipAngleDeg > 6
+        ? THREE.MathUtils.clamp((slipAngleDeg - 6) / 38, 0, 1)
+        : 0;
+    const driftShake = driftFactor * (0.28 + 0.72 * speedNorm);
+    const speedRumble = Math.pow(speedNorm, 2.2) * 0.22;
+    const targetShake = Math.min(
+      1.15,
+      Math.max(driftShake + speedRumble * 0.6, this.cameraShakeImpact),
+    );
+
+    const lambda = targetShake > this.cameraShakeIntensity ? 14 : 8;
+    this.cameraShakeIntensity = THREE.MathUtils.damp(
+      this.cameraShakeIntensity,
+      targetShake,
+      lambda,
+      dt,
+    );
+
+    const amp = this.cameraShakeIntensity * modeScale;
+    if (amp <= 0.004) return;
+
+    this.cameraShakePhase +=
+      dt * (24 + speedNorm * 22 + this.cameraShakeIntensity * 16);
+    const p = this.cameraShakePhase;
+
+    const sx = Math.sin(p) * 0.58 + Math.sin(p * 2.37 + 1.1) * 0.42;
+    const sy = Math.cos(p * 1.31 + 0.7) * 0.6 + Math.sin(p * 2.93 + 2.4) * 0.4;
+    const sRoll = Math.sin(p * 1.73 + 0.4) * 0.65 + Math.cos(p * 3.11) * 0.35;
+
+    _vShakeRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    _vShakeUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+
+    this.camera.position.addScaledVector(_vShakeRight, sx * 0.145 * amp);
+    this.camera.position.addScaledVector(_vShakeUp, sy * 0.1 * amp);
+    this.camera.rotateZ(sRoll * 0.021 * amp);
+  }
+
+  private updateCamera(dt: number, speedKmh: number, slipAngleDeg: number): void {
     _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
     if (this.isPlaying && this.isParked) {
+      this.cameraShakeIntensity = THREE.MathUtils.damp(this.cameraShakeIntensity, 0, 10, dt);
+      this.cameraShakeImpact = 0;
+
       // Interactive free orbit camera around the parked car & white-shirt driver
       this.parkOrbitYaw = THREE.MathUtils.damp(this.parkOrbitYaw, this.parkOrbitTargetYaw, 12, dt);
       this.parkOrbitPitch = THREE.MathUtils.damp(
@@ -1893,6 +2244,9 @@ export class DriftGameEngine {
     }
 
     if (!this.isPlaying) {
+      this.cameraShakeIntensity = THREE.MathUtils.damp(this.cameraShakeIntensity, 0, 10, dt);
+      this.cameraShakeImpact = 0;
+
       // Smooth showcase orbit framing both the JDM car and the white-shirt anime driver beside it
       this.previewOrbitAngle += dt * 0.22;
       const dist = 6.4;
@@ -1914,6 +2268,7 @@ export class DriftGameEngine {
       this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vLookTarget.y, 6, dt);
       this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vLookTarget.z, 6, dt);
 
+      this.camera.up.set(0, 1, 0);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
       const nextFov = THREE.MathUtils.damp(this.camera.fov, 54, 5, dt);
@@ -1936,8 +2291,10 @@ export class DriftGameEngine {
         this.pos.y + 1.05 + slopeRise * 22,
         this.pos.z + _vFwd.z * 22,
       );
+      this.camera.up.set(0, 1, 0);
       this.camera.position.copy(_vCamTarget);
       this.camera.lookAt(_vLookTarget);
+      this.applyCameraShake(dt, speedKmh, slipAngleDeg, 0.38);
       const targetFov = 66 + Math.min(14, speedKmh * 0.08);
       const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
       if (Math.abs(nextFov - this.camera.fov) > 0.02) {
@@ -1985,8 +2342,15 @@ export class DriftGameEngine {
     this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vLookTarget.y, 12, dt);
     this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vLookTarget.z, 12, dt);
 
+    this.camera.up.set(0, 1, 0);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.applyCameraShake(
+      dt,
+      speedKmh,
+      slipAngleDeg,
+      this.cameraMode === 'drift' ? 1.15 : 0.95,
+    );
 
     const targetFov = 60 + Math.min(15, speedKmh * 0.085);
     const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
@@ -2023,7 +2387,9 @@ export class DriftGameEngine {
       if (this.replayTime >= clip.duration) {
         this.replayTime = 0;
         this.replayAutoCutIndex = -1;
+        this.replaySmokeAccum = 0;
         this.effects.clearSkids();
+        this.effects.clearSmoke();
         this.updateTracksideAnchor(0);
       }
     }
@@ -2087,33 +2453,125 @@ export class DriftGameEngine {
     this.replayPrevPosX = this.pos.x;
     this.replayPrevPosZ = this.pos.z;
 
-    const slipIntensity = _replaySample.isDrifting
-      ? THREE.MathUtils.clamp((_replaySample.slipAngleDeg - 8) / 38 + (_replaySample.handbrake ? 0.3 : 0), 0.18, 1.0)
+    const replaySlipThresholdMet =
+      _replaySample.speedKmh >= DRIFT_SMOKE_MIN_SPEED_KMH &&
+      (_replaySample.slipAngleDeg >= DRIFT_SMOKE_SLIP_THRESHOLD_DEG ||
+        (_replaySample.isDrifting && _replaySample.handbrake));
+
+    const slipIntensity = replaySlipThresholdMet
+      ? THREE.MathUtils.clamp(
+          0.22 +
+            THREE.MathUtils.clamp(
+              (_replaySample.slipAngleDeg - DRIFT_SMOKE_SLIP_THRESHOLD_DEG) /
+                (DRIFT_SMOKE_FULL_SLIP_DEG - DRIFT_SMOKE_SLIP_THRESHOLD_DEG),
+              0,
+              1,
+            ) *
+              0.72 +
+            (_replaySample.handbrake ? 0.22 : 0),
+          0.2,
+          1.0,
+        )
       : 0;
 
-    if (!this.replayPaused && slipIntensity > 0.12) {
-      this.replayTrailAccum += stepDist;
-      const threshold = this.settings.graphicsQuality === 'low' ? 0.95 : 0.48;
-      if (this.replayTrailAccum > threshold) {
-        this.replayTrailAccum = 0;
-        this.smokeToggle = !this.smokeToggle;
-        const spawnSmoke = this.settings.graphicsQuality !== 'low' || this.smokeToggle;
-        for (const side of [-0.78, 0.78]) {
-          _vTrailPos.set(
-            this.pos.x - _vFwd.x * 1.28 + _vRight.x * side,
-            this.pos.y,
-            this.pos.z - _vFwd.z * 1.28 + _vRight.z * side,
-          );
-          this.effects.spawnDriftTrail(
-            _vTrailPos.x,
-            this.pos.y,
-            _vTrailPos.z,
-            travelYaw,
-            this.carSlopePitch,
-            slipIntensity,
-            spawnSmoke,
-          );
+    const replayRearLoss =
+      replaySlipThresholdMet ||
+      (_replaySample.speedKmh >= 16 && _replaySample.slipAngleDeg >= 5.5) ||
+      (_replaySample.brake && _replaySample.speedKmh > 46);
+    const replayFrontLoss = _replaySample.brake && _replaySample.speedKmh > 46;
+    const replayDecalIntensity = replaySlipThresholdMet
+      ? slipIntensity
+      : replayFrontLoss
+        ? THREE.MathUtils.clamp(_replaySample.speedKmh / 130, 0.32, 0.72)
+        : THREE.MathUtils.clamp((_replaySample.slipAngleDeg - 5.0) / 10, 0.16, 0.36);
+
+    if (!this.replayPaused) {
+      const decalStepDist =
+        this.settings.graphicsQuality === 'low' || this.isSoftwareGl ? 0.72 : 0.42;
+
+      for (const [streamId, side] of [
+        ['playerRL', 0.84],
+        ['playerRR', -0.84],
+      ] as const) {
+        _vTrailPos.set(
+          this.pos.x - _vFwd.x * 1.3 + _vRight.x * side,
+          0,
+          this.pos.z - _vFwd.z * 1.3 + _vRight.z * side,
+        );
+        const wheelSurfaceY =
+          closest.surfaceY +
+          (_vTrailPos.x - this.pos.x) * closest.slopeGradX +
+          (_vTrailPos.z - this.pos.z) * closest.slopeGradZ;
+        this.effects.updateTireDecal(
+          streamId,
+          _vTrailPos.x,
+          wheelSurfaceY,
+          _vTrailPos.z,
+          travelYaw,
+          replayDecalIntensity,
+          replayRearLoss,
+          decalStepDist,
+        );
+      }
+
+      for (const [streamId, side] of [
+        ['playerFL', 0.84],
+        ['playerFR', -0.84],
+      ] as const) {
+        _vTrailPos.set(
+          this.pos.x + _vFwd.x * 1.32 + _vRight.x * side,
+          0,
+          this.pos.z + _vFwd.z * 1.32 + _vRight.z * side,
+        );
+        const wheelSurfaceY =
+          closest.surfaceY +
+          (_vTrailPos.x - this.pos.x) * closest.slopeGradX +
+          (_vTrailPos.z - this.pos.z) * closest.slopeGradZ;
+        this.effects.updateTireDecal(
+          streamId,
+          _vTrailPos.x,
+          wheelSurfaceY,
+          _vTrailPos.z,
+          travelYaw,
+          replayDecalIntensity,
+          replayFrontLoss,
+          decalStepDist,
+        );
+      }
+
+      if (slipIntensity > 0.12) {
+        const qualityScale =
+          this.isSoftwareGl || this.settings.graphicsQuality === 'low'
+            ? 0.42
+            : this.settings.graphicsQuality === 'medium'
+              ? 0.75
+              : 1.0;
+        const emitRateHz = (16 + slipIntensity * 34) * qualityScale;
+        this.replaySmokeAccum += dt * this.replaySpeed * emitRateHz;
+        if (this.replaySmokeAccum >= 1) {
+          const puffsPerTire = Math.min(2, Math.floor(this.replaySmokeAccum));
+          this.replaySmokeAccum -= puffsPerTire;
+          const kickBack = 1.6 + slipIntensity * 2.6;
+          for (let p = 0; p < puffsPerTire; p++) {
+            for (const side of [-0.84, 0.84]) {
+              _vTireOffset
+                .set(side, 0.14, -1.3)
+                .applyEuler(this.carRig.root.rotation)
+                .add(this.pos);
+              this.effects.spawnSmokePuff({
+                x: _vTireOffset.x,
+                y: _vTireOffset.y,
+                z: _vTireOffset.z,
+                vx: -_vFwd.x * kickBack,
+                vy: 0.7 + slipIntensity * 1.1,
+                vz: -_vFwd.z * kickBack,
+                intensity: slipIntensity,
+              });
+            }
+          }
         }
+      } else {
+        this.replaySmokeAccum = 0;
       }
     }
 
@@ -2157,6 +2615,7 @@ export class DriftGameEngine {
     _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
+    this.camera.up.set(0, 1, 0);
     let targetFov = 58;
     if (activeAngle === 'trackside') {
       const distSq = this.pos.distanceToSquared(_tracksideAnchor);
@@ -2182,6 +2641,14 @@ export class DriftGameEngine {
       );
       this.camera.position.copy(_vCamTarget);
       this.camera.lookAt(_vLookTarget);
+      if (!this.replayPaused) {
+        this.applyCameraShake(
+          dt * this.replaySpeed,
+          _replaySample.speedKmh,
+          _replaySample.slipAngleDeg,
+          0.75,
+        );
+      }
       targetFov = 68;
     } else if (activeAngle === 'heli') {
       const orbitAngle = this.replayTime * 0.25;
@@ -2217,6 +2684,14 @@ export class DriftGameEngine {
       this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vCamTarget.z, 7.5, dt);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(_vLookTarget);
+      if (!this.replayPaused) {
+        this.applyCameraShake(
+          dt * this.replaySpeed,
+          _replaySample.speedKmh,
+          _replaySample.slipAngleDeg,
+          0.55,
+        );
+      }
       targetFov = 64;
     }
 
@@ -2291,7 +2766,7 @@ export class DriftGameEngine {
         : (() => {
             const p = this.stepPhysics(dt);
             this.stepBotAi(dt);
-            this.updateCamera(dt, p.speedKmh);
+            this.updateCamera(dt, p.speedKmh, p.slipAngleDeg);
             return p;
           })();
       this.photoFrozenPhys = phys;
@@ -2413,6 +2888,7 @@ export class DriftGameEngine {
           botFinishTime: this.botFinishTime,
           highestBotBeaten: this.highestBotBeaten,
         },
+        career: this.careerSnapshot,
       });
     }
 
@@ -2451,14 +2927,7 @@ export class DriftGameEngine {
       this.raceWinner = 'player';
       const bonus = 1000 * this.botLevel;
       this.totalScore += bonus;
-      if (this.totalScore > this.bestScore) {
-        this.bestScore = this.totalScore;
-        try {
-          localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
-        } catch {
-          // ignore storage error
-        }
-      }
+      this.recordCareerScoreEvent(bonus);
       if (this.botLevel > this.highestBotBeaten) {
         this.highestBotBeaten = this.botLevel;
         try {
@@ -2472,6 +2941,164 @@ export class DriftGameEngine {
       this.triggerEvent(`TAMAT TEMPAT KE-2 VS BOT LV.${this.botLevel}`, 'red');
     }
     this.racePhase = 'finished';
+  }
+
+  private beginFreshCareerSession(): void {
+    this.sessionId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    this.sessionRecorded = false;
+    this.sessionScore = 0;
+    this.sessionBestSingleDrift = 0;
+    this.sessionPeakAngleDeg = 0;
+    this.sessionPeakSpeedKmh = 0;
+  }
+
+  private syncCareerSnapshot(): void {
+    this.careerSnapshot = {
+      ...this.careerRecords,
+      trackRecords: { ...this.careerRecords.trackRecords },
+      sessions: this.careerRecords.sessions.map((s) => ({ ...s })),
+    };
+  }
+
+  private saveCareerRecords(): void {
+    this.syncCareerSnapshot();
+    try {
+      localStorage.setItem(CAREER_RECORDS_KEY, JSON.stringify(this.careerRecords));
+      localStorage.setItem(BEST_SCORE_KEY, String(this.bestScore));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private recordCareerScoreEvent(pointsAdded: number, singleDriftPoints = 0): void {
+    if (pointsAdded <= 0 && singleDriftPoints <= 0) return;
+    this.sessionScore += pointsAdded;
+    this.careerRecords.cumulativeDriftScore += pointsAdded;
+
+    if (singleDriftPoints > this.sessionBestSingleDrift) {
+      this.sessionBestSingleDrift = singleDriftPoints;
+    }
+    if (this.sessionScore > this.careerRecords.bestOverallScore) {
+      this.careerRecords.bestOverallScore = this.sessionScore;
+    }
+    if (singleDriftPoints > this.careerRecords.bestSingleDrift) {
+      this.careerRecords.bestSingleDrift = singleDriftPoints;
+    }
+    if (this.sessionPeakAngleDeg > this.careerRecords.peakDriftAngleDeg) {
+      this.careerRecords.peakDriftAngleDeg = this.sessionPeakAngleDeg;
+    }
+    if (!this.sessionRecorded) {
+      this.sessionRecorded = true;
+      this.careerRecords.totalSessions += 1;
+    }
+
+    const mapSpec = TRACK_MAPS.find((m) => m.id === this.mapId);
+    const mapLabel = mapSpec?.shortLabel ?? this.mapId;
+    const entry: CareerRecordEntry = {
+      id: this.sessionId,
+      sessionScore: this.sessionScore,
+      bestSingleDrift: this.sessionBestSingleDrift,
+      peakAngleDeg: this.sessionPeakAngleDeg,
+      peakSpeedKmh: this.sessionPeakSpeedKmh,
+      bestLapTime: this.bestLapTime,
+      carId: this.carSpec.id,
+      carName: this.carSpec.name,
+      mapId: this.mapId,
+      mapName: mapLabel,
+      weather: this.weather,
+      timestamp: Date.now(),
+    };
+
+    const existingIdx = this.careerRecords.sessions.findIndex((s) => s.id === this.sessionId);
+    if (existingIdx >= 0) {
+      this.careerRecords.sessions[existingIdx] = entry;
+    } else {
+      this.careerRecords.sessions.push(entry);
+    }
+
+    this.careerRecords.sessions.sort(
+      (a, b) =>
+        b.sessionScore - a.sessionScore ||
+        b.bestSingleDrift - a.bestSingleDrift ||
+        b.timestamp - a.timestamp,
+    );
+    if (this.careerRecords.sessions.length > MAX_CAREER_SESSIONS) {
+      this.careerRecords.sessions.length = MAX_CAREER_SESSIONS;
+    }
+
+    const prevTrack = this.careerRecords.trackRecords[this.mapId];
+    const nextTrackBestScore = Math.max(prevTrack?.bestSessionScore ?? 0, this.sessionScore);
+    const nextTrackBestDrift = Math.max(
+      prevTrack?.bestSingleDrift ?? 0,
+      this.sessionBestSingleDrift,
+    );
+    const nextTrackBestLap =
+      this.bestLapTime !== null &&
+      (prevTrack?.bestLapTime === null ||
+        prevTrack?.bestLapTime === undefined ||
+        this.bestLapTime < prevTrack.bestLapTime)
+        ? this.bestLapTime
+        : (prevTrack?.bestLapTime ?? null);
+
+    this.careerRecords.trackRecords[this.mapId] = {
+      bestSessionScore: nextTrackBestScore,
+      bestSingleDrift: nextTrackBestDrift,
+      bestLapTime: nextTrackBestLap,
+      carId:
+        this.sessionScore >= (prevTrack?.bestSessionScore ?? 0)
+          ? this.carSpec.id
+          : (prevTrack?.carId ?? this.carSpec.id),
+      carName:
+        this.sessionScore >= (prevTrack?.bestSessionScore ?? 0)
+          ? this.carSpec.name
+          : (prevTrack?.carName ?? this.carSpec.name),
+    };
+
+    this.bestScore = Math.max(
+      this.bestScore,
+      this.careerRecords.bestOverallScore,
+      this.totalScore,
+    );
+    this.saveCareerRecords();
+    this.hudEmitTimer = 1;
+  }
+
+  private recordCareerLapTime(lapTime: number): void {
+    const prevTrack = this.careerRecords.trackRecords[this.mapId];
+    const improved =
+      prevTrack?.bestLapTime === null ||
+      prevTrack?.bestLapTime === undefined ||
+      lapTime < prevTrack.bestLapTime;
+    if (improved) {
+      this.careerRecords.trackRecords[this.mapId] = {
+        bestSessionScore: prevTrack?.bestSessionScore ?? this.sessionScore,
+        bestSingleDrift: prevTrack?.bestSingleDrift ?? this.sessionBestSingleDrift,
+        bestLapTime: lapTime,
+        carId: prevTrack?.carId ?? this.carSpec.id,
+        carName: prevTrack?.carName ?? this.carSpec.name,
+      };
+    }
+    const activeIdx = this.careerRecords.sessions.findIndex((s) => s.id === this.sessionId);
+    if (activeIdx >= 0) {
+      this.careerRecords.sessions[activeIdx].bestLapTime = lapTime;
+    }
+    this.saveCareerRecords();
+    this.hudEmitTimer = 1;
+  }
+
+  public clearCareerRecords(): void {
+    this.careerRecords = createEmptyCareerRecords();
+    this.bestScore = 0;
+    this.beginFreshCareerSession();
+    this.syncCareerSnapshot();
+    try {
+      localStorage.removeItem(CAREER_RECORDS_KEY);
+      localStorage.removeItem(BEST_SCORE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    this.hudEmitTimer = 1;
+    this.triggerEvent('REKOD KERJAYA DIPADAM', 'amber');
   }
 
   private stepBotAi(dt: number): void {
@@ -2641,32 +3268,77 @@ export class DriftGameEngine {
     this.botRig.exhaustFlame.visible =
       !this.botFinished && this.botSpeed > 24 && Math.random() < 0.03 * tier.level;
 
-    // Bot tire smoke & skid marks when drifting corners
-    const botSlipMag = Math.abs(this.botDriftSlip);
-    if (botSlipMag > 0.15 && this.botSpeed > 11) {
-      this.botTrailAccum += this.botSpeed * dt;
-      if (this.botTrailAccum > (this.settings.graphicsQuality === 'low' ? 1.1 : 0.65)) {
-        this.botTrailAccum = 0;
-        _botFwd.set(Math.sin(renderYaw), 0, Math.cos(renderYaw));
-        _botRight.set(Math.cos(renderYaw), 0, -Math.sin(renderYaw));
-        const spawnSmoke = this.settings.graphicsQuality !== 'low';
-        for (const side of [-0.76, 0.76]) {
+    // Bot tire decals & smoke when losing traction or drifting corners
+    const botSlipDeg = THREE.MathUtils.radToDeg(Math.abs(this.botDriftSlip));
+    const botTractionLoss =
+      this.botSpeed > 11 && (botSlipDeg >= 6.5 || (isBraking && this.botSpeed > 20));
+    const botIntensity = THREE.MathUtils.clamp(
+      0.24 +
+        ((botSlipDeg - DRIFT_SMOKE_SLIP_THRESHOLD_DEG) /
+          (DRIFT_SMOKE_FULL_SLIP_DEG - DRIFT_SMOKE_SLIP_THRESHOLD_DEG)) *
+          0.75,
+      0.22,
+      0.95,
+    );
+    _botFwd.set(Math.sin(renderYaw), 0, Math.cos(renderYaw));
+    _botRight.set(Math.cos(renderYaw), 0, -Math.sin(renderYaw));
+
+    const botDecalStep =
+      this.settings.graphicsQuality === 'low' || this.isSoftwareGl ? 0.82 : 0.48;
+    for (const [streamId, side] of [
+      ['botRL', 0.8],
+      ['botRR', -0.8],
+    ] as const) {
+      _botTrailPos.set(
+        this.botPos.x - _botFwd.x * 1.25 + _botRight.x * side,
+        0,
+        this.botPos.z - _botFwd.z * 1.25 + _botRight.z * side,
+      );
+      const wheelSurfaceY =
+        closest.surfaceY +
+        (_botTrailPos.x - this.botPos.x) * closest.slopeGradX +
+        (_botTrailPos.z - this.botPos.z) * closest.slopeGradZ;
+      this.effects.updateTireDecal(
+        streamId,
+        _botTrailPos.x,
+        wheelSurfaceY,
+        _botTrailPos.z,
+        this.botYaw,
+        botIntensity,
+        botTractionLoss,
+        botDecalStep,
+      );
+    }
+
+    if (botSlipDeg >= DRIFT_SMOKE_SLIP_THRESHOLD_DEG && this.botSpeed > 11) {
+      const botQualityScale =
+        this.isSoftwareGl || this.settings.graphicsQuality === 'low'
+          ? 0.35
+          : this.settings.graphicsQuality === 'medium'
+            ? 0.65
+            : 0.9;
+      this.botSmokeAccum += dt * (14 + botIntensity * 26) * botQualityScale;
+      if (this.botSmokeAccum >= 1) {
+        this.botSmokeAccum -= Math.floor(this.botSmokeAccum);
+        for (const side of [-0.8, 0.8]) {
           _botTrailPos.set(
-            this.botPos.x - _botFwd.x * 1.25 + _botRight.x * side,
-            this.botPos.y,
-            this.botPos.z - _botFwd.z * 1.25 + _botRight.z * side,
+            this.botPos.x - _botFwd.x * 1.28 + _botRight.x * side,
+            this.botPos.y + 0.14,
+            this.botPos.z - _botFwd.z * 1.28 + _botRight.z * side,
           );
-          this.effects.spawnDriftTrail(
-            _botTrailPos.x,
-            this.botPos.y,
-            _botTrailPos.z,
-            this.botYaw,
-            this.botSlopePitch,
-            Math.min(0.9, botSlipMag * 1.7),
-            spawnSmoke,
-          );
+          this.effects.spawnSmokePuff({
+            x: _botTrailPos.x,
+            y: _botTrailPos.y,
+            z: _botTrailPos.z,
+            vx: -_botFwd.x * (1.5 + botIntensity * 2.2),
+            vy: 0.65 + botIntensity * 0.9,
+            vz: -_botFwd.z * (1.5 + botIntensity * 2.2),
+            intensity: botIntensity,
+          });
         }
       }
+    } else {
+      this.botSmokeAccum = 0;
     }
 
     // Track Bot lap & finish state
