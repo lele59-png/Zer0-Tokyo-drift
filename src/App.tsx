@@ -13,8 +13,10 @@ import {
   GameMode,
   GameSettings,
   HudTelemetry,
+  JAPANESE_CARS,
   LiveryId,
   PHOTO_FILTERS,
+  PhotoAlbumEntry,
   PhotoModeState,
   PlayerSkinId,
   ReplayCameraMode,
@@ -22,10 +24,18 @@ import {
   TitleId,
   TOUCH_LAYOUT_PRESETS,
   TouchLayoutMap,
+  TRACK_MAPS,
   TrackMapId,
   WeatherMode,
 } from './types/game';
 import { loadDailyChallengeManagerState } from './engine/dailyChallenge';
+import {
+  clearPhotoAlbum,
+  deletePhotoFromAlbum,
+  loadPhotoAlbum,
+  savePhotoToAlbum,
+  savePhotoToDeviceGallery,
+} from './engine/photoAlbum';
 
 const SETTINGS_STORAGE_KEY = 'touge_drift_settings_v1';
 const TOUCH_LAYOUT_STORAGE_KEY = 'touge_drift_touch_layout_v3';
@@ -211,14 +221,30 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(loadSavedSettings);
   const [touchLayout, setTouchLayout] = useState<TouchLayoutMap>(loadSavedTouchLayout);
   const [showTouchControls, setShowTouchControls] = useState(true);
-  const [isLandscapeRotated, setIsLandscapeRotated] = useState(() =>
+  const [isPortraitViewport, setIsPortraitViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
   );
   const [contextLost, setContextLost] = useState(false);
   const [telemetry, setTelemetry] = useState<HudTelemetry>(INITIAL_TELEMETRY);
   const [photoHudHidden, setPhotoHudHidden] = useState(false);
-  const [lastPhotoUrl, setLastPhotoUrl] = useState<string | null>(null);
+  const [photoAlbum, setPhotoAlbum] = useState<PhotoAlbumEntry[]>([]);
+  const [lastCapturedPhoto, setLastCapturedPhoto] = useState<PhotoAlbumEntry | null>(null);
   const photoPreviewTimerRef = useRef<number | null>(null);
+
+  const lockLandscapeOrientation = useCallback(() => {
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (lockType: 'landscape' | 'landscape-primary') => Promise<void>;
+      };
+      if (orientation && typeof orientation.lock === 'function') {
+        void orientation.lock('landscape').catch(() => {
+          // Some browsers only allow orientation.lock in installed PWA / Capacitor / fullscreen
+        });
+      }
+    } catch {
+      // Ignore unsupported orientation API
+    }
+  }, []);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -230,8 +256,13 @@ export default function App() {
       (lost) => setContextLost(lost),
     );
     engine.updateSettings(loadSavedSettings());
-    engine.setLandscapeRotated(window.innerHeight > window.innerWidth);
     engineRef.current = engine;
+
+    void loadPhotoAlbum().then((items) => {
+      setPhotoAlbum(items);
+    });
+
+    lockLandscapeOrientation();
 
     return () => {
       if (photoPreviewTimerRef.current !== null) {
@@ -240,12 +271,12 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [lockLandscapeOrientation]);
 
-  // Keep stage always in landscape within the viewport (no fullscreen)
+  // Track device orientation and keep renderer sized to true landscape orientation
   useEffect(() => {
     const updateOrientation = () => {
-      setIsLandscapeRotated(window.innerHeight > window.innerWidth);
+      setIsPortraitViewport(window.innerHeight > window.innerWidth);
       requestAnimationFrame(() => {
         window.dispatchEvent(new Event('resize'));
       });
@@ -258,14 +289,6 @@ export default function App() {
       window.removeEventListener('resize', updateOrientation);
     };
   }, []);
-
-  useEffect(() => {
-    engineRef.current?.setLandscapeRotated(isLandscapeRotated);
-    const raf = requestAnimationFrame(() => {
-      window.dispatchEvent(new Event('resize'));
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [isLandscapeRotated]);
 
   // Global keyboard shortcuts: Camera (C), Reset (R), Hide HUD/Dock (H), Mute (M), Park (P), Replay (V), Photo Mode (O)
   useEffect(() => {
@@ -341,6 +364,7 @@ export default function App() {
   ]);
 
   const handleStartGame = useCallback(() => {
+    lockLandscapeOrientation();
     setIsPlaying(true);
     setSettingsOpen(false);
     setEditingLayout(false);
@@ -349,7 +373,7 @@ export default function App() {
     } else {
       engineRef.current?.setPlaying(true);
     }
-  }, [gameMode]);
+  }, [gameMode, lockLandscapeOrientation]);
 
   const handleSelectGameMode = useCallback((mode: GameMode) => {
     setGameMode(mode);
@@ -559,25 +583,58 @@ export default function App() {
     const dataUrl = engineRef.current?.capturePhotoDataUrl();
     if (!dataUrl) return;
 
-    const stamp = new Date()
-      .toISOString()
-      .replace(/[:.]/g, '-')
-      .slice(0, 19);
-    const link = document.createElement('a');
-    link.href = dataUrl;
-    link.download = `tokyo-zer0-drift-${stamp}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const carName =
+      JAPANESE_CARS.find((c) => c.id === selectedCar)?.name ?? 'Kereta JDM';
+    const mapName =
+      TRACK_MAPS.find((m) => m.id === selectedMap)?.shortLabel ?? 'Touge';
+    const filterLabel =
+      PHOTO_FILTERS.find((f) => f.id === telemetry.photo.filter)?.label ?? 'Asli';
 
-    setLastPhotoUrl(dataUrl);
+    const entry: PhotoAlbumEntry = {
+      id: `z0t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      albumName: 'zer0 Tokyo',
+      fileName: `zer0-Tokyo-${stamp}.png`,
+      dataUrl,
+      createdAt: now.getTime(),
+      carName,
+      mapName,
+      filterLabel,
+    };
+
+    void savePhotoToAlbum(entry).then((updated) => {
+      setPhotoAlbum(updated);
+    });
+    void savePhotoToDeviceGallery(entry, false);
+
+    setLastCapturedPhoto(entry);
     if (photoPreviewTimerRef.current !== null) {
       window.clearTimeout(photoPreviewTimerRef.current);
     }
     photoPreviewTimerRef.current = window.setTimeout(() => {
-      setLastPhotoUrl(null);
+      setLastCapturedPhoto(null);
       photoPreviewTimerRef.current = null;
-    }, 3500);
+    }, 5500);
+  }, [selectedCar, selectedMap, telemetry.photo.filter]);
+
+  const handleSavePhotoToGallery = useCallback(
+    (entry: PhotoAlbumEntry, preferShareSheet = true) => {
+      void savePhotoToDeviceGallery(entry, preferShareSheet);
+    },
+    [],
+  );
+
+  const handleDeleteAlbumPhoto = useCallback((id: string) => {
+    void deletePhotoFromAlbum(id).then((updated) => {
+      setPhotoAlbum(updated);
+    });
+  }, []);
+
+  const handleClearPhotoAlbum = useCallback(() => {
+    void clearPhotoAlbum().then((updated) => {
+      setPhotoAlbum(updated);
+    });
   }, []);
 
   const activePhotoFilterCss = telemetry.photo.active
@@ -586,14 +643,7 @@ export default function App() {
 
   return (
     <main className="relative h-dvh w-full overflow-hidden bg-[#080a0f] [container-type:size]">
-      {/* Always-Landscape Stage fitted cleanly within the screen (no fullscreen) */}
-      <div
-        className={
-          isLandscapeRotated
-            ? 'absolute top-1/2 left-1/2 h-[100cqw] w-[100cqh] -translate-x-1/2 -translate-y-1/2 rotate-90 overflow-hidden bg-[#080a0f] [container-type:size]'
-            : 'relative h-full w-full overflow-hidden bg-[#080a0f] [container-type:size]'
-        }
-      >
+      <div className="relative h-full w-full overflow-hidden bg-[#080a0f] [container-type:size]">
         {/* Dedicated isolated WebGL canvas mount */}
         <div
           ref={canvasMountRef}
@@ -617,13 +667,14 @@ export default function App() {
           settingsOpen={settingsOpen}
           editingLayout={editingLayout}
           showTouchControls={showTouchControls}
-          isLandscapeRotated={isLandscapeRotated}
+          isPortraitViewport={isPortraitViewport}
           contextLost={contextLost}
           settings={settings}
           touchLayout={touchLayout}
           telemetry={telemetry}
           photoHudHidden={photoHudHidden}
-          lastPhotoUrl={lastPhotoUrl}
+          photoAlbum={photoAlbum}
+          lastCapturedPhoto={lastCapturedPhoto}
           onStartGame={handleStartGame}
           onSelectGameMode={handleSelectGameMode}
           onSelectBotLevel={handleSelectBotLevel}
@@ -658,6 +709,10 @@ export default function App() {
           onUpdatePhotoSettings={handleUpdatePhotoSettings}
           onResetPhotoCamera={handleResetPhotoCamera}
           onCapturePhoto={handleCapturePhoto}
+          onRequestLandscapeLock={lockLandscapeOrientation}
+          onSavePhotoToGallery={handleSavePhotoToGallery}
+          onDeleteAlbumPhoto={handleDeleteAlbumPhoto}
+          onClearPhotoAlbum={handleClearPhotoAlbum}
           onClearCareerRecords={handleClearCareerRecords}
           onEquipLivery={handleEquipLivery}
           onEquipTitle={handleEquipTitle}

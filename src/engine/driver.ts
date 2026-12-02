@@ -20,6 +20,84 @@ export interface AnimeDriverRig {
   dispose: () => void;
 }
 
+/**
+ * Builds an anatomically contoured, non-round 3D human head geometry:
+ * narrower oval temples/cheekbones, taller vertical proportion, flatter facial plane,
+ * subtle brow ridge, recessed eye sockets, and a tapered jaw + defined chin.
+ */
+function createSculptedHumanHeadGeo(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.112, 28, 24);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+
+    // Normalize relative coordinates around radius ~0.112
+    const nx = x / 0.112;
+    const ny = y / 0.112;
+    const nz = z / 0.112;
+
+    // 1. Narrower oval skull width & elongated vertical human head proportions
+    x *= 0.77;
+    y *= 1.15;
+    z *= 0.96;
+
+    // 2. Flatten front face plane slightly (avoid balloon sphere front)
+    if (nz > 0.25) {
+      z -= (nz - 0.25) * 0.014;
+    }
+
+    // 3. Taper lower half into an anatomical human jaw & chin
+    if (ny < 0.05) {
+      const jawT = Math.min(1, (0.05 - ny) / 1.05);
+      // Narrower toward chin, with slight forward chin projection
+      x *= 1 - jawT * 0.44;
+      if (nz > 0.15) {
+        // Defined chin & jaw angle rather than round bottom
+        z += jawT * 0.011 * (1 - Math.min(1, Math.abs(nx) * 1.4));
+      } else {
+        // Taper back of jaw cleanly toward neck
+        z *= 1 - jawT * 0.22;
+      }
+      // Lengthen chin slightly vertically
+      y -= jawT * 0.014 * Math.max(0, nz);
+    }
+
+    // 4. Subtle brow ridge (forehead/supraorbital arch)
+    if (nz > 0.45 && ny > 0.1 && ny < 0.34 && Math.abs(nx) < 0.62) {
+      const browMask =
+        Math.cos(((ny - 0.22) / 0.12) * Math.PI * 0.5) *
+        Math.cos((nx / 0.62) * Math.PI * 0.5);
+      z += Math.max(0, browMask) * 0.007;
+    }
+
+    // 5. Recessed eye sockets for natural depth around 3D eyes
+    if (nz > 0.52 && ny > -0.02 && ny < 0.18 && Math.abs(nx) > 0.12 && Math.abs(nx) < 0.54) {
+      const eyeMask =
+        Math.cos(((ny - 0.08) / 0.1) * Math.PI * 0.5) *
+        Math.cos(((Math.abs(nx) - 0.33) / 0.21) * Math.PI * 0.5);
+      z -= Math.max(0, eyeMask) * 0.011;
+    }
+
+    // 6. Subtle cheekbones (zygomatic arch) below outer eye corners
+    if (nz > 0.32 && ny > -0.22 && ny < 0.0 && Math.abs(nx) > 0.3 && Math.abs(nx) < 0.72) {
+      const cheekMask =
+        Math.cos(((ny + 0.1) / 0.11) * Math.PI * 0.5) *
+        Math.cos(((Math.abs(nx) - 0.5) / 0.22) * Math.PI * 0.5);
+      z += Math.max(0, cheekMask) * 0.008;
+      x += Math.sign(nx) * Math.max(0, cheekMask) * 0.004;
+    }
+
+    pos.setXYZ(i, x, y, z);
+  }
+
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function buildAnimeDriver(
   textures: ProceduralTextures,
   initialSkinId: PlayerSkinId = 'takumi_hoodie',
@@ -37,7 +115,7 @@ export function buildAnimeDriver(
     dispose: () => {},
   });
 
-  // Cel-shaded anime materials matching reference character
+  // Cel-shaded materials paired with realistic anatomical proportions
   const hoodieTorsoMat = track(
     new THREE.MeshToonMaterial({
       color: 0xffffff,
@@ -77,14 +155,14 @@ export function buildAnimeDriver(
 
   const skinMat = track(
     new THREE.MeshToonMaterial({
-      color: 0xf3ccb0,
+      color: 0xeab896,
       gradientMap: textures.toonGradientMap,
     }),
   );
 
   const wristMat = track(
     new THREE.MeshToonMaterial({
-      color: 0xf3ccb0,
+      color: 0xeab896,
       gradientMap: textures.toonGradientMap,
     }),
   );
@@ -94,22 +172,57 @@ export function buildAnimeDriver(
       color: 0xffffff,
       map: textures.driverFaceMap,
       gradientMap: textures.toonGradientMap,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+    }),
+  );
+
+  const scleraMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xfafaf9,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const irisMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0x3b2618,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const pupilMat = track(new THREE.MeshBasicMaterial({ color: 0x090b10 }));
+  const eyeShineMat = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+
+  const eyelidMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xc28a6c,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const lipUpperMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xb26759,
+      gradientMap: textures.toonGradientMap,
+    }),
+  );
+
+  const lipLowerMat = track(
+    new THREE.MeshToonMaterial({
+      color: 0xc87d6e,
+      gradientMap: textures.toonGradientMap,
     }),
   );
 
   const hairMat = track(
     new THREE.MeshToonMaterial({
-      color: 0x5c3e2e,
+      color: 0x261c16,
       gradientMap: textures.toonGradientMap,
     }),
   );
 
   const hairHighlightMat = track(
     new THREE.MeshToonMaterial({
-      color: 0x6f4c39,
+      color: 0x3f2d23,
       gradientMap: textures.toonGradientMap,
     }),
   );
@@ -164,150 +277,213 @@ export function buildAnimeDriver(
     }),
   );
 
-  // Sculpted anime head with center-parted warm chestnut-brown hair
+  // Shared sculpted geometries for realistic non-round human heads
+  const sculptedHeadGeo = track(createSculptedHumanHeadGeo());
+  const neckGeo = track(new THREE.CylinderGeometry(0.044, 0.056, 0.118, 14));
+  const jawEdgeGeo = track(new THREE.BoxGeometry(0.088, 0.044, 0.072));
+  const noseBridgeGeo = track(new THREE.BoxGeometry(0.015, 0.036, 0.022));
+  const noseTipGeo = track(new THREE.SphereGeometry(0.011, 10, 8));
+  noseTipGeo.scale(1.05, 0.78, 1.05);
+  const nostrilGeo = track(new THREE.SphereGeometry(0.0065, 8, 6));
+
+  const scleraGeo = track(new THREE.SphereGeometry(0.014, 12, 10));
+  scleraGeo.scale(1.18, 0.66, 0.56);
+  const irisGeo = track(new THREE.CylinderGeometry(0.0065, 0.0065, 0.004, 12));
+  irisGeo.rotateX(Math.PI / 2);
+  const pupilGeo = track(new THREE.CylinderGeometry(0.0033, 0.0033, 0.0045, 10));
+  pupilGeo.rotateX(Math.PI / 2);
+  const shineGeo = track(new THREE.SphereGeometry(0.0017, 6, 6));
+  const upperLidGeo = track(new THREE.BoxGeometry(0.033, 0.0055, 0.013));
+  const lowerLidGeo = track(new THREE.BoxGeometry(0.029, 0.0032, 0.011));
+  const browGeo = track(new THREE.BoxGeometry(0.035, 0.0065, 0.012));
+
+  const lipUpperGeo = track(new THREE.CylinderGeometry(0.0042, 0.0042, 0.036, 10));
+  lipUpperGeo.rotateZ(Math.PI / 2);
+  lipUpperGeo.scale(1, 0.75, 0.9);
+  const lipLowerGeo = track(new THREE.CylinderGeometry(0.0048, 0.0048, 0.031, 10));
+  lipLowerGeo.rotateZ(Math.PI / 2);
+  lipLowerGeo.scale(1, 0.85, 0.95);
+  const mouthLineGeo = track(new THREE.BoxGeometry(0.034, 0.0022, 0.006));
+
+  const earGeo = track(new THREE.SphereGeometry(0.022, 10, 10));
+  earGeo.scale(0.36, 1.15, 0.62);
+
+  // Realistic human head with sculpted 3D nose, eye sockets, cheekbones, jaw, lips & hair
   function createAnimeHead(): THREE.Group {
     const head = new THREE.Group();
 
-    const neckGeo = track(new THREE.CylinderGeometry(0.05, 0.06, 0.115, 12));
     const neck = new THREE.Mesh(neckGeo, skinMat);
-    neck.position.y = 0.045;
-    attachAnimeOutline(neck, 0.008, disposables);
+    neck.position.set(0, 0.052, -0.006);
+    attachAnimeOutline(neck, 0.006, disposables);
     head.add(neck);
 
-    // Upper cranium
-    const craniumGeo = track(new THREE.SphereGeometry(0.114, 18, 16));
-    craniumGeo.scale(0.91, 1.04, 0.96);
-    const cranium = new THREE.Mesh(craniumGeo, skinMat);
-    cranium.position.y = 0.195;
-    attachAnimeOutline(cranium, 0.01, disposables);
-    head.add(cranium);
+    // Sculpted anatomical oval cranium + face + jaw
+    const skull = new THREE.Mesh(sculptedHeadGeo, faceMat);
+    skull.position.set(0, 0.194, 0.002);
+    attachAnimeOutline(skull, 0.007, disposables);
+    head.add(skull);
 
-    // Tapered anime jawline & chin
-    const jawGeo = track(new THREE.CylinderGeometry(0.086, 0.042, 0.072, 14));
-    jawGeo.scale(0.92, 1, 0.88);
-    const jaw = new THREE.Mesh(jawGeo, skinMat);
-    jaw.position.set(0, 0.122, 0.014);
-    attachAnimeOutline(jaw, 0.009, disposables);
-    head.add(jaw);
+    // Subtle angular lower jaw reinforcement for masculine/natural silhouette
+    const chinAnchor = new THREE.Mesh(jawEdgeGeo, skinMat);
+    chinAnchor.position.set(0, 0.108, 0.026);
+    chinAnchor.rotation.x = 0.28;
+    head.add(chinAnchor);
 
-    // Curved front face wrap matching cranium curvature (phi=PI/2 faces +Z)
-    const faceArcGeo = track(
-      new THREE.SphereGeometry(
-        0.1155,
-        20,
-        16,
-        Math.PI * 0.25,
-        Math.PI * 0.5,
-        Math.PI * 0.25,
-        Math.PI * 0.52,
-      ),
-    );
-    faceArcGeo.scale(0.91, 1.05, 0.97);
-    const faceArc = new THREE.Mesh(faceArcGeo, faceMat);
-    faceArc.position.set(0, 0.194, 0.001);
-    head.add(faceArc);
+    // 3D Sculpted Nose (bridge + tip + nostrils)
+    const noseBridge = new THREE.Mesh(noseBridgeGeo, skinMat);
+    noseBridge.position.set(0, 0.183, 0.097);
+    noseBridge.rotation.x = -0.34;
+    head.add(noseBridge);
 
-    // Ears tucked cleanly behind side locks
-    const earGeo = track(new THREE.SphereGeometry(0.022, 8, 8));
-    earGeo.scale(0.55, 1.15, 0.72);
+    const noseTip = new THREE.Mesh(noseTipGeo, skinMat);
+    noseTip.position.set(0, 0.167, 0.108);
+    attachAnimeOutline(noseTip, 0.0025, disposables);
+    head.add(noseTip);
+
+    for (const s of [-1, 1]) {
+      const nostril = new THREE.Mesh(nostrilGeo, eyelidMat);
+      nostril.position.set(s * 0.0082, 0.164, 0.103);
+      head.add(nostril);
+    }
+
+    // 3D Almond Eyes, Iris, Pupils, Eyelids & Arched Eyebrows
+    for (const s of [-1, 1]) {
+      const eyeGroup = new THREE.Group();
+      eyeGroup.position.set(s * 0.031, 0.197, 0.089);
+      eyeGroup.rotation.y = s * 0.19;
+
+      const sclera = new THREE.Mesh(scleraGeo, scleraMat);
+      eyeGroup.add(sclera);
+
+      const iris = new THREE.Mesh(irisGeo, irisMat);
+      iris.position.set(0, 0.0, 0.0068);
+      eyeGroup.add(iris);
+
+      const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+      pupil.position.set(0, 0.0, 0.0076);
+      eyeGroup.add(pupil);
+
+      const shine = new THREE.Mesh(shineGeo, eyeShineMat);
+      shine.position.set(0.0024, 0.0024, 0.0094);
+      eyeGroup.add(shine);
+
+      const upperLid = new THREE.Mesh(upperLidGeo, eyelidMat);
+      upperLid.position.set(0, 0.0086, 0.0045);
+      upperLid.rotation.z = -s * 0.08;
+      eyeGroup.add(upperLid);
+
+      const lowerLid = new THREE.Mesh(lowerLidGeo, eyelidMat);
+      lowerLid.position.set(0, -0.0076, 0.004);
+      lowerLid.rotation.z = s * 0.04;
+      eyeGroup.add(lowerLid);
+
+      head.add(eyeGroup);
+
+      const brow = new THREE.Mesh(browGeo, hairMat);
+      brow.position.set(s * 0.031, 0.218, 0.095);
+      brow.rotation.set(0.08, s * 0.22, -s * 0.11);
+      head.add(brow);
+    }
+
+    // 3D Sculpted Mouth & Lips
+    const upperLip = new THREE.Mesh(lipUpperGeo, lipUpperMat);
+    upperLip.position.set(0, 0.141, 0.095);
+    head.add(upperLip);
+
+    const mouthPart = new THREE.Mesh(mouthLineGeo, eyelidMat);
+    mouthPart.position.set(0, 0.1375, 0.097);
+    head.add(mouthPart);
+
+    const lowerLip = new THREE.Mesh(lipLowerGeo, lipLowerMat);
+    lowerLip.position.set(0, 0.1335, 0.094);
+    head.add(lowerLip);
+
+    // Anatomical Sculpted Ears aligned with nose-to-brow height
     for (const s of [-1, 1]) {
       const ear = new THREE.Mesh(earGeo, skinMat);
-      ear.position.set(s * 0.104, 0.175, 0.004);
-      attachAnimeOutline(ear, 0.006, disposables);
+      ear.position.set(s * 0.088, 0.184, -0.002);
+      ear.rotation.set(-0.08, s * 0.14, -s * 0.08);
+      attachAnimeOutline(ear, 0.0045, disposables);
       head.add(ear);
     }
 
-    // Full hair crown volume
+    // Contoured Natural Human Hair Crown (non-round, hugs oval skull)
     const hairCapGeo = track(
-      new THREE.SphereGeometry(0.125, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.64),
+      new THREE.SphereGeometry(0.116, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
     );
-    hairCapGeo.scale(1.01, 1.05, 1.04);
+    hairCapGeo.scale(0.82, 1.15, 0.99);
     const hairCap = new THREE.Mesh(hairCapGeo, hairMat);
-    hairCap.position.set(0, 0.206, -0.014);
+    hairCap.position.set(0, 0.205, -0.011);
     hairCap.rotation.x = -0.22;
-    attachAnimeOutline(hairCap, 0.01, disposables);
+    attachAnimeOutline(hairCap, 0.007, disposables);
     head.add(hairCap);
 
-    // Curved back & nape hair silhouette (replaces blocky cube)
+    // Tapered back-of-head hair shell
     const backShellGeo = track(
       new THREE.SphereGeometry(
-        0.122,
-        16,
-        12,
-        Math.PI * 0.85,
-        Math.PI * 1.3,
-        Math.PI * 0.28,
-        Math.PI * 0.6,
+        0.114,
+        18,
+        14,
+        Math.PI * 0.84,
+        Math.PI * 1.32,
+        Math.PI * 0.26,
+        Math.PI * 0.62,
       ),
     );
-    backShellGeo.scale(0.98, 1.05, 1.02);
+    backShellGeo.scale(0.8, 1.14, 0.98);
     const backShell = new THREE.Mesh(backShellGeo, hairMat);
-    backShell.position.set(0, 0.188, -0.015);
-    attachAnimeOutline(backShell, 0.009, disposables);
+    backShell.position.set(0, 0.188, -0.013);
+    attachAnimeOutline(backShell, 0.007, disposables);
     head.add(backShell);
 
-    const napeTuftGeo = track(new THREE.ConeGeometry(0.038, 0.1, 7));
-    for (const [nx, ny, nz, rz] of [
-      [-0.055, 0.115, -0.088, -0.24],
-      [0, 0.108, -0.095, 0],
-      [0.055, 0.115, -0.088, 0.24],
-    ] as const) {
-      const tuft = new THREE.Mesh(napeTuftGeo, hairMat);
-      tuft.position.set(nx, ny, nz);
-      tuft.rotation.set(-0.18, 0, Math.PI + rz);
-      attachAnimeOutline(tuft, 0.007, disposables);
-      head.add(tuft);
-    }
+    // Subtle tapered nape hair
+    const napeGeo = track(new THREE.BoxGeometry(0.115, 0.068, 0.026));
+    const nape = new THREE.Mesh(napeGeo, hairMat);
+    nape.position.set(0, 0.114, -0.078);
+    nape.rotation.x = 0.24;
+    attachAnimeOutline(nape, 0.005, disposables);
+    head.add(nape);
 
-    // Iconic center-parted medium brown hair bangs framing forehead & temples
-    const upperSwoopGeo = track(new THREE.SphereGeometry(0.06, 12, 10));
-    upperSwoopGeo.scale(0.9, 0.54, 0.78);
-    const templeBangGeo = track(new THREE.ConeGeometry(0.038, 0.125, 8));
-    templeBangGeo.scale(0.84, 1, 0.62);
-    const innerWispGeo = track(new THREE.ConeGeometry(0.018, 0.072, 6));
-    const sideLockGeo = track(new THREE.ConeGeometry(0.028, 0.135, 7));
-    sideLockGeo.scale(0.68, 1, 0.9);
+    // Natural parted front hairline & temple locks (frames forehead cleanly without hiding face)
+    const upperSwoopGeo = track(new THREE.SphereGeometry(0.052, 12, 10));
+    upperSwoopGeo.scale(0.84, 0.45, 0.72);
+    const templeBangGeo = track(new THREE.ConeGeometry(0.026, 0.105, 8));
+    templeBangGeo.scale(0.72, 1, 0.56);
+    const innerWispGeo = track(new THREE.ConeGeometry(0.015, 0.062, 6));
+    const sideburnGeo = track(new THREE.BoxGeometry(0.018, 0.072, 0.032));
 
     for (const s of [-1, 1]) {
-      // Sweeping parted top-forehead arch
       const upperSwoop = new THREE.Mesh(upperSwoopGeo, hairHighlightMat);
-      upperSwoop.position.set(s * 0.052, 0.285, 0.074);
-      upperSwoop.rotation.set(0.24, s * 0.22, -s * 0.36);
-      attachAnimeOutline(upperSwoop, 0.008, disposables);
+      upperSwoop.position.set(s * 0.042, 0.289, 0.056);
+      upperSwoop.rotation.set(0.28, s * 0.24, -s * 0.34);
+      attachAnimeOutline(upperSwoop, 0.005, disposables);
       head.add(upperSwoop);
 
-      // Sweeping outer temple fringe lock curving past brow
       const templeBang = new THREE.Mesh(templeBangGeo, hairMat);
-      templeBang.position.set(s * 0.082, 0.22, 0.084);
-      templeBang.rotation.set(0.22, s * 0.28, Math.PI - s * 0.3);
-      attachAnimeOutline(templeBang, 0.007, disposables);
+      templeBang.position.set(s * 0.067, 0.24, 0.068);
+      templeBang.rotation.set(0.18, s * 0.3, Math.PI - s * 0.26);
+      attachAnimeOutline(templeBang, 0.005, disposables);
       head.add(templeBang);
 
-      // Subtle inner-forehead center-part strand
       const innerWisp = new THREE.Mesh(innerWispGeo, hairHighlightMat);
-      innerWisp.position.set(s * 0.026, 0.252, 0.104);
-      innerWisp.rotation.set(0.28, 0, Math.PI - s * 0.14);
-      attachAnimeOutline(innerWisp, 0.005, disposables);
+      innerWisp.position.set(s * 0.024, 0.266, 0.086);
+      innerWisp.rotation.set(0.3, 0, Math.PI - s * 0.18);
       head.add(innerWisp);
 
-      // Sideburn / cheek-framing lock
-      const sideLock = new THREE.Mesh(sideLockGeo, hairMat);
-      sideLock.position.set(s * 0.105, 0.165, 0.032);
-      sideLock.rotation.set(0.1, 0, Math.PI + s * 0.08);
-      attachAnimeOutline(sideLock, 0.007, disposables);
-      head.add(sideLock);
+      const sideburn = new THREE.Mesh(sideburnGeo, hairMat);
+      sideburn.position.set(s * 0.079, 0.188, 0.022);
+      sideburn.rotation.y = s * 0.16;
+      head.add(sideburn);
     }
 
     return head;
   }
 
   // =========================================================================
-  // 1. STANDING ANIME CHARACTER (Light-Grey Short-Sleeve Hoodie + Teal Jeans,
-  //    Hands in Pockets, Relaxed Casual Lean matching reference photo)
+  // 1. STANDING DRIVER CHARACTER (Natural Proportions, Hands in Pockets)
   // =========================================================================
   const standingGroup = new THREE.Group();
 
-  // Legs + Dark Sneakers (casual relaxed weight-shifted stance)
   const thighGeo = track(new THREE.CylinderGeometry(0.084, 0.072, 0.43, 12));
   thighGeo.rotateY(Math.PI);
   const shinGeo = track(new THREE.CylinderGeometry(0.07, 0.056, 0.43, 12));
@@ -316,7 +492,6 @@ export function buildAnimeDriver(
   const soleGeo = track(new THREE.BoxGeometry(0.114, 0.024, 0.25));
   const shoeCapGeo = track(new THREE.BoxGeometry(0.098, 0.026, 0.065));
 
-  // Right leg (weight-bearing, straighter) & Left leg (relaxed slight bend/forward)
   const legConfigs = [
     {
       side: -1 as const,
@@ -394,13 +569,13 @@ export function buildAnimeDriver(
   attachAnimeOutline(hip, 0.011, disposables);
   standingGroup.add(hip);
 
-  // Chest & Light-Grey Short-Sleeved Zip Hoodie (subtle relaxed lean)
+  // Chest & Short-Sleeved Zip Hoodie
   const standingChest = new THREE.Group();
   standingChest.position.set(0, 0.94, 0);
   standingChest.rotation.set(-0.045, 0, -0.02);
 
   const torsoGeo = track(new THREE.CylinderGeometry(0.184, 0.162, 0.51, 16));
-  torsoGeo.rotateY(Math.PI); // aligns u=0.5 center-front texture to +Z
+  torsoGeo.rotateY(Math.PI);
   torsoGeo.scale(1.13, 1, 0.7);
   const torso = new THREE.Mesh(torsoGeo, hoodieTorsoMat);
   torso.position.y = 0.26;
@@ -408,7 +583,6 @@ export function buildAnimeDriver(
   attachAnimeOutline(torso, 0.013, disposables);
   standingChest.add(torso);
 
-  // 3D Draped Hood & Open V-Collar around neck/shoulders
   const hoodCollarGeo = track(new THREE.TorusGeometry(0.108, 0.04, 10, 18, Math.PI * 1.38));
   const hoodCollar = new THREE.Mesh(hoodCollarGeo, hoodiePlainMat);
   hoodCollar.position.set(0, 0.495, -0.018);
@@ -425,7 +599,6 @@ export function buildAnimeDriver(
   attachAnimeOutline(hoodDraped, 0.009, disposables);
   standingChest.add(hoodDraped);
 
-  // V-neck inner shirt + raised collar lapels
   const vTeeGeo = track(new THREE.BoxGeometry(0.082, 0.11, 0.02));
   const vTee = new THREE.Mesh(vTeeGeo, innerTeeMat);
   vTee.position.set(0, 0.46, 0.108);
@@ -443,7 +616,6 @@ export function buildAnimeDriver(
     lapels.push(lapel);
   }
 
-  // 3D Dark Teal-Slate Chest Pocket Flaps (signature detail from photo)
   const chestFlaps: THREE.Mesh[] = [];
   const chestFlapGeo = track(new THREE.BoxGeometry(0.072, 0.022, 0.018));
   for (const s of [-1, 1]) {
@@ -455,14 +627,12 @@ export function buildAnimeDriver(
     chestFlaps.push(flap);
   }
 
-  // 3D Front Kangaroo Pocket Pouch
   const pocketPouchGeo = track(new THREE.BoxGeometry(0.215, 0.135, 0.036));
   const pocketPouch = new THREE.Mesh(pocketPouchGeo, hoodiePlainMat);
   pocketPouch.position.set(0, 0.12, 0.112);
   attachAnimeOutline(pocketPouch, 0.008, disposables);
   standingChest.add(pocketPouch);
 
-  // Short-sleeved arms + Forearms bent naturally into front hoodie pockets
   const sleeveGeo = track(new THREE.CylinderGeometry(0.068, 0.075, 0.195, 12));
   const upperArmSkinGeo = track(new THREE.CylinderGeometry(0.044, 0.04, 0.08, 10));
   const forearmSkinGeo = track(new THREE.CylinderGeometry(0.042, 0.033, 0.255, 10));
@@ -473,7 +643,6 @@ export function buildAnimeDriver(
   for (const side of [-1, 1] as const) {
     const armGroup = new THREE.Group();
     armGroup.position.set(side * 0.198, 0.445, -0.01);
-    // Flare elbows gently outward & slightly back, like casual hands-in-pocket posture
     armGroup.rotation.set(0.16, 0, side * 0.23);
     armGroup.updateMatrix();
 
@@ -496,7 +665,6 @@ export function buildAnimeDriver(
 
     standingChest.add(armGroup);
 
-    // Connect elbow -> front hoodie kangaroo pocket opening cleanly in standingChest space
     const elbowPos = new THREE.Vector3(0, -0.225, 0).applyMatrix4(armGroup.matrix);
     const pocketTarget = new THREE.Vector3(side * 0.098, 0.125, 0.122);
     const delta = pocketTarget.clone().sub(elbowPos);
@@ -514,7 +682,6 @@ export function buildAnimeDriver(
     attachAnimeOutline(forearm, 0.008, disposables);
     forearmGroup.add(forearm);
 
-    // Wrist/hand tucked right inside pocket slit
     const wrist = new THREE.Mesh(wristInsertGeo, wristMat);
     wrist.position.y = -forearmLen;
     attachAnimeOutline(wrist, 0.006, disposables);
@@ -529,12 +696,11 @@ export function buildAnimeDriver(
   standingChest.add(standingHead);
 
   standingGroup.add(standingChest);
-  // Positioned right beside the RHD front fender/door like the reference photo
   standingGroup.position.set(-1.42, 0, 0.62);
   standingGroup.rotation.y = 0.42;
 
   // =========================================================================
-  // 2. SEATED IN-CABIN DRIVER + RHD STEERING WHEEL (Matching Hoodie Outfit)
+  // 2. SEATED IN-CABIN DRIVER + RHD STEERING WHEEL
   // =========================================================================
   const seatedGroup = new THREE.Group();
   seatedGroup.position.set(-0.34, 0.38, -0.04);
@@ -560,7 +726,6 @@ export function buildAnimeDriver(
   seatHood.rotation.set(Math.PI * 0.46, 0, -Math.PI * 0.18);
   seatedGroup.add(seatHood);
 
-  // Seated short sleeves + forearms gripping RHD steering wheel
   const seatSleeveGeo = track(new THREE.CylinderGeometry(0.056, 0.06, 0.15, 10));
   const seatArmGeo = track(new THREE.CylinderGeometry(0.042, 0.034, 0.34, 8));
   for (const side of [-1, 1]) {
@@ -624,7 +789,7 @@ export function buildAnimeDriver(
     jeansPlainMat.color.setHex(spec.pantsBaseHex);
     shoeMat.color.setHex(spec.shoeHex);
     shoeTrimMat.color.setHex(spec.shoeTrimHex);
-    wristMat.color.setHex(spec.style === 'suit' ? 0x111827 : 0xf3ccb0);
+    wristMat.color.setHex(spec.style === 'suit' ? 0x111827 : 0xeab896);
 
     const isHoodie = spec.style === 'hoodie';
     const hasOpenCollar = spec.style === 'hoodie' || spec.style === 'jacket';

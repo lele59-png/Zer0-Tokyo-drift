@@ -4,14 +4,12 @@ interface SteeringWheelControlProps {
   onSteerChange: (steerAnalog: number) => void;
   disabled?: boolean;
   externalAngleDeg?: number;
-  isLandscapeRotated?: boolean;
 }
 
 export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
   onSteerChange,
   disabled = false,
   externalAngleDeg,
-  isLandscapeRotated = false,
 }) => {
   const [steerVal, setSteerVal] = useState(0); // -1 (right) .. +1 (left)
   const [isDragging, setIsDragging] = useState(false);
@@ -44,14 +42,9 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
     e.stopPropagation();
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const pointerCoord = isLandscapeRotated ? e.clientY : e.clientX;
-    const centerX = isLandscapeRotated
-      ? rect.top + rect.height / 2
-      : rect.left + rect.width / 2;
-    const radius = Math.max(
-      52,
-      (isLandscapeRotated ? rect.height : rect.width) / 2,
-    );
+    const pointerCoord = e.clientX;
+    const centerX = rect.left + rect.width / 2;
+    const radius = Math.max(52, rect.width / 2);
     const dxFromCenter = pointerCoord - centerX;
 
     // Immediate tap-zone response when pressing left/right side of the wheel
@@ -85,7 +78,7 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
     if (!drag || drag.pointerId !== e.pointerId) return;
     e.preventDefault();
 
-    const pointerCoord = isLandscapeRotated ? e.clientY : e.clientX;
+    const pointerCoord = e.clientX;
     const deltaX = pointerCoord - drag.startX;
     // Short, snappy throw (~28-38px) reaches full lock regardless of larger visual wheel size
     const fullLockDragPx = Math.max(24, Math.min(38, drag.radius * 0.42));

@@ -60,6 +60,20 @@ jobs:
             sed -i -E 's|<string name="app_name">[^<]*</string>|<string name="app_name">Tokyo Zer0 drift</string>|' android/app/src/main/res/values/strings.xml
             sed -i -E 's|<string name="title_activity_main">[^<]*</string>|<string name="title_activity_main">Tokyo Zer0 drift</string>|' android/app/src/main/res/values/strings.xml
           fi
+          if [ -f android/app/src/main/AndroidManifest.xml ]; then
+            python3 - <<'PY'
+from pathlib import Path
+import re
+
+manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+text = manifest_path.read_text(encoding="utf-8")
+if 'android:screenOrientation=' in text:
+    text = re.sub(r'android:screenOrientation="[^"]*"', 'android:screenOrientation="landscape"', text)
+else:
+    text = re.sub(r'(<activity\b)', r'\1\n            android:screenOrientation="landscape"', text, count=1)
+manifest_path.write_text(text, encoding="utf-8")
+PY
+          fi
 
       - name: Set versionCode & versionName
         run: |

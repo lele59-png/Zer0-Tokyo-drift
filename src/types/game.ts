@@ -1,6 +1,6 @@
 export type CarId = 'ae86' | 's15' | 'fd3s' | 'r34';
 
-export type TrackMapId = 'circuit' | 'mountain' | 'city' | 'f1' | 'practice';
+export type TrackMapId = 'circuit' | 'mountain' | 'city' | 'f1' | 'practice' | 'highway';
 
 export interface TrackMapSpec {
   id: TrackMapId;
@@ -50,6 +50,14 @@ export const TRACK_MAPS: TrackMapSpec[] = [
     shortLabel: 'Jalan Besar',
     jpName: '広域トレーニング場',
     description: 'Jalan 4-lorong ultra-lebar (36m) khas untuk latihan racing, kelajuan tinggi & drift luas',
+    isPointToPoint: false,
+  },
+  {
+    id: 'highway',
+    name: 'Wangan · Jalan Sesak Trafik',
+    shortLabel: 'Jalan Trafik',
+    jpName: '湾岸ハイウェイ · 交通',
+    description: 'Lebuh raya 4-lorong yang dipenuhi banyak kereta bergerak — celah & drift di tengah trafik!',
     isPointToPoint: false,
   },
 ];
@@ -304,6 +312,17 @@ export interface PhotoModeState {
   exposure: number;  // 0.45 .. 2.10
   rollDeg: number;   // -20 .. +20 degrees
   filter: PhotoFilterId;
+}
+
+export interface PhotoAlbumEntry {
+  id: string;
+  albumName: 'zer0 Tokyo';
+  fileName: string;
+  dataUrl: string;
+  createdAt: number;
+  carName: string;
+  mapName: string;
+  filterLabel: string;
 }
 
 export type GameMode = 'solo' | 'race';

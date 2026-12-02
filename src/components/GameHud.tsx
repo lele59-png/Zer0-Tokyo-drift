@@ -21,6 +21,7 @@ import {
   Flame,
   Gamepad2,
   Gauge,
+  Images,
   Lock,
   Moon,
   Mountain,
@@ -31,7 +32,9 @@ import {
   Play,
   RotateCcw,
   Route,
+  Share2,
   SlidersHorizontal,
+  Smartphone,
   Snowflake,
   Sparkles,
   Sun,
@@ -63,6 +66,7 @@ import {
   JAPANESE_CARS,
   LiveryId,
   PHOTO_FILTERS,
+  PhotoAlbumEntry,
   PhotoModeState,
   PLAYER_SKINS,
   PLAYER_TITLES,
@@ -97,13 +101,14 @@ interface GameHudProps {
   settingsOpen: boolean;
   editingLayout: boolean;
   showTouchControls: boolean;
-  isLandscapeRotated: boolean;
+  isPortraitViewport: boolean;
   contextLost: boolean;
   settings: GameSettings;
   touchLayout: TouchLayoutMap;
   telemetry: HudTelemetry;
   photoHudHidden: boolean;
-  lastPhotoUrl: string | null;
+  photoAlbum: PhotoAlbumEntry[];
+  lastCapturedPhoto: PhotoAlbumEntry | null;
   onStartGame: () => void;
   onSelectGameMode: (mode: GameMode) => void;
   onSelectBotLevel: (level: BotLevel) => void;
@@ -138,6 +143,10 @@ interface GameHudProps {
   onUpdatePhotoSettings: (patch: Partial<Omit<PhotoModeState, 'active'>>) => void;
   onResetPhotoCamera: () => void;
   onCapturePhoto: () => void;
+  onRequestLandscapeLock: () => void;
+  onSavePhotoToGallery: (entry: PhotoAlbumEntry, preferShareSheet?: boolean) => void;
+  onDeleteAlbumPhoto: (id: string) => void;
+  onClearPhotoAlbum: () => void;
   onClearCareerRecords: () => void;
   onEquipLivery: (liveryId: LiveryId) => void;
   onEquipTitle: (titleId: TitleId | null) => void;
@@ -201,13 +210,14 @@ export const GameHud: React.FC<GameHudProps> = ({
   settingsOpen,
   editingLayout,
   showTouchControls,
-  isLandscapeRotated,
+  isPortraitViewport,
   contextLost,
   settings,
   touchLayout,
   telemetry,
   photoHudHidden,
-  lastPhotoUrl,
+  photoAlbum,
+  lastCapturedPhoto,
   onStartGame,
   onSelectGameMode,
   onSelectBotLevel,
@@ -242,6 +252,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   onUpdatePhotoSettings,
   onResetPhotoCamera,
   onCapturePhoto,
+  onRequestLandscapeLock,
+  onSavePhotoToGallery,
+  onDeleteAlbumPhoto,
+  onClearPhotoAlbum,
   onClearCareerRecords,
   onEquipLivery,
   onEquipTitle,
@@ -256,6 +270,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [dailyTab, setDailyTab] = useState<'challenge' | 'liveries' | 'titles'>('challenge');
   const [skinOpen, setSkinOpen] = useState(false);
   const [skinTab, setSkinTab] = useState<'car' | 'player'>('car');
+  const [albumOpen, setAlbumOpen] = useState(false);
+  const [selectedAlbumPhoto, setSelectedAlbumPhoto] = useState<PhotoAlbumEntry | null>(null);
+  const [confirmClearAlbum, setConfirmClearAlbum] = useState(false);
   const [confirmClearCareer, setConfirmClearCareer] = useState(false);
   const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
   const [activeGas, setActiveGas] = useState(false);
@@ -330,6 +347,11 @@ export const GameHud: React.FC<GameHudProps> = ({
       setSkinOpen(false);
       setConfirmClearCareer(false);
     }
+    if (settingsOpen || editingLayout || isReplay) {
+      setAlbumOpen(false);
+      setSelectedAlbumPhoto(null);
+      setConfirmClearAlbum(false);
+    }
   }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto]);
 
   useEffect(() => {
@@ -337,6 +359,13 @@ export const GameHud: React.FC<GameHudProps> = ({
       setConfirmClearCareer(false);
     }
   }, [careerOpen]);
+
+  useEffect(() => {
+    if (!albumOpen) {
+      setSelectedAlbumPhoto(null);
+      setConfirmClearAlbum(false);
+    }
+  }, [albumOpen]);
 
   useEffect(() => {
     if (canShowParkButton && activeDrift) {
@@ -398,12 +427,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   ) => {
     const drag = dragStateRef.current;
     if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
-    const rawX = isLandscapeRotated
-      ? (e.clientY / window.innerHeight) * 100
-      : (e.clientX / window.innerWidth) * 100;
-    const rawY = isLandscapeRotated
-      ? ((window.innerWidth - e.clientX) / window.innerWidth) * 100
-      : (e.clientY / window.innerHeight) * 100;
+    const rawX = (e.clientX / window.innerWidth) * 100;
+    const rawY = (e.clientY / window.innerHeight) * 100;
     const xPct = Math.min(95, Math.max(5, rawX));
     const yPct = Math.min(94, Math.max(15, rawY));
     onUpdateTouchLayout({
@@ -605,7 +630,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                 {btnId === 'steering' ? (
                   <SteeringWheelControl
                     disabled
-                    isLandscapeRotated={isLandscapeRotated}
                     onSteerChange={() => {}}
                   />
                 ) : (
@@ -651,6 +675,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setAlbumOpen(true)}
+                      className="flex items-center gap-1.5 rounded-lg border border-amber-400/45 bg-[#080d18]/92 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-slate-800 cursor-pointer"
+                      title="Buka Album Gambar zer0 Tokyo"
+                    >
+                      <Images className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Album zer0 Tokyo ({photoAlbum.length})</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={onTogglePhotoHud}
                       className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#080d18]/92 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
                       title="Sembunyi UI Foto (H)"
@@ -678,19 +711,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </button>
                   </div>
 
-                  {lastPhotoUrl && (
+                  {lastCapturedPhoto && (
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-[#080d18]/95 p-1.5 text-xs text-emerald-200 shadow-lg">
                       <img
-                        src={lastPhotoUrl}
+                        src={lastCapturedPhoto.dataUrl}
                         alt="Pratonton tangkapan skrin"
                         className="h-10 w-16 rounded border border-white/15 object-cover"
                       />
-                      <div className="pr-1.5">
+                      <div className="pr-1">
                         <div className="font-display text-[11px] font-bold text-emerald-300">
-                          Foto Disimpan!
+                          Disimpan ke Album zer0 Tokyo!
                         </div>
-                        <div className="text-[10px] text-slate-400">Fail PNG dimuat turun</div>
+                        <div className="text-[10px] text-slate-400">
+                          Fail PNG disimpan & sedia ke galeri
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => onSavePhotoToGallery(lastCapturedPhoto, true)}
+                        className="flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer shrink-0"
+                      >
+                        <Share2 className="h-3 w-3" />
+                        <span>Simpan Galeri</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -819,9 +862,9 @@ export const GameHud: React.FC<GameHudProps> = ({
           {photoHudHidden && (
             <div className="mt-auto flex items-end justify-between">
               <div>
-                {lastPhotoUrl && (
+                {lastCapturedPhoto && (
                   <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-[#080d18]/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300">
-                    <span>Foto PNG disimpan!</span>
+                    <span>Disimpan ke Album zer0 Tokyo!</span>
                   </div>
                 )}
               </div>
@@ -1614,6 +1657,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Flag className="h-3.5 w-3.5" />
                       ) : m.id === 'practice' ? (
                         <Gauge className="h-3.5 w-3.5" />
+                      ) : m.id === 'highway' ? (
+                        <CarFront className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -1743,6 +1788,34 @@ export const GameHud: React.FC<GameHudProps> = ({
                     : ''}
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (settingsOpen) onToggleSettings();
+                  setAtmosphereOpen(false);
+                  setCareerOpen(false);
+                  setDailyOpen(false);
+                  setSkinOpen(false);
+                  setAlbumOpen(true);
+                }}
+                className="flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/12 px-3.5 py-2 font-display text-xs font-semibold text-sky-200 hover:bg-sky-500/22 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Images className="h-3.5 w-3.5 text-sky-300" />
+                <span>
+                  Album zer0 Tokyo
+                  {photoAlbum.length > 0 ? ` (${photoAlbum.length})` : ''}
+                </span>
+              </button>
+              {isPortraitViewport && (
+                <button
+                  type="button"
+                  onClick={onRequestLandscapeLock}
+                  className="flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 px-3 py-2 font-display text-xs font-semibold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Smartphone className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Kunci Orientation Landskap</span>
+                </button>
+              )}
               {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
                 <button
                   type="button"
@@ -1823,7 +1896,6 @@ export const GameHud: React.FC<GameHudProps> = ({
             className="pointer-events-auto fixed"
           >
             <SteeringWheelControl
-              isLandscapeRotated={isLandscapeRotated}
               onSteerChange={(analog) =>
                 onTouchInput({
                   steerAnalog: analog,
@@ -2096,7 +2168,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Career Records Modal Overlay */}
-      {!editingLayout && !isReplay && !isPhoto && careerOpen && !atmosphereOpen && !settingsOpen && (
+      {!editingLayout && !isReplay && !isPhoto && careerOpen && !atmosphereOpen && !settingsOpen && !albumOpen && (
         <div
           onClick={() => setCareerOpen(false)}
           className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-2 sm:p-4"
@@ -2207,7 +2279,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
                   Rekod Mengikut Litar
                 </div>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
                   {TRACK_MAPS.map((m) => {
                     const rec = telemetry.career.trackRecords[m.id];
                     return (
@@ -2225,6 +2297,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                               <Flag className="h-3 w-3 text-rose-400" />
                             ) : m.id === 'practice' ? (
                               <Gauge className="h-3 w-3 text-amber-300" />
+                            ) : m.id === 'highway' ? (
+                              <CarFront className="h-3 w-3 text-orange-300" />
                             ) : (
                               <Route className="h-3 w-3 text-emerald-300" />
                             )}
@@ -2351,7 +2425,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Atmosphere & Weather Modal Overlay */}
-      {!editingLayout && !isReplay && !isPhoto && atmosphereOpen && !settingsOpen && !careerOpen && (
+      {!editingLayout && !isReplay && !isPhoto && atmosphereOpen && !settingsOpen && !careerOpen && !albumOpen && (
         <div
           onClick={() => setAtmosphereOpen(false)}
           className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-2 sm:p-4"
@@ -2480,7 +2554,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Settings Modal Overlay with Back Button */}
-      {!editingLayout && !isReplay && !isPhoto && settingsOpen && (
+      {!editingLayout && !isReplay && !isPhoto && settingsOpen && !albumOpen && (
         <div
           onClick={onToggleSettings}
           className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/55 p-2 sm:p-4"
@@ -2816,9 +2890,25 @@ export const GameHud: React.FC<GameHudProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
-                        <span>Mod Landskap: Sentiasa Aktif</span>
-                        <PWAInstallButton />
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-2 text-[11px] text-slate-300">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Smartphone className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                          <span className="font-semibold text-slate-200">
+                            Sentiasa Orientation Landskap
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={onRequestLandscapeLock}
+                            className="rounded-md border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                          >
+                            {isPortraitViewport
+                              ? 'Kunci Orientation Landskap'
+                              : 'Orientation: Landskap ✓'}
+                          </button>
+                          <PWAInstallButton />
+                        </div>
                     </div>
                   </div>
                 </div>
@@ -2829,7 +2919,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Garaj Skin Modal Overlay (Car Skins + Player Skins) */}
-      {!editingLayout && !isReplay && !isPhoto && skinOpen && !settingsOpen && !careerOpen && !atmosphereOpen && !dailyOpen && (
+      {!editingLayout && !isReplay && !isPhoto && skinOpen && !settingsOpen && !careerOpen && !atmosphereOpen && !dailyOpen && !albumOpen && (
         <div
           onClick={() => setSkinOpen(false)}
           className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-2 sm:p-4"
@@ -3147,7 +3237,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Daily Challenge & Unlockable Rewards Modal Overlay */}
-      {!editingLayout && !isReplay && !isPhoto && dailyOpen && !settingsOpen && !careerOpen && !atmosphereOpen && !skinOpen && (() => {
+      {!editingLayout && !isReplay && !isPhoto && dailyOpen && !settingsOpen && !careerOpen && !atmosphereOpen && !skinOpen && !albumOpen && (() => {
         const dc = telemetry.dailyChallenge;
         const ch = dc.challenge;
         const pct = Math.min(100, Math.round((dc.progress / Math.max(1, ch.target)) * 100));
@@ -3641,6 +3731,230 @@ export const GameHud: React.FC<GameHudProps> = ({
         );
       })()}
 
+      {/* Photo Album Modal Overlay: Album zer0 Tokyo */}
+      {!editingLayout && !isReplay && albumOpen && (
+        <div
+          onClick={() => setAlbumOpen(false)}
+          className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/65 p-2 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-full w-[min(860px,96cqw)] flex-col overflow-hidden rounded-xl border border-sky-400/40 bg-[#0a0d14]/98 text-xs text-slate-200 shadow-2xl"
+          >
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedAlbumPhoto) {
+                      setSelectedAlbumPhoto(null);
+                    } else {
+                      setAlbumOpen(false);
+                    }
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 font-display text-xs font-bold text-slate-100 hover:border-sky-400/50 hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
+                  <span>{selectedAlbumPhoto ? 'Semua Foto' : 'Kembali'}</span>
+                </button>
+                <Images className="h-4 w-4 text-sky-400 shrink-0" />
+                <span className="font-display text-sm font-bold text-slate-100 truncate">
+                  Album Gambar · zer0 Tokyo ({photoAlbum.length})
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {photoAlbum.length > 0 && !selectedAlbumPhoto && (
+                  confirmClearAlbum ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearPhotoAlbum();
+                          setConfirmClearAlbum(false);
+                        }}
+                        className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-500 cursor-pointer"
+                      >
+                        Sahkan Padam Semua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearAlbum(false)}
+                        className="rounded-md border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAlbum(true)}
+                      className="flex items-center gap-1 rounded-md border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-red-300 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Kosongkan Album</span>
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAlbumOpen(false)}
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                  aria-label="Tutup Album"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
+              {selectedAlbumPhoto ? (
+                <div className="flex flex-col gap-3">
+                  <div className="overflow-hidden rounded-xl border border-white/15 bg-black">
+                    <img
+                      src={selectedAlbumPhoto.dataUrl}
+                      alt={`${selectedAlbumPhoto.carName} di ${selectedAlbumPhoto.mapName}`}
+                      className="max-h-[54cqh] w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/80 px-3.5 py-2.5">
+                    <div>
+                      <div className="font-display text-sm font-bold text-slate-100">
+                        {selectedAlbumPhoto.carName} · {selectedAlbumPhoto.mapName}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        Album: <strong className="text-sky-300">zer0 Tokyo</strong> · Penapis:{' '}
+                        {selectedAlbumPhoto.filterLabel} ·{' '}
+                        {new Date(selectedAlbumPhoto.createdAt).toLocaleString('ms-MY')}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onSavePhotoToGallery(selectedAlbumPhoto, true)}
+                        className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        <span>Simpan ke Galeri Telefon</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSavePhotoToGallery(selectedAlbumPhoto, false)}
+                        className="flex items-center gap-1.5 rounded-lg bg-sky-400 px-3 py-2 font-display text-xs font-bold text-slate-950 hover:bg-sky-300 cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Muat Turun PNG</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteAlbumPhoto(selectedAlbumPhoto.id);
+                          setSelectedAlbumPhoto(null);
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Padam</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : photoAlbum.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-slate-900/60 px-6 py-10 text-center">
+                  <Aperture className="h-8 w-8 text-sky-400" />
+                  <div className="font-display text-sm font-bold text-slate-100">
+                    Album zer0 Tokyo Masih Kosong
+                  </div>
+                  <p className="max-w-md text-xs text-slate-400">
+                    Buka Mod Foto (tekan tombol Foto atau kekunci O) dan tangkap gambar kereta anda untuk menyimpannya dalam album zer0 Tokyo dan galeri telefon.
+                  </p>
+                  {!isPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAlbumOpen(false);
+                        onEnterPhotoMode();
+                      }}
+                      className="mt-1 flex items-center gap-1.5 rounded-lg bg-sky-400 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-sky-300 cursor-pointer"
+                    >
+                      <Aperture className="h-3.5 w-3.5" />
+                      <span>Buka Mod Foto Sekarang</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {photoAlbum.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex flex-col overflow-hidden rounded-xl border border-white/12 bg-slate-900/85"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAlbumPhoto(entry)}
+                        className="relative aspect-video w-full overflow-hidden bg-black cursor-pointer group"
+                      >
+                        <img
+                          src={entry.dataUrl}
+                          alt={`${entry.carName} · ${entry.mapName}`}
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+                        <span className="absolute top-1.5 left-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                          zer0 Tokyo
+                        </span>
+                      </button>
+                      <div className="flex flex-col gap-2 p-2.5">
+                        <div className="min-w-0">
+                          <div className="font-display text-xs font-bold text-slate-100 truncate">
+                            {entry.carName} · {entry.mapName}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {entry.filterLabel} ·{' '}
+                            {new Date(entry.createdAt).toLocaleDateString('ms-MY', {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onSavePhotoToGallery(entry, true)}
+                            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-500 px-2 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                            title="Simpan ke Galeri Telefon"
+                          >
+                            <Share2 className="h-3 w-3" />
+                            <span>Galeri</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSavePhotoToGallery(entry, false)}
+                            className="flex items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/15 p-1.5 text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                            title="Muat Turun PNG"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteAlbumPhoto(entry.id)}
+                            className="flex items-center justify-center rounded-md border border-white/10 bg-slate-950 p-1.5 text-slate-400 hover:text-red-300 cursor-pointer"
+                            title="Padam Foto"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Collapsible Unified Bottom Control Dock */}
       {!editingLayout && !isReplay && !isPhoto && (
         <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-2 sm:pb-3 px-2 sm:px-3">
@@ -3724,6 +4038,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Flag className="h-3.5 w-3.5" />
                       ) : m.id === 'practice' ? (
                         <Gauge className="h-3.5 w-3.5" />
+                      ) : m.id === 'highway' ? (
+                        <CarFront className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -3968,6 +4284,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   <Aperture className="h-3.5 w-3.5" />
                   <span>Foto</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (settingsOpen) onToggleSettings();
+                    setAtmosphereOpen(false);
+                    setCareerOpen(false);
+                    setDailyOpen(false);
+                    setSkinOpen(false);
+                    setAlbumOpen((v) => !v);
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    albumOpen
+                      ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                      : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  title="Album Gambar zer0 Tokyo"
+                >
+                  <Images className="h-3.5 w-3.5 text-sky-300" />
+                  <span>
+                    Album{photoAlbum.length > 0 ? ` (${photoAlbum.length})` : ''}
+                  </span>
                 </button>
 
                 <button

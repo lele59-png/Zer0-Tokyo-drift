@@ -283,6 +283,8 @@ export interface ProceduralTextures {
   f1BoardMap: THREE.CanvasTexture;
   practiceAsphaltMap: THREE.CanvasTexture;
   practiceSignMap: THREE.CanvasTexture;
+  highwayAsphaltMap: THREE.CanvasTexture;
+  highwaySignMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -595,128 +597,53 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   toonGradientMap.generateMipmaps = false;
   toonGradientMap.needsUpdate = true;
 
-  // 15. Anime Driver Face Texture (Initial D calm focused expression matching reference)
+  // 15. Realistic Human Face Skin-Tone Shading Texture (paired with 3D sculpted nose, eyes, brows & lips)
   const faceCanvas = document.createElement('canvas');
   faceCanvas.width = 512;
   faceCanvas.height = 512;
   const fctx = faceCanvas.getContext('2d')!;
-  fctx.fillStyle = '#f3ccb0';
+  fctx.fillStyle = '#eab896';
   fctx.fillRect(0, 0, 512, 512);
 
-  // Subtle cel-shaded hair fringe shadow across forehead & soft jawline shadow
-  const foreheadShadow = fctx.createLinearGradient(0, 0, 0, 150);
-  foreheadShadow.addColorStop(0, '#d7a484');
-  foreheadShadow.addColorStop(0.7, '#e6b899');
-  foreheadShadow.addColorStop(1, 'rgba(243, 204, 176, 0)');
+  // Forehead hairline ambient shadow
+  const foreheadShadow = fctx.createLinearGradient(0, 0, 0, 145);
+  foreheadShadow.addColorStop(0, '#c8916e');
+  foreheadShadow.addColorStop(0.65, '#dfa885');
+  foreheadShadow.addColorStop(1, 'rgba(234, 184, 150, 0)');
   fctx.fillStyle = foreheadShadow;
-  fctx.fillRect(0, 0, 512, 150);
+  fctx.fillRect(0, 0, 512, 145);
 
-  // Soft anime cheek & jaw rim shading
-  fctx.fillStyle = '#e0b090';
-  fctx.beginPath();
-  fctx.moveTo(0, 395);
-  fctx.quadraticCurveTo(256, 465, 512, 395);
-  fctx.lineTo(512, 512);
-  fctx.lineTo(0, 512);
-  fctx.closePath();
-  fctx.fill();
+  // Subtle cheekbone warmth & side temple contour
+  for (const cx of [145, 367]) {
+    const cheekGrad = fctx.createRadialGradient(cx, 295, 10, cx, 295, 72);
+    cheekGrad.addColorStop(0, 'rgba(216, 134, 110, 0.28)');
+    cheekGrad.addColorStop(1, 'rgba(234, 184, 150, 0)');
+    fctx.fillStyle = cheekGrad;
+    fctx.fillRect(cx - 80, 220, 160, 150);
 
-  // Sharp, calm dark-brown anime eyebrows (slightly angled inward)
-  fctx.strokeStyle = '#2d1a11';
-  fctx.lineWidth = 10;
-  fctx.lineCap = 'round';
-  fctx.beginPath();
-  fctx.moveTo(116, 184);
-  fctx.quadraticCurveTo(164, 176, 212, 194);
-  fctx.moveTo(396, 184);
-  fctx.quadraticCurveTo(348, 176, 300, 194);
-  fctx.stroke();
-
-  // Calm Initial D anime eyes (defined upper lash + dark chestnut iris + glint)
-  for (const [idx, ex] of [166, 346].entries()) {
-    const dir = idx === 0 ? 1 : -1;
-    // Slight upper eyelid shadow
-    fctx.fillStyle = '#d9a788';
-    fctx.beginPath();
-    fctx.ellipse(ex, 224, 38, 22, 0, Math.PI, Math.PI * 2);
-    fctx.fill();
-
-    // Almond sclera
-    fctx.fillStyle = '#f8fafc';
-    fctx.beginPath();
-    fctx.moveTo(ex - 36, 238);
-    fctx.quadraticCurveTo(ex, 215, ex + 36, 238);
-    fctx.quadraticCurveTo(ex, 255, ex - 36, 238);
-    fctx.closePath();
-    fctx.fill();
-
-    // Iris (warm dark brown)
-    fctx.fillStyle = '#3a2216';
-    fctx.beginPath();
-    fctx.ellipse(ex + dir * 2, 237, 17, 18, 0, 0, Math.PI * 2);
-    fctx.fill();
-
-    // Pupil
-    fctx.fillStyle = '#150c08';
-    fctx.beginPath();
-    fctx.arc(ex + dir * 2, 238, 8.5, 0, Math.PI * 2);
-    fctx.fill();
-
-    // Crisp anime highlight dot
-    fctx.fillStyle = '#ffffff';
-    fctx.beginPath();
-    fctx.arc(ex - 5, 229, 4.5, 0, Math.PI * 2);
-    fctx.fill();
-    fctx.fillRect(ex + 6, 242, 3, 3);
-
-    // Upper eyelid ink stroke (tapered)
-    fctx.strokeStyle = '#160d08';
-    fctx.lineWidth = 8.5;
-    fctx.beginPath();
-    fctx.moveTo(ex - 39, 236);
-    fctx.quadraticCurveTo(ex, 212, ex + 39, 237);
-    fctx.stroke();
-
-    // Subtle lower lash line
-    fctx.strokeStyle = '#734a37';
-    fctx.lineWidth = 3;
-    fctx.beginPath();
-    fctx.moveTo(ex - 20, 252);
-    fctx.quadraticCurveTo(ex, 256, ex + 20, 252);
-    fctx.stroke();
+    // Subtle natural eye-socket ambient occlusion
+    const socketGrad = fctx.createRadialGradient(cx + (cx < 256 ? 26 : -26), 230, 8, cx + (cx < 256 ? 26 : -26), 230, 52);
+    socketGrad.addColorStop(0, 'rgba(155, 102, 74, 0.34)');
+    socketGrad.addColorStop(1, 'rgba(234, 184, 150, 0)');
+    fctx.fillStyle = socketGrad;
+    fctx.fillRect(cx - 50, 175, 130, 110);
   }
 
-  // Anime nose bridge line + crisp shadow wedge
-  fctx.fillStyle = '#d39d7e';
-  fctx.beginPath();
-  fctx.moveTo(256, 252);
-  fctx.lineTo(246, 314);
-  fctx.lineTo(260, 318);
-  fctx.closePath();
-  fctx.fill();
+  // Subtle jaw & neck-underneath rim shadow
+  const jawGrad = fctx.createLinearGradient(0, 370, 0, 512);
+  jawGrad.addColorStop(0, 'rgba(234, 184, 150, 0)');
+  jawGrad.addColorStop(0.55, 'rgba(182, 126, 94, 0.35)');
+  jawGrad.addColorStop(1, 'rgba(150, 98, 70, 0.55)');
+  fctx.fillStyle = jawGrad;
+  fctx.fillRect(0, 370, 512, 142);
 
-  fctx.strokeStyle = '#8b573e';
-  fctx.lineWidth = 4.5;
-  fctx.beginPath();
-  fctx.moveTo(257, 252);
-  fctx.lineTo(250, 312);
-  fctx.lineTo(263, 316);
-  fctx.stroke();
-
-  // Calm composed mouth + subtle under-lip shadow
-  fctx.strokeStyle = '#6f4232';
-  fctx.lineWidth = 5;
-  fctx.beginPath();
-  fctx.moveTo(222, 366);
-  fctx.quadraticCurveTo(256, 370, 290, 364);
-  fctx.stroke();
-
-  fctx.strokeStyle = '#d39f81';
-  fctx.lineWidth = 4;
-  fctx.beginPath();
-  fctx.moveTo(242, 382);
-  fctx.lineTo(270, 382);
-  fctx.stroke();
+  // Subtle realistic skin micro-texture
+  for (let i = 0; i < 1200; i++) {
+    const px = Math.random() * 512;
+    const py = Math.random() * 512;
+    fctx.fillStyle = i % 2 === 0 ? 'rgba(255,232,214,0.06)' : 'rgba(165,110,80,0.05)';
+    fctx.fillRect(px, py, 2, 2);
+  }
 
   const driverFaceMap = new THREE.CanvasTexture(faceCanvas);
   driverFaceMap.colorSpace = THREE.SRGBColorSpace;
@@ -1017,6 +944,74 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   practiceSignMap.colorSpace = THREE.SRGBColorSpace;
   practiceSignMap.anisotropy = maxAnisotropy;
 
+  // 26. Tokyo Wangan 4-Lane Traffic Expressway Asphalt (dark wet-sheen tarmac, 4 traffic lanes)
+  const hwRoadCanvas = document.createElement('canvas');
+  hwRoadCanvas.width = 512;
+  hwRoadCanvas.height = 512;
+  const hwctx = hwRoadCanvas.getContext('2d')!;
+  hwctx.fillStyle = '#1b222e';
+  hwctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 12000; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 22 + Math.floor(Math.random() * 20);
+    const sz = Math.random() < 0.2 ? 2 : 1;
+    hwctx.fillStyle = `rgb(${v},${v + 5},${v + 12})`;
+    hwctx.fillRect(x, y, sz, sz);
+  }
+  for (const cx of [74, 192, 320, 438]) {
+    const groove = hwctx.createLinearGradient(cx - 34, 0, cx + 34, 0);
+    groove.addColorStop(0, 'rgba(8,12,18,0)');
+    groove.addColorStop(0.5, 'rgba(8,12,18,0.42)');
+    groove.addColorStop(1, 'rgba(8,12,18,0)');
+    hwctx.fillStyle = groove;
+    hwctx.fillRect(cx - 34, 0, 68, 512);
+  }
+  // Crisp outer white highway edge lines
+  hwctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+  hwctx.fillRect(10, 0, 10, 512);
+  hwctx.fillRect(492, 0, 10, 512);
+  // Dashed white lane lines between outer/inner lanes
+  hwctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+  for (const lx of [131, 375]) {
+    hwctx.fillRect(lx, 20, 7, 175);
+    hwctx.fillRect(lx, 276, 7, 175);
+  }
+  // Dashed amber expressway center line
+  hwctx.fillStyle = 'rgba(250, 204, 21, 0.92)';
+  hwctx.fillRect(251, 16, 10, 195);
+  hwctx.fillRect(251, 272, 10, 195);
+
+  const highwayAsphaltMap = new THREE.CanvasTexture(hwRoadCanvas);
+  highwayAsphaltMap.colorSpace = THREE.SRGBColorSpace;
+  highwayAsphaltMap.wrapS = THREE.RepeatWrapping;
+  highwayAsphaltMap.wrapT = THREE.RepeatWrapping;
+  highwayAsphaltMap.anisotropy = maxAnisotropy;
+
+  // 27. Wangan Expressway Traffic Gantry Sign Texture
+  const hwSignCanvas = document.createElement('canvas');
+  hwSignCanvas.width = 512;
+  hwSignCanvas.height = 160;
+  const hws = hwSignCanvas.getContext('2d')!;
+  hws.fillStyle = '#071d36';
+  hws.fillRect(0, 0, 512, 160);
+  hws.fillStyle = '#10b981';
+  hws.fillRect(0, 0, 512, 14);
+  hws.fillRect(0, 146, 512, 14);
+  hws.strokeStyle = '#e2e8f0';
+  hws.lineWidth = 4;
+  hws.strokeRect(10, 20, 492, 120);
+  hws.fillStyle = '#f8fafc';
+  hws.font = 'bold 34px sans-serif';
+  hws.textAlign = 'center';
+  hws.fillText('WANGAN LINE · JALAN TRAFIK', 256, 72);
+  hws.fillStyle = '#6ee7b7';
+  hws.font = 'bold 21px sans-serif';
+  hws.fillText('湾岸線 · HATI-HATI KERETA TRAFIK 4-LORONG', 256, 116);
+  const highwaySignMap = new THREE.CanvasTexture(hwSignCanvas);
+  highwaySignMap.colorSpace = THREE.SRGBColorSpace;
+  highwaySignMap.anisotropy = maxAnisotropy;
+
   return {
     maxAnisotropy,
     asphaltMap,
@@ -1046,6 +1041,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     f1BoardMap,
     practiceAsphaltMap,
     practiceSignMap,
+    highwayAsphaltMap,
+    highwaySignMap,
     dispose: () => {
       asphaltMap.dispose();
       asphaltNormalMap.dispose();
@@ -1074,6 +1071,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       f1BoardMap.dispose();
       practiceAsphaltMap.dispose();
       practiceSignMap.dispose();
+      highwayAsphaltMap.dispose();
+      highwaySignMap.dispose();
     },
   };
 }

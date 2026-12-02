@@ -40,6 +40,7 @@ import {
 import { buildJapaneseCar, CarModelRig } from './cars';
 import { buildTougeTrack, TougeTrack } from './track';
 import { createProceduralTextures, ProceduralTextures } from './textures';
+import { TrafficManager } from './traffic';
 import { DriftEffectsManager } from './particles';
 import { WeatherEffectsManager } from './weather';
 import { DriftAudioEngine } from './audio';
@@ -124,7 +125,8 @@ function loadCareerRecords(fallbackBestScore: number): CareerRecordsState {
               s.mapId === 'mountain' ||
               s.mapId === 'city' ||
               s.mapId === 'f1' ||
-              s.mapId === 'practice'
+              s.mapId === 'practice' ||
+              s.mapId === 'highway'
                 ? s.mapId
                 : 'circuit';
             const weather: WeatherMode =
@@ -251,6 +253,7 @@ export class DriftGameEngine {
   private readonly textures: ProceduralTextures;
   private track: TougeTrack;
   private mapId: TrackMapId = 'circuit';
+  private traffic: TrafficManager | null = null;
   private readonly effects: DriftEffectsManager;
   private readonly weatherEffects: WeatherEffectsManager;
   private readonly audio: DriftAudioEngine;
@@ -356,7 +359,6 @@ export class DriftGameEngine {
   private cameraShakePhase = 0;
 
   // Handbrake-Parked & Photo Mode interactive orbit state
-  private isLandscapeRotated = false;
   private readonly orbitPointers = new Map<number, { x: number; y: number }>();
   private parkOrbitYaw = 0;
   private parkOrbitPitch = 0.28;
@@ -546,6 +548,10 @@ export class DriftGameEngine {
     this.textures = createProceduralTextures(maxAniso);
     this.track = buildTougeTrack(this.mapId, this.textures, this.isSoftwareGl);
     this.scene.add(this.track.group);
+    if (this.mapId === 'highway') {
+      this.traffic = new TrafficManager(this.track, this.textures);
+      this.scene.add(this.traffic.group);
+    }
 
     this.effects = new DriftEffectsManager(this.textures);
     this.scene.add(this.effects.group);
@@ -742,7 +748,15 @@ export class DriftGameEngine {
       this.scene.remove(this.botRig.root);
       this.botRig.dispose();
     }
-    this.botRig = buildJapaneseCar(rivalSpec, this.textures, this.isSoftwareGl);
+    const botSkins: PlayerSkinId[] = [
+      'akina_white',
+      'shibuya_cyber',
+      'redsuns_yellow',
+      'nightkids_red',
+      'pro_fia_suit',
+    ];
+    const botSkinId = botSkins[(tier.level - 1) % botSkins.length];
+    this.botRig = buildJapaneseCar(rivalSpec, this.textures, this.isSoftwareGl, botSkinId);
     this.botRig.root.rotation.order = 'YXZ';
     this.botRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
     this.botRig.exhaustFlame.visible = false;
@@ -786,8 +800,17 @@ export class DriftGameEngine {
     this.mapId = nextMapId;
     this.scene.remove(this.track.group);
     this.track.dispose();
+    if (this.traffic) {
+      this.scene.remove(this.traffic.group);
+      this.traffic.dispose();
+      this.traffic = null;
+    }
     this.track = buildTougeTrack(nextMapId, this.textures, this.isSoftwareGl);
     this.scene.add(this.track.group);
+    if (nextMapId === 'highway') {
+      this.traffic = new TrafficManager(this.track, this.textures);
+      this.scene.add(this.traffic.group);
+    }
     this.effects.clearSkids();
     this.effects.clearSmoke();
     this.applyAtmosphere(this.atmosphere);
@@ -926,10 +949,6 @@ export class DriftGameEngine {
 
   public setMuted(muted: boolean): void {
     this.audio.setMuted(muted);
-  }
-
-  public setLandscapeRotated(rotated: boolean): void {
-    this.isLandscapeRotated = rotated;
   }
 
   public setTouchInputs(inputs: Partial<ControlInputs>): void {
@@ -1252,7 +1271,8 @@ export class DriftGameEngine {
   private resetBotToGrid(): void {
     const startIdx = this.track.startIndex;
     const start = this.track.samples[startIdx];
-    const gridOffset = this.mapId === 'practice' ? 3.2 : 2.35;
+    const gridOffset =
+      this.mapId === 'practice' || this.mapId === 'highway' ? 3.2 : 2.35;
     this.botPos.set(
       start.point.x + start.right.x * gridOffset,
       start.point.y,
@@ -1319,7 +1339,8 @@ export class DriftGameEngine {
     if (this.replayActive) this.stopReplay();
     const startIdx = this.track.startIndex;
     const start = this.track.samples[startIdx];
-    const gridOffset = this.mapId === 'practice' ? 3.2 : 2.35;
+    const gridOffset =
+      this.mapId === 'practice' || this.mapId === 'highway' ? 3.2 : 2.35;
     const laneOffset = this.gameMode === 'race' ? -gridOffset : 0;
     this.pos.set(
       start.point.x + start.right.x * laneOffset,
@@ -1468,7 +1489,8 @@ export class DriftGameEngine {
         ? isNight
           ? 0x0f172a
           : 0x1e2433
-        : (this.mapId === 'f1' || this.mapId === 'practice') && weather !== 'snow'
+        : (this.mapId === 'f1' || this.mapId === 'practice' || this.mapId === 'highway') &&
+            weather !== 'snow'
           ? isNight
             ? 0x0f241b
             : 0x1a3829
@@ -1479,6 +1501,7 @@ export class DriftGameEngine {
     this.carHeadlight.intensity = headlightSpot;
     this.carRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
     if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
+    this.traffic?.setAtmosphere(mode);
 
     this.effects.setAtmosphere(mode);
     this.effects.setWeather(weather);
@@ -1731,7 +1754,35 @@ export class DriftGameEngine {
         0,
         _vFwd.z * vForward + _vRight.z * vLateral,
       );
-      this.pos.addScaledVector(this.vel, dt);
+
+      // Substep integration + early guardrail clamp to prevent high-speed or steep-angle barrier tunneling
+      const subSteps = dt > 0.016 || speed > 22 ? 2 : 1;
+      const subDt = dt / subSteps;
+      for (let step = 0; step < subSteps; step++) {
+        this.pos.addScaledVector(this.vel, subDt);
+        const subClosest = this.track.getClosestSample(this.pos, this.prevSampleIdx);
+        this.prevSampleIdx = subClosest.index;
+        const latExtent =
+          Math.abs(_vFwd.x * subClosest.sample.right.x + _vFwd.z * subClosest.sample.right.z) *
+            2.22 +
+          Math.abs(_vRight.x * subClosest.sample.right.x + _vRight.z * subClosest.sample.right.z) *
+            0.9;
+        const subMaxLat = Math.max(2.0, this.track.guardrailHalfWidth - latExtent - 0.08);
+        if (Math.abs(subClosest.lateralOffset) > subMaxLat) {
+          const sign = Math.sign(subClosest.lateralOffset);
+          const excess = Math.abs(subClosest.lateralOffset) - subMaxLat;
+          this.pos.x -= subClosest.sample.right.x * sign * excess;
+          this.pos.z -= subClosest.sample.right.z * sign * excess;
+          const vOut =
+            this.vel.x * subClosest.sample.right.x * sign +
+            this.vel.z * subClosest.sample.right.z * sign;
+          if (vOut > 0) {
+            this.vel.x -= subClosest.sample.right.x * sign * vOut * 1.2;
+            this.vel.z -= subClosest.sample.right.z * sign * vOut * 1.2;
+            this.vel.multiplyScalar(0.84);
+          }
+        }
+      }
 
       // Soft Car-to-Car fender bump collision against Bot car during Race
       if (
@@ -1770,11 +1821,46 @@ export class DriftGameEngine {
           }
         }
       }
+
+      // Moving highway traffic collisions & near-miss drift bonus
+      if (this.traffic) {
+        const trafficHit = this.traffic.checkCollisionsAndNearMiss(
+          this.pos,
+          this.vel,
+          this.yaw,
+          this.isPlaying,
+          this.isParked,
+          this.gameMode === 'race' ? this.botPos : undefined,
+        );
+        if (trafficHit.collided && trafficHit.impactSpeed > 2.4) {
+          this.cameraShakeImpact = Math.max(
+            this.cameraShakeImpact,
+            THREE.MathUtils.clamp((trafficHit.impactSpeed - 2.0) / 14, 0.2, 0.95),
+          );
+          this.audio.playImpact();
+          if (this.activeDriftPoints > 80) {
+            this.activeDriftPoints = 0;
+            this.comboMultiplier = 1;
+            this.triggerEvent('LANGGAR TRAFIK · KOMBO HILANG', 'red');
+          }
+        } else if (trafficHit.nearMissCount > 0) {
+          const bonus = 180 * trafficHit.nearMissCount * this.comboMultiplier;
+          this.totalScore += bonus;
+          if (this.activeDriftPoints > 0) {
+            this.activeDriftPoints += bonus;
+          }
+          this.recordCareerScoreEvent(bonus);
+          this.triggerEvent(`CELAH TRAFIK! +${bonus.toLocaleString()}`, 'amber');
+        }
+      }
     }
 
-    // Track boundary, open mountain end barriers & guardrail collision
-    const closest = this.track.getClosestSample(this.pos);
-    const maxLat = this.track.guardrailHalfWidth - 1.25;
+    // Track boundary, open mountain end barriers & strict OBB guardrail collision (post-collision pass)
+    const closest = this.track.getClosestSample(this.pos, this.prevSampleIdx);
+    const carLatExtent =
+      Math.abs(_vFwd.x * closest.sample.right.x + _vFwd.z * closest.sample.right.z) * 2.22 +
+      Math.abs(_vRight.x * closest.sample.right.x + _vRight.z * closest.sample.right.z) * 0.9;
+    const maxLat = Math.max(2.0, this.track.guardrailHalfWidth - carLatExtent - 0.08);
     let hitWall = false;
 
     if (Math.abs(closest.lateralOffset) > maxLat) {
@@ -1782,7 +1868,7 @@ export class DriftGameEngine {
       const sign = Math.sign(closest.lateralOffset);
       const excess = Math.abs(closest.lateralOffset) - maxLat;
 
-      // Push car back inside guardrail
+      // Push car back inside guardrail cleanly
       this.pos.x -= closest.sample.right.x * sign * excess;
       this.pos.z -= closest.sample.right.z * sign * excess;
 
@@ -1815,16 +1901,29 @@ export class DriftGameEngine {
     // Open Mountain End-of-Road Caps (start wall & summit plateau wall)
     const totalSamples = this.track.samples.length;
     if (!this.track.isClosed) {
+      const clampedLat = THREE.MathUtils.clamp(closest.lateralOffset, -maxLat, maxLat);
       if (closest.index <= 4) {
         const clampS = this.track.samples[5];
-        this.pos.x = clampS.point.x + clampS.right.x * closest.lateralOffset;
-        this.pos.z = clampS.point.z + clampS.right.z * closest.lateralOffset;
-        this.vel.multiplyScalar(0.25);
+        this.pos.x = clampS.point.x + clampS.right.x * clampedLat;
+        this.pos.z = clampS.point.z + clampS.right.z * clampedLat;
+        const vAlong =
+          this.vel.x * clampS.flatTangent.x + this.vel.z * clampS.flatTangent.z;
+        if (vAlong < 0) {
+          this.vel.x -= clampS.flatTangent.x * vAlong * 1.25;
+          this.vel.z -= clampS.flatTangent.z * vAlong * 1.25;
+        }
+        this.vel.multiplyScalar(0.45);
       } else if (closest.index >= totalSamples - 5) {
         const clampS = this.track.samples[totalSamples - 6];
-        this.pos.x = clampS.point.x + clampS.right.x * closest.lateralOffset;
-        this.pos.z = clampS.point.z + clampS.right.z * closest.lateralOffset;
-        this.vel.multiplyScalar(0.25);
+        this.pos.x = clampS.point.x + clampS.right.x * clampedLat;
+        this.pos.z = clampS.point.z + clampS.right.z * clampedLat;
+        const vAlong =
+          this.vel.x * clampS.flatTangent.x + this.vel.z * clampS.flatTangent.z;
+        if (vAlong > 0) {
+          this.vel.x -= clampS.flatTangent.x * vAlong * 1.25;
+          this.vel.z -= clampS.flatTangent.z * vAlong * 1.25;
+        }
+        this.vel.multiplyScalar(0.45);
       }
     }
 
@@ -2931,12 +3030,17 @@ export class DriftGameEngine {
 
     let phys = this.photoFrozenPhys;
     if (this.photoModeActive) {
+      this.traffic?.setVisible(!this.replayActive);
       this.updatePhotoCamera(dt);
       this.track.updateScenery(0, this.pos, false);
       this.weatherEffects.update(0, this.pos, Math.sin(this.yaw), Math.cos(this.yaw), 0);
       this.effects.update(0, this.camera.quaternion);
       this.audio.update(0.16, false, 0, this.weather);
     } else {
+      this.traffic?.setVisible(!this.replayActive);
+      if (!this.replayActive) {
+        this.traffic?.update(dt, this.track, this.isPlaying);
+      }
       phys = this.replayActive
         ? this.stepReplay(dt)
         : (() => {
@@ -3554,17 +3658,31 @@ export class DriftGameEngine {
     // Optimal inside apex offset + car-to-car overtake avoidance (scaled to road width)
     const laneScale = this.track.roadHalfWidth / 9.0;
     let targetLateral = -signedTurn * 3.8 * laneScale * tier.apexPrecision;
+    if (this.traffic) {
+      const avoid = this.traffic.getBotAvoidanceOffset(this.botPos, this.botYaw);
+      if (avoid.steerOffset !== 0) {
+        targetLateral += avoid.steerOffset;
+      }
+      if (avoid.speedCap !== null) {
+        targetSpeed = Math.min(targetSpeed, avoid.speedCap);
+        this.botSpeed = Math.min(this.botSpeed, avoid.speedCap + 4);
+      }
+    }
     const dxP = this.pos.x - this.botPos.x;
     const dzP = this.pos.z - this.botPos.z;
     const distToPlayer = Math.hypot(dxP, dzP);
     if (distToPlayer < 15) {
       const fwdDot = dxP * Math.sin(this.botYaw) + dzP * Math.cos(this.botYaw);
       if (fwdDot > -1) {
-        const playerClosest = this.track.getClosestSample(this.pos);
+        const playerClosest = this.track.getClosestSample(this.pos, this.prevSampleIdx);
         targetLateral = playerClosest.lateralOffset >= 0 ? -3.4 * laneScale : 3.4 * laneScale;
       }
     }
-    targetLateral = THREE.MathUtils.clamp(targetLateral, -5.5 * laneScale, 5.5 * laneScale);
+    targetLateral = THREE.MathUtils.clamp(
+      targetLateral,
+      -(this.track.guardrailHalfWidth - 2.8),
+      this.track.guardrailHalfWidth - 2.8,
+    );
 
     const lookOffset = Math.round(7 + this.botSpeed * 0.24);
     const aimSample = getSampleAt(this.botSampleIdx + lookOffset);
@@ -3592,8 +3710,15 @@ export class DriftGameEngine {
     this.botPos.x += Math.sin(this.botYaw) * this.botSpeed * dt;
     this.botPos.z += Math.cos(this.botYaw) * this.botSpeed * dt;
 
-    const closest = this.track.getClosestSample(this.botPos);
-    const maxLat = this.track.guardrailHalfWidth - 1.35;
+    const closest = this.track.getClosestSample(this.botPos, this.botSampleIdx);
+    const botFwdX = Math.sin(renderYaw);
+    const botFwdZ = Math.cos(renderYaw);
+    const botRightX = Math.cos(renderYaw);
+    const botRightZ = -Math.sin(renderYaw);
+    const botLatExtent =
+      Math.abs(botFwdX * closest.sample.right.x + botFwdZ * closest.sample.right.z) * 2.2 +
+      Math.abs(botRightX * closest.sample.right.x + botRightZ * closest.sample.right.z) * 0.9;
+    const maxLat = Math.max(2.0, this.track.guardrailHalfWidth - botLatExtent - 0.1);
     if (Math.abs(closest.lateralOffset) > maxLat) {
       const sign = Math.sign(closest.lateralOffset);
       const excess = Math.abs(closest.lateralOffset) - maxLat;
@@ -3869,10 +3994,8 @@ export class DriftGameEngine {
     if (!prev) return;
 
     if (this.orbitPointers.size === 1) {
-      const rawDx = e.clientX - prev.x;
-      const rawDy = e.clientY - prev.y;
-      const dx = this.isLandscapeRotated ? rawDy : rawDx;
-      const dy = this.isLandscapeRotated ? -rawDx : rawDy;
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
 
       if (this.photoModeActive) {
         this.photoTargetYaw -= dx * 0.0065;
@@ -3971,6 +4094,7 @@ export class DriftGameEngine {
 
     this.carRig.dispose();
     this.botRig?.dispose();
+    this.traffic?.dispose();
     this.track.dispose();
     this.effects.dispose();
     this.weatherEffects.dispose();

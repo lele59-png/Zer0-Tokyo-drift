@@ -43,7 +43,10 @@ export interface TougeTrack {
   groundMaterial: THREE.MeshToonMaterial;
   fujiSnowMaterial: THREE.MeshToonMaterial;
   setSkyMode: (mode: 'night' | 'sakura') => void;
-  getClosestSample: (pos: THREE.Vector3) => {
+  getClosestSample: (
+    pos: THREE.Vector3,
+    hintIndex?: number,
+  ) => {
     sample: TrackSample;
     index: number;
     lateralOffset: number;
@@ -73,14 +76,17 @@ export function buildTougeTrack(
 
   const group = new THREE.Group();
   const isClosed = mapId !== 'mountain';
-  const roadHalfWidth = mapId === 'practice' ? 18.0 : TRACK_HALF_WIDTH;
-  const guardrailHalfWidth = mapId === 'practice' ? 22.0 : GUARDRAIL_HALF_WIDTH;
+  const roadHalfWidth =
+    mapId === 'practice' ? 18.0 : mapId === 'highway' ? 14.5 : TRACK_HALF_WIDTH;
+  const guardrailHalfWidth =
+    mapId === 'practice' ? 22.0 : mapId === 'highway' ? 17.2 : GUARDRAIL_HALF_WIDTH;
 
   // Map 1 ('circuit'): Closed-loop Hakone flat circuit
   // Map 2 ('mountain'): Point-to-point Akina uphill climb with switchback hairpins (y: 0m -> 88m)
   // Map 3 ('city'): Closed-loop Tokyo urban avenue & Shuto expressway street circuit
   // Map 4 ('f1'): Closed-loop high-speed FIA Grade 1 Grand Prix circuit (Suzuka-inspired flow)
   // Map 5 ('practice'): Closed-loop ultra-wide 36m 4-lane Proving Ground for racing & wide-angle drift training
+  // Map 6 ('highway'): Closed-loop 4-lane Wangan expressway filled with moving traffic cars
   const controlPoints =
     mapId === 'circuit'
       ? [
@@ -149,23 +155,38 @@ export function buildTougeTrack(
                 new THREE.Vector3(155, 0, -310),  // North double-apex drift loop
                 new THREE.Vector3(15, 0, -305),   // Return fast bend onto Main Straight
               ]
-            : [
-                new THREE.Vector3(0, 0, -320),      // Valley start plaza
-                new THREE.Vector3(0, 1.2, -230),    // Launch straight
-                new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
-                new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
-                new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
-                new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
-                new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
-                new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
-                new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
-                new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
-                new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
-                new THREE.Vector3(65, 76.5, 240),   // Ridge approach
-                new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
-                new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
-                new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
-              ];
+            : mapId === 'highway'
+              ? [
+                  new THREE.Vector3(-140, 0, -270), // Wangan Straight North
+                  new THREE.Vector3(-140, 0, -40),  // Wangan Start Gantry Straight
+                  new THREE.Vector3(-135, 0, 175),  // Long 4-lane overtaking stretch
+                  new THREE.Vector3(-60, 0, 285),   // Sweeping Bay Junction South-West
+                  new THREE.Vector3(95, 0, 315),    // Rainbow Bridge approach
+                  new THREE.Vector3(245, 0, 255),   // Wide Wangan East bend
+                  new THREE.Vector3(315, 0, 115),   // Port Expressway fast lane sweep
+                  new THREE.Vector3(275, 0, -25),   // Shibaura gentle S-curve right
+                  new THREE.Vector3(195, 0, -105),  // C1 inner bay link
+                  new THREE.Vector3(255, 0, -215),  // Ginza expressway sweeper
+                  new THREE.Vector3(165, 0, -315),  // Northern Expressway wide turn
+                  new THREE.Vector3(10, 0, -325),   // Back straight merge onto Wangan
+                ]
+              : [
+                  new THREE.Vector3(0, 0, -320),      // Valley start plaza
+                  new THREE.Vector3(0, 1.2, -230),    // Launch straight
+                  new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
+                  new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
+                  new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
+                  new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
+                  new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
+                  new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
+                  new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
+                  new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
+                  new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
+                  new THREE.Vector3(65, 76.5, 240),   // Ridge approach
+                  new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
+                  new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
+                  new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
+                ];
 
   const curve = new THREE.CatmullRomCurve3(controlPoints, isClosed, 'catmullrom', 0.45);
   const totalLength = curve.getLength();
@@ -332,7 +353,7 @@ export function buildTougeTrack(
       roadHalfWidth,
       0.02,
       0.02,
-      mapId === 'practice' ? 18 : 14,
+      mapId === 'practice' || mapId === 'highway' ? 18 : 14,
     ),
   );
   const roadMat = track(
@@ -342,7 +363,9 @@ export function buildTougeTrack(
           ? textures.f1AsphaltMap
           : mapId === 'practice'
             ? textures.practiceAsphaltMap
-            : textures.asphaltMap,
+            : mapId === 'highway'
+              ? textures.highwayAsphaltMap
+              : textures.asphaltMap,
       normalMap: textures.asphaltNormalMap,
       normalScale: new THREE.Vector2(0.25, 0.25),
       gradientMap: textures.toonGradientMap,
@@ -395,7 +418,7 @@ export function buildTougeTrack(
           ? 0x334155
           : mapId === 'f1'
             ? 0x0f4d3b
-            : mapId === 'practice'
+            : mapId === 'practice' || mapId === 'highway'
               ? 0x1e293b
               : 0x253244,
       gradientMap: textures.toonGradientMap,
@@ -671,27 +694,41 @@ export function buildTougeTrack(
     group.add(leftCliff, rightCliff);
   }
 
-  // 4. Anime Steel Guardrails (or FIA TecPro White/Red Racing Barriers on F1/Practice maps) + Top Trim
+  // 4. Anime Steel Guardrails (or FIA/Expressway Barriers) + Top Trim
   const railMat = track(
     new THREE.MeshToonMaterial({
-      color: mapId === 'f1' || mapId === 'practice' ? 0xe2e8f0 : 0xcbd5e1,
+      color:
+        mapId === 'f1' || mapId === 'practice' || mapId === 'highway' ? 0xe2e8f0 : 0xcbd5e1,
       gradientMap: textures.toonGradientMap,
       side: THREE.DoubleSide,
     }),
   );
   const railInkMat = track(
     new THREE.MeshBasicMaterial({
-      color: mapId === 'f1' ? 0xdc2626 : mapId === 'practice' ? 0x0284c7 : 0x07090f,
+      color:
+        mapId === 'f1'
+          ? 0xdc2626
+          : mapId === 'practice'
+            ? 0x0284c7
+            : mapId === 'highway'
+              ? 0x10b981
+              : 0x07090f,
       side: THREE.DoubleSide,
     }),
   );
   for (const sideOffset of [-guardrailHalfWidth, guardrailHalfWidth]) {
     const upperRail = new THREE.Mesh(
-      track(createVerticalRailGeometry(sideOffset, mapId === 'f1' ? 0.12 : 0.42, 0.78)),
+      track(createVerticalRailGeometry(sideOffset, mapId === 'f1' || mapId === 'highway' ? 0.12 : 0.42, 0.82)),
       railMat,
     );
     const inkLip = new THREE.Mesh(
-      track(createVerticalRailGeometry(sideOffset, 0.77, mapId === 'f1' || mapId === 'practice' ? 0.92 : 0.82)),
+      track(
+        createVerticalRailGeometry(
+          sideOffset,
+          0.81,
+          mapId === 'f1' || mapId === 'practice' || mapId === 'highway' ? 0.96 : 0.86,
+        ),
+      ),
       railInkMat,
     );
     group.add(upperRail, inkLip);
@@ -785,10 +822,15 @@ export function buildTougeTrack(
                 idx,
                 side: i % 2 === 0 ? -1 : 1,
               }))
-            : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
-                idx,
-                side: i % 6 < 3 ? 1 : -1,
-              }));
+            : mapId === 'highway'
+              ? [132, 140, 224, 232, 348, 356, 478, 486].map((idx, i) => ({
+                  idx,
+                  side: i % 2 === 0 ? -1 : 1,
+                }))
+              : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
+                  idx,
+                  side: i % 6 < 3 ? 1 : -1,
+                }));
 
   const chevGeo = track(new THREE.BoxGeometry(1.4, 1.4, 0.08));
   const chevPostGeo = track(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6));
@@ -893,12 +935,20 @@ export function buildTougeTrack(
             ? textures.f1SignMap
             : mapId === 'practice'
               ? textures.practiceSignMap
-              : textures.signMap,
+              : mapId === 'highway'
+                ? textures.highwaySignMap
+                : textures.signMap,
       gradientMap: textures.toonGradientMap,
     }),
   );
   const signMesh = new THREE.Mesh(
-    track(new THREE.BoxGeometry(mapId === 'practice' ? 16.5 : 11.5, 2.8, 0.28)),
+    track(
+      new THREE.BoxGeometry(
+        mapId === 'practice' || mapId === 'highway' ? 16.5 : 11.5,
+        2.8,
+        0.28,
+      ),
+    ),
     [trussMat, trussMat, trussMat, trussMat, signFaceMat, signFaceMat],
   );
   signMesh.position.set(0, 7.35, 0.15);
@@ -943,7 +993,15 @@ export function buildTougeTrack(
 
   // 6. Landmark Portal Gate: Neon Expressway Overpass on City map, F1 Sponsor Bridge on F1 map, Training Arch on Practice map, Vermilion Torii Gate on Touge maps
   const toriiSample =
-    samples[mapId === 'f1' ? 505 : mapId === 'practice' ? 235 : isClosed ? 165 : finishIndex];
+    samples[
+      mapId === 'f1'
+        ? 505
+        : mapId === 'practice' || mapId === 'highway'
+          ? 235
+          : isClosed
+            ? 165
+            : finishIndex
+    ];
   const toriiGroup = new THREE.Group();
   toriiGroup.position.copy(toriiSample.point);
   toriiGroup.rotation.y = Math.atan2(toriiSample.flatTangent.x, toriiSample.flatTangent.z);
@@ -1034,12 +1092,16 @@ export function buildTougeTrack(
     );
     sponsorBannerBack.position.set(0, 8.75, -1.56);
     toriiGroup.add(sponsorBannerBack);
-  } else if (mapId === 'practice') {
+  } else if (mapId === 'practice' || mapId === 'highway') {
     const pgSteelMat = track(
       new THREE.MeshToonMaterial({ color: 0x1e293b, gradientMap: textures.toonGradientMap }),
     );
-    const pgAmberMat = track(new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
-    const pgSkyMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const pgAmberMat = track(
+      new THREE.MeshBasicMaterial({ color: mapId === 'highway' ? 0x10b981 : 0xf59e0b }),
+    );
+    const pgSkyMat = track(
+      new THREE.MeshBasicMaterial({ color: mapId === 'highway' ? 0x34d399 : 0x38bdf8 }),
+    );
     const colGeo = track(new THREE.BoxGeometry(1.1, 9.6, 1.8));
     for (const side of [-1, 1]) {
       const col = new THREE.Mesh(colGeo, pgSteelMat);
@@ -1116,10 +1178,12 @@ export function buildTougeTrack(
   }
 
   // 7. Touge Streetlamps following local elevation
-  const lampStep = mapId === 'practice' ? 12 : 15;
+  const lampStep = mapId === 'practice' || mapId === 'highway' ? 12 : 15;
   const lampCount = Math.floor(SAMPLE_COUNT / lampStep);
   const poleGeo = track(new THREE.CylinderGeometry(0.08, 0.12, 6.6, 8));
-  const armGeo = track(new THREE.BoxGeometry(mapId === 'practice' ? 2.6 : 1.8, 0.12, 0.12));
+  const armGeo = track(
+    new THREE.BoxGeometry(mapId === 'practice' || mapId === 'highway' ? 2.6 : 1.8, 0.12, 0.12),
+  );
   const bulbGeo = track(new THREE.BoxGeometry(0.75, 0.12, 0.35));
 
   const poleMat = track(
@@ -1304,15 +1368,45 @@ export function buildTougeTrack(
     const hillMat = track(
       new THREE.MeshToonMaterial({ color: 0x132227, gradientMap: textures.toonGradientMap }),
     );
+    // Compute track XZ center and radius so distant mountain cones NEVER overlap any section of road
+    let tMinX = Infinity;
+    let tMaxX = -Infinity;
+    let tMinZ = Infinity;
+    let tMaxZ = -Infinity;
+    for (let i = 0; i < SAMPLE_COUNT; i++) {
+      const p = samples[i].point;
+      if (p.x < tMinX) tMinX = p.x;
+      if (p.x > tMaxX) tMaxX = p.x;
+      if (p.z < tMinZ) tMinZ = p.z;
+      if (p.z > tMaxZ) tMaxZ = p.z;
+    }
+    const tCenterX = (tMinX + tMaxX) * 0.5;
+    const tCenterZ = (tMinZ + tMaxZ) * 0.5;
+    let trackOuterRadius = 0;
+    for (let i = 0; i < SAMPLE_COUNT; i++) {
+      const p = samples[i].point;
+      const r = Math.hypot(p.x - tCenterX, p.z - tCenterZ);
+      if (r > trackOuterRadius) trackOuterRadius = r;
+    }
+
     const hillCount = 32;
     const hills = new THREE.InstancedMesh(hillGeo, hillMat, hillCount);
     for (let i = 0; i < hillCount; i++) {
       const angle = (i / hillCount) * Math.PI * 2;
-      const dist = 480 + (i % 3) * 120;
-      const baseY = mapId === 'mountain' && Math.sin(angle) > 0 ? 48 : 26;
-      dummy.position.set(Math.cos(angle) * dist + 60, baseY, Math.sin(angle) * dist + 40);
-      dummy.rotation.set(0, angle * 1.7, 0);
       const sc = 0.9 + (i % 4) * 0.25;
+      const hillBaseRadius = 95 * sc * 1.35;
+      const minClearance = hillBaseRadius + guardrailHalfWidth + 55;
+      let dist = Math.max(540, trackOuterRadius + hillBaseRadius + 65) + (i % 3) * 110;
+      let hx = tCenterX + Math.cos(angle) * dist;
+      let hz = tCenterZ + Math.sin(angle) * dist;
+      for (let push = 0; push < 6 && !isClearOfTrack(hx, hz, minClearance); push++) {
+        dist += 70;
+        hx = tCenterX + Math.cos(angle) * dist;
+        hz = tCenterZ + Math.sin(angle) * dist;
+      }
+      const baseY = mapId === 'mountain' && Math.sin(angle) > 0 ? 48 : 26;
+      dummy.position.set(hx, baseY, hz);
+      dummy.rotation.set(0, angle * 1.7, 0);
       dummy.scale.set(sc * 1.35, sc * (mapId === 'mountain' ? 1.45 : 1), sc * 1.35);
       dummy.updateMatrix();
       hills.setMatrixAt(i, dummy.matrix);
@@ -1364,7 +1458,9 @@ export function buildTougeTrack(
           ? 505
           : mapId === 'practice'
             ? 888
-            : 137;
+            : mapId === 'highway'
+              ? 909
+              : 137;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
     return seed / 4294967296;
@@ -1381,9 +1477,10 @@ export function buildTougeTrack(
     neonSideZ: number;
   }
   const cityBuildings: BuildingSlot[] = [];
-  if (mapId === 'city') {
+  if (mapId === 'city' || mapId === 'highway') {
     let bAttempts = 0;
-    while (cityBuildings.length < 130 && bAttempts < 2800) {
+    const maxBuildings = mapId === 'highway' ? 75 : 130;
+    while (cityBuildings.length < maxBuildings && bAttempts < 2800) {
       bAttempts++;
       const s = samples[Math.floor(rand() * SAMPLE_COUNT)];
       const side = rand() < 0.5 ? 1 : -1;
@@ -1483,7 +1580,14 @@ export function buildTougeTrack(
   }
 
   const treePositions: Array<{ x: number; y: number; z: number; scale: number; isSakura: boolean }> = [];
-  const targetTrees = mapId === 'city' ? 42 : mapId === 'f1' ? 90 : mapId === 'practice' ? 110 : 180;
+  const targetTrees =
+    mapId === 'city'
+      ? 42
+      : mapId === 'f1'
+        ? 90
+        : mapId === 'practice' || mapId === 'highway'
+          ? 95
+          : 180;
   let attempts = 0;
   while (treePositions.length < targetTrees && attempts < 2400) {
     attempts++;
@@ -1493,7 +1597,7 @@ export function buildTougeTrack(
     const lateralDist =
       mapId === 'city'
         ? guardrailHalfWidth + 3.0 + rand() * 2.5
-        : mapId === 'f1' || mapId === 'practice'
+        : mapId === 'f1' || mapId === 'practice' || mapId === 'highway'
           ? guardrailHalfWidth + 14.5 + rand() * 34
           : guardrailHalfWidth + 6.5 + rand() * 34;
     const x = s.point.x + s.right.x * side * lateralDist;
@@ -1502,11 +1606,11 @@ export function buildTougeTrack(
     const minClear =
       mapId === 'city'
         ? guardrailHalfWidth + 2.4
-        : mapId === 'f1' || mapId === 'practice'
+        : mapId === 'f1' || mapId === 'practice' || mapId === 'highway'
           ? guardrailHalfWidth + 13.5
           : guardrailHalfWidth + 5.8;
     if (isClearOfTrack(x, z, minClear)) {
-      if (mapId === 'city') {
+      if (mapId === 'city' || mapId === 'highway') {
         let hitsBuilding = false;
         for (let k = 0; k < cityBuildings.length; k++) {
           const b = cityBuildings[k];
@@ -1623,9 +1727,15 @@ export function buildTougeTrack(
           ? [105, 195, 290, 395, 495]
           : mapId === 'practice'
             ? [132, 200, 295, 365, 455, 540]
-            : [138, 235, 305, 435, 520];
+            : mapId === 'highway'
+              ? [135, 225, 345, 480, 565]
+              : [138, 235, 305, 435, 520];
   const clipGeo = track(
-    new THREE.RingGeometry(mapId === 'practice' ? 3.5 : 2.6, mapId === 'practice' ? 4.4 : 3.3, 28),
+    new THREE.RingGeometry(
+      mapId === 'practice' || mapId === 'highway' ? 3.5 : 2.6,
+      mapId === 'practice' || mapId === 'highway' ? 4.4 : 3.3,
+      28,
+    ),
   );
   clipGeo.rotateX(-Math.PI / 2);
   const clipMat = track(
@@ -1641,7 +1751,7 @@ export function buildTougeTrack(
     }),
   );
 
-  const clipOffset = mapId === 'practice' ? roadHalfWidth * 0.48 : 3.8;
+  const clipOffset = mapId === 'practice' || mapId === 'highway' ? roadHalfWidth * 0.48 : 3.8;
   const clipZones: ClipZone[] = clipSampleIndices.map((sIdx, idx) => {
     const s = samples[sIdx % SAMPLE_COUNT];
     const side = idx % 2 === 0 ? 1 : -1;
@@ -2228,35 +2338,61 @@ export function buildTougeTrack(
 
   updateScenery(0.016, samples[startIndex].point, true);
 
-  const getClosestSample = (pos: THREE.Vector3) => {
+  const getClosestSample = (pos: THREE.Vector3, hintIndex?: number) => {
     let bestIdx = 0;
     let bestDistSq = Infinity;
-    for (let i = 0; i < SAMPLE_COUNT; i += 6) {
-      const p = samples[i].point;
-      const dx = pos.x - p.x;
-      const dz = pos.z - p.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < bestDistSq) {
-        bestDistSq = d2;
-        bestIdx = i;
+
+    if (hintIndex !== undefined && hintIndex >= 0 && hintIndex < SAMPLE_COUNT) {
+      for (let offset = -28; offset <= 28; offset++) {
+        let idx = hintIndex + offset;
+        if (isClosed) {
+          idx = (idx + SAMPLE_COUNT) % SAMPLE_COUNT;
+        } else {
+          idx = Math.max(0, Math.min(SAMPLE_COUNT - 1, idx));
+        }
+        const p = samples[idx].point;
+        const dx = pos.x - p.x;
+        const dz = pos.z - p.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestIdx = idx;
+        }
       }
     }
+
     let fineBestIdx = bestIdx;
     let fineBestDistSq = bestDistSq;
-    for (let offset = -8; offset <= 8; offset++) {
-      let idx = bestIdx + offset;
-      if (isClosed) {
-        idx = (idx + SAMPLE_COUNT) % SAMPLE_COUNT;
-      } else {
-        idx = Math.max(0, Math.min(SAMPLE_COUNT - 1, idx));
+
+    if (bestDistSq > 32 * 32) {
+      bestDistSq = Infinity;
+      for (let i = 0; i < SAMPLE_COUNT; i += 4) {
+        const p = samples[i].point;
+        const dx = pos.x - p.x;
+        const dz = pos.z - p.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestIdx = i;
+        }
       }
-      const p = samples[idx].point;
-      const dx = pos.x - p.x;
-      const dz = pos.z - p.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < fineBestDistSq) {
-        fineBestDistSq = d2;
-        fineBestIdx = idx;
+      fineBestIdx = bestIdx;
+      fineBestDistSq = bestDistSq;
+      for (let offset = -6; offset <= 6; offset++) {
+        let idx = bestIdx + offset;
+        if (isClosed) {
+          idx = (idx + SAMPLE_COUNT) % SAMPLE_COUNT;
+        } else {
+          idx = Math.max(0, Math.min(SAMPLE_COUNT - 1, idx));
+        }
+        const p = samples[idx].point;
+        const dx = pos.x - p.x;
+        const dz = pos.z - p.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < fineBestDistSq) {
+          fineBestDistSq = d2;
+          fineBestIdx = idx;
+        }
       }
     }
 
