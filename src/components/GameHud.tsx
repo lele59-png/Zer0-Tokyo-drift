@@ -481,7 +481,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           btn.blur();
         }
       }}
-      className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden"
     >
       <OfflineIndicator />
       {/* Anime Radial Manga Speed-Lines Overlay at high speed or active drift */}
@@ -638,11 +638,11 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Photo Mode Studio Overlay (HUD stripped, scene frozen, orbit + camera sliders + filters + screenshot) */}
       {!editingLayout && isPhoto && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-3 sm:p-4">
+        <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-1.5 sm:p-2.5">
           {!photoHudHidden && (
             <>
               {/* Subtle Viewfinder Corner Frame */}
-              <div className="pointer-events-none fixed inset-5 border border-white/10" aria-hidden="true">
+              <div className="pointer-events-none fixed inset-2 sm:inset-3 border border-white/10" aria-hidden="true">
                 <div className="absolute -top-px -left-px h-4 w-4 border-t-2 border-l-2 border-sky-400/70" />
                 <div className="absolute -top-px -right-px h-4 w-4 border-t-2 border-r-2 border-sky-400/70" />
                 <div className="absolute -bottom-px -left-px h-4 w-4 border-b-2 border-l-2 border-sky-400/70" />
@@ -890,7 +890,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Top Bar: Replay Cinema Header OR Live Driving Scoreboard */}
       {!editingLayout && isReplay && !isPhoto && (
-        <div className="relative z-20 flex flex-wrap items-start justify-between gap-3 p-3 sm:p-4">
+        <div className="relative z-20 flex flex-wrap items-start justify-between gap-2 p-1.5 sm:p-2.5">
           <div className="pointer-events-auto rounded-xl border border-amber-400/40 bg-[#0a0d14]/92 px-3.5 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <Film className="h-4 w-4 text-amber-400 shrink-0" />
@@ -996,7 +996,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {!editingLayout && !isReplay && !isPhoto && (
-        <div className="relative z-20 shrink-0 flex items-start justify-between gap-2 sm:gap-3 p-2 sm:p-4">
+        <div className="relative z-20 shrink-0 flex items-start justify-between gap-2 p-1.5 sm:p-2.5">
           {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap */}
           <div className="pointer-events-none flex min-w-0 flex-col items-start gap-2">
             <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
@@ -3926,7 +3926,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Collapsible Unified Bottom Control Dock */}
       {!editingLayout && !isReplay && !isPhoto && (
-        <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-2 sm:pb-3 px-2 sm:px-3">
+        <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-1 sm:pb-2 px-1.5 sm:px-2">
           <div
             className={`pointer-events-auto flex flex-col items-center transition-transform duration-200 ease-out ${
               dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'

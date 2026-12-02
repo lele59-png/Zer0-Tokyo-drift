@@ -249,6 +249,7 @@ export class DriftGameEngine {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly isSoftwareGl: boolean;
+  private resizeObserver: ResizeObserver | null = null;
 
   private readonly textures: ProceduralTextures;
   private track: TougeTrack;
@@ -483,9 +484,13 @@ export class DriftGameEngine {
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    const initialW = Math.max(1, container.clientWidth || window.innerWidth);
+    const initialH = Math.max(1, container.clientHeight || window.innerHeight);
+    this.renderer.setSize(initialW, initialH, false);
 
     this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.position = 'absolute';
+    this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.touchAction = 'none';
@@ -502,7 +507,7 @@ export class DriftGameEngine {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
       62,
-      (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
+      initialW / initialH,
       0.2,
       1400,
     );
@@ -586,6 +591,12 @@ export class DriftGameEngine {
     }
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
@@ -3905,11 +3916,11 @@ export class DriftGameEngine {
   };
 
   private handleResize = (): void => {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h, false);
     this.applyGraphicsQuality(this.settings.graphicsQuality);
   };
 
@@ -4079,6 +4090,10 @@ export class DriftGameEngine {
     clearTimeout(this.frameId);
 
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);

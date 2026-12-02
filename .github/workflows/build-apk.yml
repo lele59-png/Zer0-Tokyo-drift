@@ -63,6 +63,9 @@ jobs:
           if [ -f android/app/src/main/AndroidManifest.xml ]; then
             python3 -c 'import pathlib, re; p = pathlib.Path("android/app/src/main/AndroidManifest.xml"); t = p.read_text(encoding="utf-8"); q = chr(34); t = re.sub(f"android:screenOrientation={q}[^{q}]*{q}", f"android:screenOrientation={q}landscape{q}", t) if "android:screenOrientation=" in t else re.sub(r"(<activity\b)", f"\\1 android:screenOrientation={q}landscape{q}", t, count=1); p.write_text(t, encoding="utf-8")'
           fi
+          if [ -f android/app/src/main/res/values/styles.xml ]; then
+            python3 -c 'import pathlib; p = pathlib.Path("android/app/src/main/res/values/styles.xml"); t = p.read_text(encoding="utf-8"); add = "<item name=\"android:windowFullscreen\">true</item>\n        <item name=\"android:windowLayoutInDisplayCutoutMode\">shortEdges</item>\n    </style>"; t = t.replace("</style>", add) if "windowLayoutInDisplayCutoutMode" not in t else t; p.write_text(t, encoding="utf-8")'
+          fi
 
       - name: Set versionCode & versionName
         run: |

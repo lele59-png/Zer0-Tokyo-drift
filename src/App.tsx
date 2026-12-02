@@ -280,9 +280,11 @@ export default function App() {
 
     window.addEventListener('orientationchange', updateOrientation);
     window.addEventListener('resize', updateOrientation);
+    window.visualViewport?.addEventListener('resize', updateOrientation);
     return () => {
       window.removeEventListener('orientationchange', updateOrientation);
       window.removeEventListener('resize', updateOrientation);
+      window.visualViewport?.removeEventListener('resize', updateOrientation);
     };
   }, []);
 
@@ -638,8 +640,8 @@ export default function App() {
     : 'none';
 
   return (
-    <main className="relative h-dvh w-full overflow-hidden bg-[#080a0f] [container-type:size]">
-      <div className="relative h-full w-full overflow-hidden bg-[#080a0f] [container-type:size]">
+    <main className="fixed inset-0 h-full w-full overflow-hidden bg-[#080a0f] [container-type:size]">
+      <div className="absolute inset-0 h-full w-full overflow-hidden bg-[#080a0f]">
         {/* Dedicated isolated WebGL canvas mount */}
         <div
           ref={canvasMountRef}
