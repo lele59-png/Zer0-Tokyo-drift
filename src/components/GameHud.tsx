@@ -23,11 +23,13 @@ import {
   Flame,
   Gamepad2,
   Gauge,
+  GitFork,
   Images,
   Lock,
   Moon,
   Mountain,
   Move,
+  Music,
   Palette,
   ParkingSquare,
   Pause,
@@ -131,6 +133,11 @@ interface GameHudProps {
   onSelectBotLevel: (level: BotLevel) => void;
   onRestartRace: () => void;
   onChallengeNextBot: () => void;
+  onRestartTribute: () => void;
+  onTriggerTributeCinematic: () => void;
+  onSkipTributeCinematic: () => void;
+  onToggleTributeMusic: () => void;
+  onSelectCustomTributeAudio: (file: File | null) => void;
   onSelectMap: (mapId: TrackMapId) => void;
   onSelectCar: (id: CarId) => void;
   onSelectCamera: (mode: CameraMode) => void;
@@ -255,6 +262,11 @@ export const GameHud: React.FC<GameHudProps> = ({
   onSelectBotLevel,
   onRestartRace,
   onChallengeNextBot,
+  onRestartTribute,
+  onTriggerTributeCinematic,
+  onSkipTributeCinematic,
+  onToggleTributeMusic,
+  onSelectCustomTributeAudio,
   onSelectMap,
   onSelectCar,
   onSelectCamera,
@@ -319,6 +331,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [confirmClearAlbum, setConfirmClearAlbum] = useState(false);
   const [confirmClearCareer, setConfirmClearCareer] = useState(false);
   const importReplayInputRef = useRef<HTMLInputElement | null>(null);
+  const customTributeAudioInputRef = useRef<HTMLInputElement | null>(null);
+  const [tributeFinaleDismissed, setTributeFinaleDismissed] = useState(false);
   const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
@@ -350,6 +364,16 @@ export const GameHud: React.FC<GameHudProps> = ({
     if (telemetry.race.minimap.isClosed) d += ' Z';
     return d;
   }, [telemetry.race.minimap.points, telemetry.race.minimap.isClosed]);
+
+  const minimapExtraPath = useMemo(() => {
+    const pts = telemetry.race.minimap.extraPoints;
+    if (!pts || pts.length < 2) return '';
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 1; i < pts.length; i++) {
+      d += ` L ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)}`;
+    }
+    return d;
+  }, [telemetry.race.minimap.extraPoints]);
   const pedalPointerRef = useRef<{
     throttle: number | null;
     brake: number | null;
@@ -370,6 +394,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   const activeSegments = Math.round(telemetry.rpmRatio * rpmSegments);
   const isReplay = telemetry.replay.active;
   const isPhoto = telemetry.photo.active;
+  const isTributeCinematic =
+    gameMode === 'tribute' && telemetry.tribute.phase === 'cinematic';
   const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
   const totalAlbumCount = photoAlbum.length + replayAlbum.length;
 
@@ -386,20 +412,26 @@ export const GameHud: React.FC<GameHudProps> = ({
     PLAYER_SKINS.find((s) => s.id === telemetry.playerSkinId) ?? PLAYER_SKINS[0];
 
   useEffect(() => {
-    if (settingsOpen || dockCollapsed || editingLayout || isReplay || isPhoto) {
+    if (telemetry.tribute.phase !== 'finished') {
+      setTributeFinaleDismissed(false);
+    }
+  }, [telemetry.tribute.phase]);
+
+  useEffect(() => {
+    if (settingsOpen || dockCollapsed || editingLayout || isReplay || isPhoto || isTributeCinematic) {
       setAtmosphereOpen(false);
       setCareerOpen(false);
       setDailyOpen(false);
       setSkinOpen(false);
       setConfirmClearCareer(false);
     }
-    if (settingsOpen || editingLayout || isReplay) {
+    if (settingsOpen || editingLayout || isReplay || isTributeCinematic) {
       setAlbumOpen(false);
       setSelectedAlbumPhoto(null);
       setSelectedAlbumReplay(null);
       setConfirmClearAlbum(false);
     }
-  }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto]);
+  }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto, isTributeCinematic]);
 
   useEffect(() => {
     if (!careerOpen) {
@@ -424,14 +456,14 @@ export const GameHud: React.FC<GameHudProps> = ({
   }, [canShowParkButton, activeDrift, onTouchInput]);
 
   useEffect(() => {
-    if (!isPlaying || !showTouchControls || editingLayout || isReplay || isPhoto) {
+    if (!isPlaying || !showTouchControls || editingLayout || isReplay || isPhoto || isTributeCinematic) {
       pedalPointerRef.current = { throttle: null, brake: null, handbrake: null };
       setActiveGas(false);
       setActiveBrake(false);
       setActiveDrift(false);
       onTouchInput({ throttle: false, brake: false, handbrake: false, steerAnalog: undefined });
     }
-  }, [isPlaying, showTouchControls, editingLayout, isReplay, isPhoto, onTouchInput]);
+  }, [isPlaying, showTouchControls, editingLayout, isReplay, isPhoto, isTributeCinematic, onTouchInput]);
 
   const speedLinesOpacity =
     !editingLayout && !isPhoto && !telemetry.isParked && (isPlaying || isReplay)
@@ -1118,7 +1150,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {!editingLayout && !isReplay && !isPhoto && (
+      {!editingLayout && !isReplay && !isPhoto && !isTributeCinematic && (
         <div className="relative z-20 shrink-0 flex items-start justify-between gap-2 p-1.5 sm:p-2.5">
           {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap */}
           <div className="pointer-events-none flex min-w-0 flex-col items-start gap-2">
@@ -1237,18 +1269,22 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
 
-            {/* Compact Live Minimap in Lumba vs Bot showing Player & Bot positions */}
-            {isPlaying && gameMode === 'race' && minimapPath && (
+            {/* Compact Live Minimap in Lumba vs Bot & 1→2 Hala showing Player & Bot/Friend positions */}
+            {isPlaying && (gameMode === 'race' || gameMode === 'tribute') && minimapPath && (
               <div
                 className="pointer-events-auto rounded-xl border-2 border-amber-400/35 bg-[#080d18]/92 p-2 shadow-[3px_3px_0_rgba(2,6,23,0.9)]"
-                aria-label="Peta Kecil Kedudukan Lumba"
+                aria-label={gameMode === 'tribute' ? 'Peta Laluan 1→2 Hala' : 'Peta Kecil Kedudukan Lumba'}
               >
                 <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold">
                   <span className="font-display text-slate-200">{activeMap.shortLabel}</span>
                   <span className="font-mono-tabular text-amber-300">
-                    {telemetry.race.gapMeters >= 0
-                      ? `+${telemetry.race.gapMeters}m`
-                      : `${telemetry.race.gapMeters}m`}
+                    {gameMode === 'tribute'
+                      ? telemetry.tribute.distanceToForkMeters > 0
+                        ? `${telemetry.tribute.distanceToForkMeters}m ke Simpang`
+                        : 'Simpang 2-Hala'
+                      : telemetry.race.gapMeters >= 0
+                        ? `+${telemetry.race.gapMeters}m`
+                        : `${telemetry.race.gapMeters}m`}
                   </span>
                 </div>
                 <svg
@@ -1263,6 +1299,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
+                  {minimapExtraPath && (
+                    <path
+                      d={minimapExtraPath}
+                      fill="none"
+                      stroke="#0f172a"
+                      strokeWidth={7.5}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
                   <path
                     d={minimapPath}
                     fill="none"
@@ -1271,6 +1317,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
+                  {minimapExtraPath && (
+                    <path
+                      d={minimapExtraPath}
+                      fill="none"
+                      stroke="#475569"
+                      strokeWidth={4.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
                   <path
                     d={minimapPath}
                     fill="none"
@@ -1280,6 +1336,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
+                  {minimapExtraPath && (
+                    <path
+                      d={minimapExtraPath}
+                      fill="none"
+                      stroke="#fde68a"
+                      strokeWidth={1.1}
+                      strokeDasharray="2 2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
 
                   {/* Start / Finish Marker */}
                   <circle
@@ -1291,7 +1358,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     strokeWidth={1}
                   />
 
-                  {/* Bot Position Marker */}
+                  {/* Bot / Friend Position Marker */}
                   <g
                     transform={`translate(${telemetry.race.minimap.botPos.x.toFixed(1)}, ${telemetry.race.minimap.botPos.y.toFixed(1)}) rotate(${((-telemetry.race.minimap.botYaw * 180) / Math.PI).toFixed(1)})`}
                   >
@@ -1325,15 +1392,91 @@ export const GameHud: React.FC<GameHudProps> = ({
                       className="inline-block h-2 w-2 rounded-xs shrink-0"
                       style={{ backgroundColor: telemetry.race.botAccentHex }}
                     />
-                    <span className="truncate">{telemetry.race.botName}</span>
+                    <span className="truncate">
+                      {gameMode === 'tribute' ? 'Brian (Kawan)' : telemetry.race.botName}
+                    </span>
                   </span>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Top-Center: Live Race Standings Bar + Drift Points / Event Notification */}
+          {/* Top-Center: Live Race Standings Bar / Tribute Cruise Bar + Drift Points / Event Notification */}
           <div className="flex flex-col items-center gap-2">
+            {isPlaying && gameMode === 'tribute' && (
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border-2 border-amber-400/45 bg-[#080d18]/94 px-3 py-1.5 text-xs shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+                <input
+                  ref={customTributeAudioInputRef}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    if (file) onSelectCustomTributeAudio(file);
+                    e.currentTarget.value = '';
+                  }}
+                />
+                <span className="flex items-center gap-1 font-display font-bold text-amber-300">
+                  <GitFork className="h-3.5 w-3.5" />
+                  <span>
+                    {telemetry.tribute.phase === 'oneway'
+                      ? `Jalan 1-Hala → 2-Hala (${telemetry.tribute.distanceToForkMeters}m lagi)`
+                      : '2-Hala · Memandu Bersendirian'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onToggleTributeMusic}
+                  className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                    telemetry.tribute.musicActive
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/15 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                  title="Hidup / Hentikan Lagu See You Again"
+                >
+                  <Music className="h-3 w-3" />
+                  <span>
+                    {telemetry.tribute.customAudioName
+                      ? telemetry.tribute.musicActive
+                        ? 'Lagu ON'
+                        : 'Lagu OFF'
+                      : telemetry.tribute.musicActive
+                        ? 'See You Again ON'
+                        : 'Lagu OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => customTributeAudioInputRef.current?.click()}
+                  className="flex items-center gap-1 rounded-md border border-sky-400/45 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                  title="Muat naik fail MP3/Audio See You Again sendiri"
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>MP3</span>
+                </button>
+                {telemetry.tribute.phase === 'oneway' && (
+                  <button
+                    type="button"
+                    onClick={onTriggerTributeCinematic}
+                    className="flex items-center gap-1 rounded-md bg-amber-400 px-2.5 py-0.5 font-display text-[11px] font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                    title="Terus ke adegan sinematik persimpangan Fast & Furious"
+                  >
+                    <Film className="h-3 w-3" />
+                    <span>Sinematik</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onRestartTribute}
+                  className="flex items-center gap-1 rounded-md border border-white/15 bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                  title="Ulang dari jalan 1-Hala & main semula lagu"
+                >
+                  <RotateCcw className="h-3 w-3 text-amber-400" />
+                  <span>Ulang</span>
+                </button>
+              </div>
+            )}
+
             {isPlaying && gameMode === 'race' && (
               <div className="pointer-events-auto flex flex-col gap-1.5 rounded-xl border-2 border-amber-400/45 bg-[#080d18]/94 px-3.5 py-2 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
                 <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs">
@@ -1721,17 +1864,147 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
 
-      {/* Center Start Prompt Banner */}
-      {!isPlaying && !editingLayout && !isReplay && !isPhoto && (
-        <div className="pointer-events-none relative z-20 min-h-0 flex-1 flex flex-col items-center justify-end overflow-y-auto px-2 py-1">
-          <div className="pointer-events-auto my-auto flex w-[min(640px,95cqw)] max-w-full flex-col items-center gap-1.5 sm:gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-3 py-2 sm:px-4 sm:py-2.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
-            {/* Mode + Map Selector Row */}
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+      {/* Fast & Furious 2.39:1 Letterbox Tribute Cinematic Overlay */}
+      {isTributeCinematic && (
+        <div
+          role="region"
+          aria-label="Adegan Sinematik Perpisahan 1→2 Hala"
+          className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between"
+        >
+          {/* Top Cinema Bar */}
+          <div className="pointer-events-auto flex h-12 sm:h-16 items-center justify-between border-b border-white/10 bg-[#04060b] px-4 sm:px-6">
+            <div className="flex items-center gap-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 font-display font-bold text-amber-300">
+                <Music className="h-3.5 w-3.5" />
+                <span>
+                  {telemetry.tribute.customAudioName ?? 'See You Again Tribute'}
+                </span>
+              </span>
+              <span className="hidden sm:inline text-slate-400">
+                {activeSpec.name} · {telemetry.tribute.friendCarName}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleTributeMusic}
+                className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+              >
+                {telemetry.tribute.musicActive ? (
+                  <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                )}
+                <span>{telemetry.tribute.musicActive ? 'Lagu ON' : 'Lagu OFF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSkipTributeCinematic}
+                className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 py-1 font-display text-xs font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+              >
+                Langkau ⏭
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom Cinema Bar with Subtitle & Progress */}
+          <div className="pointer-events-auto flex min-h-[68px] sm:min-h-[82px] flex-col items-center justify-center gap-2 border-t border-white/10 bg-[#04060b] px-4 py-2.5 text-center">
+            <p className="font-display text-sm sm:text-base font-semibold tracking-wide text-slate-100">
+              {telemetry.tribute.captionText ||
+                'Sebuah perjalanan dari jalan sehala hingga persimpangan berasingan...'}
+            </p>
+            <div className="flex w-full max-w-md items-center gap-2.5">
+              <span className="font-mono-tabular text-[10px] text-slate-400">
+                {telemetry.tribute.cinematicTime.toFixed(1)}s
+              </span>
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-amber-400 transition-[width] duration-75"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      (telemetry.tribute.cinematicTime /
+                        Math.max(0.1, telemetry.tribute.cinematicDuration)) *
+                        100,
+                    )}%`,
+                  }}
+                />
+              </div>
+              <span className="font-mono-tabular text-[10px] text-slate-400">
+                {telemetry.tribute.cinematicDuration.toFixed(1)}s
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tribute Split Finale Card */}
+      {isPlaying &&
+        !editingLayout &&
+        !isReplay &&
+        !isPhoto &&
+        gameMode === 'tribute' &&
+        telemetry.tribute.phase === 'finished' &&
+        !tributeFinaleDismissed && (
+          <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center p-2 sm:p-4">
+            <div className="pointer-events-auto flex max-h-[92cqh] w-[min(470px,92cqw)] flex-col items-center gap-3 overflow-y-auto rounded-2xl border-2 border-amber-400/55 bg-[#080d18]/96 px-5 py-5 text-center shadow-[6px_6px_0_rgba(2,6,23,0.95)]">
+              <div className="flex items-center gap-2">
+                <GitFork className="h-6 w-6 text-amber-400" />
+                <h2 className="font-display text-xl sm:text-2xl font-black tracking-wide text-amber-300">
+                  Jalan Berpecah · See You Again
+                </h2>
+              </div>
+
+              <p className="text-xs leading-relaxed text-slate-300">
+                Dari jalan <strong className="text-white">1-Hala</strong> bersama{' '}
+                <strong className="text-amber-200">{telemetry.tribute.friendCarName}</strong>,
+                anda kini menuju ke laluan <strong className="text-sky-300">2-Hala Kiri</strong>{' '}
+                sementara rakan anda mengambil laluan berasingan ke kanan.
+              </p>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setTributeFinaleDismissed(true)}
+                  className="rounded-lg bg-emerald-500 px-4 py-2 font-display text-xs font-black text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  Teruskan Memandu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTributeFinaleDismissed(false);
+                    onRestartTribute();
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-4 py-2 font-display text-xs font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Ulang Adegan & Lagu</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => onSelectGameMode('solo')}
-                  className={`rounded-md px-3 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                  className="rounded-lg border border-white/15 bg-slate-900 px-3.5 py-2 font-display text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                >
+                  Mod Solo
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Center Start Prompt Banner */}
+      {!isPlaying && !editingLayout && !isReplay && !isPhoto && (
+        <div className="pointer-events-none relative z-20 min-h-0 flex-1 flex flex-col items-center justify-end overflow-y-auto px-2 py-1">
+          <div className="pointer-events-auto my-auto flex w-[min(680px,95cqw)] max-w-full flex-col items-center gap-1.5 sm:gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-3 py-2 sm:px-4 sm:py-2.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
+            {/* Mode + Map Selector Row */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode('solo')}
+                  className={`rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
                     gameMode === 'solo'
                       ? 'bg-emerald-400 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1742,7 +2015,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectGameMode('race')}
-                  className={`flex items-center gap-1 rounded-md px-3 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
                     gameMode === 'race'
                       ? 'bg-amber-400 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1750,6 +2023,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   <Swords className="h-3.5 w-3.5" />
                   <span>Lumba vs Bot</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode('tribute')}
+                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                    gameMode === 'tribute'
+                      ? 'bg-sky-300 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <GitFork className="h-3.5 w-3.5" />
+                  <span>1→2 Hala (F&F)</span>
                 </button>
               </div>
 
@@ -1777,6 +2062,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Gauge className="h-3.5 w-3.5" />
                       ) : m.id === 'highway' ? (
                         <CarFront className="h-3.5 w-3.5" />
+                      ) : m.id === 'crossroads' ? (
+                        <GitFork className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}
@@ -1787,7 +2074,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
 
-            {/* Bot Level Difficulty Picker (Lv 1 to Lv 5 Boss) when Race mode active */}
+            {/* Bot Level Difficulty Picker / Tribute Banner / Map Description */}
             {gameMode === 'race' ? (
               <div className="flex w-full flex-col items-center gap-1.5 rounded-lg border border-amber-400/25 bg-slate-900/80 px-3 py-2">
                 <div className="flex flex-wrap items-center justify-center gap-1">
@@ -1821,6 +2108,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {(BOT_TIERS.find((b) => b.level === botLevel) ?? BOT_TIERS[0]).description}
                 </div>
               </div>
+            ) : gameMode === 'tribute' ? (
+              <div className="flex w-full flex-col items-center gap-1 rounded-lg border border-sky-400/30 bg-slate-900/85 px-3 py-2 text-[11px] text-slate-300">
+                <div className="flex items-center gap-1.5 font-display font-bold text-amber-300">
+                  <Music className="h-3.5 w-3.5" />
+                  <span>See You Again · Jalan 1-Hala ke Simpang 2-Hala</span>
+                </div>
+                <p>
+                  Memandu bersama <strong className="text-white">Brian · Supra Putih</strong> dari
+                  jalan 1-Hala, berhenti sekejap di persimpangan untuk saling berpandang ala Fast
+                  &amp; Furious, sebelum berpisah ke laluan berasingan.
+                </p>
+              </div>
             ) : (
               <p className="text-xs font-medium text-slate-300">
                 {activeMap.description} · {activeMap.jpName}
@@ -1835,7 +2134,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 {gameMode === 'race'
                   ? `Mula Lumba vs Bot Lv.${botLevel}`
-                  : 'Mula Memandu'}
+                  : gameMode === 'tribute'
+                    ? 'Mula Mod 1→2 Hala'
+                    : 'Mula Memandu'}
               </button>
               <PWAInstallButton />
               <button
@@ -1992,7 +2293,12 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Customizable Positioned On-Screen Controls: Steering Wheel, Gas, Brake + Drift / Park */}
-      {isPlaying && showTouchControls && !editingLayout && !isReplay && !isPhoto && (
+      {isPlaying &&
+        showTouchControls &&
+        !editingLayout &&
+        !isReplay &&
+        !isPhoto &&
+        !isTributeCinematic && (
         <div className="pointer-events-none fixed inset-0 z-10">
           {/* Steering Wheel */}
           <div
@@ -4518,7 +4824,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Collapsible Unified Bottom Control Dock */}
-      {!editingLayout && !isReplay && !isPhoto && (
+      {!editingLayout && !isReplay && !isPhoto && !isTributeCinematic && (
         <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-1 sm:pb-2 px-1.5 sm:px-2">
           <div
             className={`pointer-events-auto flex flex-col items-center transition-transform duration-200 ease-out ${
@@ -4550,16 +4856,41 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 <button
                   type="button"
-                  onClick={() => onSelectGameMode(gameMode === 'race' ? 'solo' : 'race')}
+                  onClick={() => onSelectGameMode('solo')}
+                  className={`rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    gameMode === 'solo'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                  title="Mod Drift Solo"
+                >
+                  Solo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode('race')}
                   className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     gameMode === 'race'
                       ? 'bg-amber-400 text-slate-950'
-                      : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
-                  title="Tukar antara Drift Solo & Lumba vs Bot"
+                  title="Mod Lumba vs Bot"
                 >
                   <Swords className="h-3.5 w-3.5" />
-                  <span>{gameMode === 'race' ? `Bot Lv.${botLevel}` : 'Solo'}</span>
+                  <span>{gameMode === 'race' ? `Bot Lv.${botLevel}` : 'Bot'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectGameMode('tribute')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    gameMode === 'tribute'
+                      ? 'bg-sky-300 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                  title="Mod Sinematik 1-Hala → 2-Hala & Lagu See You Again"
+                >
+                  <GitFork className="h-3.5 w-3.5" />
+                  <span>1→2 Hala</span>
                 </button>
                 {gameMode === 'race' && (
                   <button
@@ -4602,6 +4933,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Gauge className="h-3.5 w-3.5" />
                       ) : m.id === 'highway' ? (
                         <CarFront className="h-3.5 w-3.5" />
+                      ) : m.id === 'crossroads' ? (
+                        <GitFork className="h-3.5 w-3.5" />
                       ) : (
                         <Route className="h-3.5 w-3.5" />
                       )}

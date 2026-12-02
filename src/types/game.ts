@@ -1,6 +1,13 @@
 export type CarId = 'ae86' | 's15' | 'fd3s' | 'r34';
 
-export type TrackMapId = 'circuit' | 'mountain' | 'city' | 'f1' | 'practice' | 'highway';
+export type TrackMapId =
+  | 'circuit'
+  | 'mountain'
+  | 'city'
+  | 'f1'
+  | 'practice'
+  | 'highway'
+  | 'crossroads';
 
 export interface TrackMapSpec {
   id: TrackMapId;
@@ -59,6 +66,14 @@ export const TRACK_MAPS: TrackMapSpec[] = [
     jpName: '湾岸ハイウェイ · 交通',
     description: 'Lebuh raya 4-lorong yang dipenuhi banyak kereta bergerak — celah & drift di tengah trafik!',
     isPointToPoint: false,
+  },
+  {
+    id: 'crossroads',
+    name: 'Perpisahan · 1-Hala → 2-Hala',
+    shortLabel: '1→2 Hala',
+    jpName: '一方向から二股分岐',
+    description: 'Jalan 1-hala bersama kawan yang berpecah kepada 2 jalan berasingan (Sinematik F&F + Lagu)',
+    isPointToPoint: true,
   },
 ];
 
@@ -375,7 +390,23 @@ export interface ReplayAlbumEntry {
   equippedLivery?: LiveryId;
 }
 
-export type GameMode = 'solo' | 'race';
+export type GameMode = 'solo' | 'race' | 'tribute';
+
+export type TributePhase = 'idle' | 'oneway' | 'cinematic' | 'finished';
+
+export type TributeCinematicBeat = 'slowing' | 'glance' | 'split';
+
+export interface TributeTelemetry {
+  phase: TributePhase;
+  beat: TributeCinematicBeat;
+  cinematicTime: number;
+  cinematicDuration: number;
+  distanceToForkMeters: number;
+  musicActive: boolean;
+  customAudioName: string | null;
+  friendCarName: string;
+  captionText: string;
+}
 
 export type BotLevel = 1 | 2 | 3 | 4 | 5;
 
@@ -502,6 +533,7 @@ export interface RaceMinimapState {
   mapId: TrackMapId;
   isClosed: boolean;
   points: RaceMinimapPoint[];
+  extraPoints?: RaceMinimapPoint[];
   startPos: RaceMinimapPoint;
   finishPos: RaceMinimapPoint;
   playerPos: RaceMinimapPoint;
@@ -1142,6 +1174,7 @@ export interface HudTelemetry {
   photo: PhotoModeState;
   replay: ReplayPlaybackState;
   race: RaceTelemetry;
+  tribute: TributeTelemetry;
   career: CareerRecordsState;
   dailyChallenge: DailyChallengeState;
   carSkinId: CarSkinId;

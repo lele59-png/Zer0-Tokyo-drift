@@ -285,6 +285,8 @@ export interface ProceduralTextures {
   practiceSignMap: THREE.CanvasTexture;
   highwayAsphaltMap: THREE.CanvasTexture;
   highwaySignMap: THREE.CanvasTexture;
+  oneWayAsphaltMap: THREE.CanvasTexture;
+  crossroadsSignMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -1012,6 +1014,83 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   highwaySignMap.colorSpace = THREE.SRGBColorSpace;
   highwaySignMap.anisotropy = maxAnisotropy;
 
+  // 28. One-Way to Two-Way Tribute Road Asphalt (clean 2-lane coastal/mountain asphalt + lane arrows)
+  const owRoadCanvas = document.createElement('canvas');
+  owRoadCanvas.width = 512;
+  owRoadCanvas.height = 512;
+  const owctx = owRoadCanvas.getContext('2d')!;
+  owctx.fillStyle = '#1f2633';
+  owctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 11000; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const v = 26 + Math.floor(Math.random() * 22);
+    const sz = Math.random() < 0.2 ? 2 : 1;
+    owctx.fillStyle = `rgb(${v},${v + 5},${v + 12})`;
+    owctx.fillRect(x, y, sz, sz);
+  }
+  for (const cx of [136, 376]) {
+    const groove = owctx.createLinearGradient(cx - 48, 0, cx + 48, 0);
+    groove.addColorStop(0, 'rgba(10,14,22,0)');
+    groove.addColorStop(0.5, 'rgba(10,14,22,0.4)');
+    groove.addColorStop(1, 'rgba(10,14,22,0)');
+    owctx.fillStyle = groove;
+    owctx.fillRect(cx - 48, 0, 96, 512);
+  }
+  // Golden-amber left edge + crisp white right edge
+  owctx.fillStyle = 'rgba(251, 191, 36, 0.94)';
+  owctx.fillRect(14, 0, 12, 512);
+  owctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+  owctx.fillRect(486, 0, 12, 512);
+  // Crisp dashed white center divider
+  owctx.fillStyle = 'rgba(241, 245, 249, 0.9)';
+  owctx.fillRect(250, 20, 12, 180);
+  owctx.fillRect(250, 276, 12, 180);
+  // Subtle forward directional chevron arrows on both lanes
+  owctx.fillStyle = 'rgba(248, 250, 252, 0.34)';
+  for (const ax of [136, 376]) {
+    owctx.beginPath();
+    owctx.moveTo(ax, 120);
+    owctx.lineTo(ax - 24, 172);
+    owctx.lineTo(ax - 9, 172);
+    owctx.lineTo(ax - 9, 232);
+    owctx.lineTo(ax + 9, 232);
+    owctx.lineTo(ax + 9, 172);
+    owctx.lineTo(ax + 24, 172);
+    owctx.closePath();
+    owctx.fill();
+  }
+
+  const oneWayAsphaltMap = new THREE.CanvasTexture(owRoadCanvas);
+  oneWayAsphaltMap.colorSpace = THREE.SRGBColorSpace;
+  oneWayAsphaltMap.wrapS = THREE.RepeatWrapping;
+  oneWayAsphaltMap.wrapT = THREE.RepeatWrapping;
+  oneWayAsphaltMap.anisotropy = maxAnisotropy;
+
+  // 29. Crossroads Tribute Gantry Sign Texture
+  const crSignCanvas = document.createElement('canvas');
+  crSignCanvas.width = 512;
+  crSignCanvas.height = 160;
+  const crs = crSignCanvas.getContext('2d')!;
+  crs.fillStyle = '#0c172a';
+  crs.fillRect(0, 0, 512, 160);
+  crs.fillStyle = '#f59e0b';
+  crs.fillRect(0, 0, 512, 14);
+  crs.fillRect(0, 146, 512, 14);
+  crs.strokeStyle = '#fde68a';
+  crs.lineWidth = 4;
+  crs.strokeRect(10, 20, 492, 120);
+  crs.fillStyle = '#f8fafc';
+  crs.font = 'bold 34px sans-serif';
+  crs.textAlign = 'center';
+  crs.fillText('ONE WAY ↑   ↖ 2 HALA ↗', 256, 72);
+  crs.fillStyle = '#fcd34d';
+  crs.font = 'bold 21px sans-serif';
+  crs.fillText('一方向 → 分岐点 · SEE YOU AGAIN', 256, 116);
+  const crossroadsSignMap = new THREE.CanvasTexture(crSignCanvas);
+  crossroadsSignMap.colorSpace = THREE.SRGBColorSpace;
+  crossroadsSignMap.anisotropy = maxAnisotropy;
+
   return {
     maxAnisotropy,
     asphaltMap,
@@ -1043,6 +1122,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     practiceSignMap,
     highwayAsphaltMap,
     highwaySignMap,
+    oneWayAsphaltMap,
+    crossroadsSignMap,
     dispose: () => {
       asphaltMap.dispose();
       asphaltNormalMap.dispose();
@@ -1073,6 +1154,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       practiceSignMap.dispose();
       highwayAsphaltMap.dispose();
       highwaySignMap.dispose();
+      oneWayAsphaltMap.dispose();
+      crossroadsSignMap.dispose();
     },
   };
 }

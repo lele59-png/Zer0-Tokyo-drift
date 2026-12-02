@@ -36,6 +36,7 @@ export interface TougeTrack {
   group: THREE.Group;
   curve: THREE.CatmullRomCurve3;
   samples: TrackSample[];
+  forkRightSamples?: TrackSample[];
   totalLength: number;
   clipZones: ClipZone[];
   lampMaterial: THREE.MeshToonMaterial;
@@ -56,6 +57,7 @@ export interface TougeTrack {
     distSq: number;
   };
   minimapPoints: RaceMinimapPoint[];
+  extraMinimapPoints?: RaceMinimapPoint[];
   minimapStartPos: RaceMinimapPoint;
   minimapFinishPos: RaceMinimapPoint;
   projectToMinimap: (x: number, z: number) => RaceMinimapPoint;
@@ -75,11 +77,23 @@ export function buildTougeTrack(
   };
 
   const group = new THREE.Group();
-  const isClosed = mapId !== 'mountain';
+  const isClosed = mapId !== 'mountain' && mapId !== 'crossroads';
   const roadHalfWidth =
-    mapId === 'practice' ? 18.0 : mapId === 'highway' ? 14.5 : TRACK_HALF_WIDTH;
+    mapId === 'practice'
+      ? 18.0
+      : mapId === 'highway'
+        ? 14.5
+        : mapId === 'crossroads'
+          ? 8.5
+          : TRACK_HALF_WIDTH;
   const guardrailHalfWidth =
-    mapId === 'practice' ? 22.0 : mapId === 'highway' ? 17.2 : GUARDRAIL_HALF_WIDTH;
+    mapId === 'practice'
+      ? 22.0
+      : mapId === 'highway'
+        ? 17.2
+        : mapId === 'crossroads'
+          ? 10.8
+          : GUARDRAIL_HALF_WIDTH;
 
   // Map 1 ('circuit'): Closed-loop Hakone flat circuit
   // Map 2 ('mountain'): Point-to-point Akina uphill climb with switchback hairpins (y: 0m -> 88m)
@@ -170,23 +184,36 @@ export function buildTougeTrack(
                   new THREE.Vector3(165, 0, -315),  // Northern Expressway wide turn
                   new THREE.Vector3(10, 0, -325),   // Back straight merge onto Wangan
                 ]
-              : [
-                  new THREE.Vector3(0, 0, -320),      // Valley start plaza
-                  new THREE.Vector3(0, 1.2, -230),    // Launch straight
-                  new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
-                  new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
-                  new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
-                  new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
-                  new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
-                  new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
-                  new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
-                  new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
-                  new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
-                  new THREE.Vector3(65, 76.5, 240),   // Ridge approach
-                  new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
-                  new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
-                  new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
-                ];
+                : mapId === 'crossroads'
+                  ? [
+                      new THREE.Vector3(0, 0, -340),     // One-Way Start Plaza
+                      new THREE.Vector3(0, 0, -240),     // One-Way Cruise North-to-South
+                      new THREE.Vector3(0, 0, -120),     // One-Way Side-by-Side Straight
+                      new THREE.Vector3(0, 0, -10),      // Approach Before Y-Split
+                      new THREE.Vector3(0, 0, 45),       // Y-Split Junction Vertex
+                      new THREE.Vector3(24, 0.3, 92),    // Left Branch Separation (+X = screen left)
+                      new THREE.Vector3(82, 2.2, 165),   // Left Branch Coastal Sweeper
+                      new THREE.Vector3(165, 5.0, 255),  // Left Branch Scenic Climb
+                      new THREE.Vector3(245, 8.0, 345),  // Left Branch Overlook
+                      new THREE.Vector3(295, 10.0, 425), // Left Branch Finish Plateau
+                    ]
+                  : [
+                      new THREE.Vector3(0, 0, -320),      // Valley start plaza
+                      new THREE.Vector3(0, 1.2, -230),    // Launch straight
+                      new THREE.Vector3(45, 7.5, -150),   // Entry fast sweeper
+                      new THREE.Vector3(135, 14.5, -120), // Hairpin 1 apex
+                      new THREE.Vector3(110, 21.5, -45),  // Hairpin 1 exit
+                      new THREE.Vector3(10, 28.5, -25),   // Mid mountain chute
+                      new THREE.Vector3(-95, 35.5, 0),    // Left canyon drift bend
+                      new THREE.Vector3(-115, 43.5, 80),  // Hairpin 2 (Akina gutter style)
+                      new THREE.Vector3(-25, 51.5, 105),  // Switchback climb
+                      new THREE.Vector3(85, 59.5, 130),   // Upper S-curve
+                      new THREE.Vector3(150, 68.5, 200),  // Hairpin 3 outer wall
+                      new THREE.Vector3(65, 76.5, 240),   // Ridge approach
+                      new THREE.Vector3(-45, 83.0, 275),  // Final summit hairpin
+                      new THREE.Vector3(-30, 88.0, 360),  // Summit Finish Gantry
+                      new THREE.Vector3(-10, 88.0, 435),  // Summit overlook run-off plateau
+                    ];
 
   const curve = new THREE.CatmullRomCurve3(controlPoints, isClosed, 'catmullrom', 0.45);
   const totalLength = curve.getLength();
@@ -195,29 +222,61 @@ export function buildTougeTrack(
   const samples: TrackSample[] = [];
   const up = new THREE.Vector3(0, 1, 0);
 
-  for (let i = 0; i < SAMPLE_COUNT; i++) {
-    const t = isClosed ? i / SAMPLE_COUNT : i / (SAMPLE_COUNT - 1);
-    const point = curve.getPointAt(t);
-    const tangent = curve.getTangentAt(t).normalize();
-    const flatLen = Math.hypot(tangent.x, tangent.z) || 1;
-    const flatTangent = new THREE.Vector3(tangent.x / flatLen, 0, tangent.z / flatLen);
-    const right = new THREE.Vector3().crossVectors(flatTangent, up).normalize();
-    const tanSlope = tangent.y / flatLen;
-    const slopeGradX = flatTangent.x * tanSlope;
-    const slopeGradZ = flatTangent.z * tanSlope;
-    const slopePitch = -Math.atan(tanSlope);
+  const sampleCurve = (
+    srcCurve: THREE.CatmullRomCurve3,
+    count: number,
+    closed: boolean,
+    len: number,
+  ): TrackSample[] => {
+    const out: TrackSample[] = [];
+    for (let i = 0; i < count; i++) {
+      const t = closed ? i / count : i / (count - 1);
+      const point = srcCurve.getPointAt(t);
+      const tangent = srcCurve.getTangentAt(t).normalize();
+      const flatLen = Math.hypot(tangent.x, tangent.z) || 1;
+      const flatTangent = new THREE.Vector3(tangent.x / flatLen, 0, tangent.z / flatLen);
+      const right = new THREE.Vector3().crossVectors(flatTangent, up).normalize();
+      const tanSlope = tangent.y / flatLen;
+      const slopeGradX = flatTangent.x * tanSlope;
+      const slopeGradZ = flatTangent.z * tanSlope;
+      const slopePitch = -Math.atan(tanSlope);
 
-    samples.push({
-      point,
-      tangent,
-      flatTangent,
-      right,
-      slopeGradX,
-      slopeGradZ,
-      slopePitch,
-      t,
-      distance: t * totalLength,
-    });
+      out.push({
+        point,
+        tangent,
+        flatTangent,
+        right,
+        slopeGradX,
+        slopeGradZ,
+        slopePitch,
+        t,
+        distance: t * len,
+      });
+    }
+    return out;
+  };
+
+  samples.push(...sampleCurve(curve, SAMPLE_COUNT, isClosed, totalLength));
+
+  let forkRightSamples: TrackSample[] | undefined;
+  let forkRightTotalLength = 0;
+  if (mapId === 'crossroads') {
+    const rightBranchCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0, 0, 26),
+        new THREE.Vector3(0, 0, 45),
+        new THREE.Vector3(-24, 0.25, 92),
+        new THREE.Vector3(-82, 1.8, 165),
+        new THREE.Vector3(-165, 4.4, 255),
+        new THREE.Vector3(-245, 7.2, 345),
+        new THREE.Vector3(-295, 9.2, 425),
+      ],
+      false,
+      'catmullrom',
+      0.45,
+    );
+    forkRightTotalLength = rightBranchCurve.getLength();
+    forkRightSamples = sampleCurve(rightBranchCurve, 320, false, forkRightTotalLength);
   }
 
   const startIndex = isClosed ? 23 : 22;
@@ -230,26 +289,38 @@ export function buildTougeTrack(
       const dz = z - samples[j].point.z;
       if (dx * dx + dz * dz < minD2) return false;
     }
+    if (forkRightSamples) {
+      for (let j = 0; j < forkRightSamples.length; j += 2) {
+        const dx = x - forkRightSamples[j].point.x;
+        const dz = z - forkRightSamples[j].point.z;
+        if (dx * dx + dz * dz < minD2) return false;
+      }
+    }
     return true;
   }
 
-  function createRibbonGeometry(
+  function createRibbonGeometryFrom(
+    srcSamples: TrackSample[],
+    srcTotalLength: number,
+    closed: boolean,
     innerOffset: number,
     outerOffset: number,
     yInnerOffset: number,
     yOuterOffset: number,
     uvScaleLength: number,
+    skipSegmentFn?: (sample: TrackSample) => boolean,
   ): THREE.BufferGeometry {
     const geo = new THREE.BufferGeometry();
-    const stepCount = isClosed ? SAMPLE_COUNT : SAMPLE_COUNT - 1;
+    const count = srcSamples.length;
+    const stepCount = closed ? count : count - 1;
     const vertCount = (stepCount + 1) * 2;
     const positions = new Float32Array(vertCount * 3);
     const uvs = new Float32Array(vertCount * 2);
     const indices: number[] = [];
 
     for (let i = 0; i <= stepCount; i++) {
-      const s = samples[i % SAMPLE_COUNT];
-      const vCoord = (i / stepCount) * (totalLength / uvScaleLength);
+      const s = srcSamples[i % count];
+      const vCoord = (i / stepCount) * (srcTotalLength / uvScaleLength);
 
       const p0x = s.point.x + s.right.x * innerOffset;
       const p0y = s.point.y + yInnerOffset;
@@ -273,12 +344,11 @@ export function buildTougeTrack(
       uvs[(vIdx + 1) * 2] = 1;
       uvs[(vIdx + 1) * 2 + 1] = vCoord;
 
-      if (i < stepCount) {
+      if (i < stepCount && (!skipSegmentFn || (!skipSegmentFn(s) && !skipSegmentFn(srcSamples[(i + 1) % count])))) {
         const a = vIdx;
         const b = vIdx + 1;
         const c = vIdx + 2;
         const d = vIdx + 3;
-        // s.right = flatTangent × up, so (p1 - p0) × (next - curr) points +Y upward
         indices.push(a, b, c);
         indices.push(b, d, c);
       }
@@ -291,19 +361,44 @@ export function buildTougeTrack(
     return geo;
   }
 
-  function createVerticalRailGeometry(
+  function createRibbonGeometry(
+    innerOffset: number,
+    outerOffset: number,
+    yInnerOffset: number,
+    yOuterOffset: number,
+    uvScaleLength: number,
+    skipSegmentFn?: (sample: TrackSample) => boolean,
+  ): THREE.BufferGeometry {
+    return createRibbonGeometryFrom(
+      samples,
+      totalLength,
+      isClosed,
+      innerOffset,
+      outerOffset,
+      yInnerOffset,
+      yOuterOffset,
+      uvScaleLength,
+      skipSegmentFn,
+    );
+  }
+
+  function createVerticalRailGeometryFrom(
+    srcSamples: TrackSample[],
+    closed: boolean,
     offset: number,
     yBottomOffset: number,
     yTopOffset: number,
+    skipSegmentFn?: (sample: TrackSample) => boolean,
   ): THREE.BufferGeometry {
     const geo = new THREE.BufferGeometry();
-    const stepCount = isClosed ? SAMPLE_COUNT : SAMPLE_COUNT - 1;
+    const count = srcSamples.length;
+    const stepCount = closed ? count : count - 1;
     const vertCount = (stepCount + 1) * 2;
     const positions = new Float32Array(vertCount * 3);
     const indices: number[] = [];
 
     for (let i = 0; i <= stepCount; i++) {
-      const s = samples[i % SAMPLE_COUNT];
+      const s = srcSamples[i % count];
       const px = s.point.x + s.right.x * offset;
       const pz = s.point.z + s.right.z * offset;
 
@@ -316,7 +411,7 @@ export function buildTougeTrack(
       positions[(vIdx + 1) * 3 + 1] = s.point.y + yTopOffset;
       positions[(vIdx + 1) * 3 + 2] = pz;
 
-      if (i < stepCount) {
+      if (i < stepCount && (!skipSegmentFn || (!skipSegmentFn(s) && !skipSegmentFn(srcSamples[(i + 1) % count])))) {
         indices.push(vIdx, vIdx + 2, vIdx + 1);
         indices.push(vIdx + 1, vIdx + 2, vIdx + 3);
       }
@@ -326,6 +421,35 @@ export function buildTougeTrack(
     geo.computeVertexNormals();
     return geo;
   }
+
+  function createVerticalRailGeometry(
+    offset: number,
+    yBottomOffset: number,
+    yTopOffset: number,
+    skipSegmentFn?: (sample: TrackSample) => boolean,
+  ): THREE.BufferGeometry {
+    return createVerticalRailGeometryFrom(
+      samples,
+      isClosed,
+      offset,
+      yBottomOffset,
+      yTopOffset,
+      skipSegmentFn,
+    );
+  }
+
+  // Crossroads Y-split inner edge skip predicates so rails/kerbs never block the fork mouth
+  const forkIslandX = roadHalfWidth + 2.4;
+  const skipMainRightFork =
+    mapId === 'crossroads'
+      ? (s: TrackSample) => s.point.z >= 36 && s.point.x < forkIslandX
+      : undefined;
+  const skipForkRightOuter =
+    mapId === 'crossroads' ? (s: TrackSample) => s.point.z < 36 : undefined;
+  const skipForkRightInner =
+    mapId === 'crossroads'
+      ? (s: TrackSample) => s.point.z < 36 || s.point.x > -forkIslandX
+      : undefined;
 
   // 0. Procedural Sky Dome
   const skyGeo = track(new THREE.SphereGeometry(1180, 32, 20));
@@ -365,7 +489,9 @@ export function buildTougeTrack(
             ? textures.practiceAsphaltMap
             : mapId === 'highway'
               ? textures.highwayAsphaltMap
-              : textures.asphaltMap,
+              : mapId === 'crossroads'
+                ? textures.oneWayAsphaltMap
+                : textures.asphaltMap,
       normalMap: textures.asphaltNormalMap,
       normalScale: new THREE.Vector2(0.25, 0.25),
       gradientMap: textures.toonGradientMap,
@@ -402,6 +528,7 @@ export function buildTougeTrack(
         0.042,
         0.042,
         3.6,
+        skipMainRightFork,
       ),
     ),
     kerbMat,
@@ -447,11 +574,125 @@ export function buildTougeTrack(
         sidewalkHeight,
         sidewalkHeight,
         10,
+        skipMainRightFork,
       ),
     ),
     shoulderMat,
   );
   group.add(leftShoulder, rightShoulder);
+
+  // Crossroads Right Branch Road Ribbon, Kerbs, Shoulders & V-Gore Divider
+  if (forkRightSamples) {
+    const rightBranchRoad = new THREE.Mesh(
+      track(
+        createRibbonGeometryFrom(
+          forkRightSamples,
+          forkRightTotalLength,
+          false,
+          -roadHalfWidth,
+          roadHalfWidth,
+          0.016,
+          0.016,
+          14,
+        ),
+      ),
+      roadMat,
+    );
+    rightBranchRoad.receiveShadow = true;
+    group.add(rightBranchRoad);
+
+    const rbLeftKerb = new THREE.Mesh(
+      track(
+        createRibbonGeometryFrom(
+          forkRightSamples,
+          forkRightTotalLength,
+          false,
+          -(roadHalfWidth + 1.05),
+          -roadHalfWidth + 0.04,
+          0.04,
+          0.04,
+          3.6,
+          skipForkRightInner,
+        ),
+      ),
+      kerbMat,
+    );
+    const rbRightKerb = new THREE.Mesh(
+      track(
+        createRibbonGeometryFrom(
+          forkRightSamples,
+          forkRightTotalLength,
+          false,
+          roadHalfWidth - 0.04,
+          roadHalfWidth + 1.05,
+          0.04,
+          0.04,
+          3.6,
+          skipForkRightOuter,
+        ),
+      ),
+      kerbMat,
+    );
+    group.add(rbLeftKerb, rbRightKerb);
+
+    const rbLeftShoulder = new THREE.Mesh(
+      track(
+        createRibbonGeometryFrom(
+          forkRightSamples,
+          forkRightTotalLength,
+          false,
+          -outerSidewalkEdge,
+          -(roadHalfWidth + 1.0),
+          sidewalkHeight,
+          sidewalkHeight,
+          10,
+          skipForkRightInner,
+        ),
+      ),
+      shoulderMat,
+    );
+    const rbRightShoulder = new THREE.Mesh(
+      track(
+        createRibbonGeometryFrom(
+          forkRightSamples,
+          forkRightTotalLength,
+          false,
+          roadHalfWidth + 1.0,
+          outerSidewalkEdge,
+          sidewalkHeight,
+          sidewalkHeight,
+          10,
+          skipForkRightOuter,
+        ),
+      ),
+      shoulderMat,
+    );
+    group.add(rbLeftShoulder, rbRightShoulder);
+
+    // Central V-Gore Chevron Nose Island + Amber Warning Bollard where roads diverge
+    const goreMat = track(
+      new THREE.MeshToonMaterial({ color: 0xf59e0b, gradientMap: textures.toonGradientMap }),
+    );
+    const goreDarkMat = track(
+      new THREE.MeshToonMaterial({ color: 0x0f172a, gradientMap: textures.toonGradientMap }),
+    );
+    const goreBase = new THREE.Mesh(track(new THREE.CylinderGeometry(0.45, 2.6, 0.42, 3)), goreDarkMat);
+    goreBase.position.set(0, 0.24, 91.5);
+    goreBase.rotation.y = Math.PI;
+    group.add(goreBase);
+
+    const gorePost = new THREE.Mesh(track(new THREE.CylinderGeometry(0.24, 0.3, 1.35, 10)), goreMat);
+    gorePost.position.set(0, 0.85, 92.0);
+    attachAnimeOutline(gorePost, 0.03, disposables);
+    group.add(gorePost);
+
+    const goreBeacon = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.3, 12, 10)),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
+    );
+    goreBeacon.position.set(0, 1.65, 92.0);
+    group.add(goreBeacon);
+  }
 
   if (mapId === 'f1' || mapId === 'practice') {
     // Outer gravel / asphalt run-off trap outside barriers
@@ -717,8 +958,16 @@ export function buildTougeTrack(
     }),
   );
   for (const sideOffset of [-guardrailHalfWidth, guardrailHalfWidth]) {
+    const skipFn = sideOffset > 0 ? skipMainRightFork : undefined;
     const upperRail = new THREE.Mesh(
-      track(createVerticalRailGeometry(sideOffset, mapId === 'f1' || mapId === 'highway' ? 0.12 : 0.42, 0.82)),
+      track(
+        createVerticalRailGeometry(
+          sideOffset,
+          mapId === 'f1' || mapId === 'highway' ? 0.12 : 0.42,
+          0.82,
+          skipFn,
+        ),
+      ),
       railMat,
     );
     const inkLip = new THREE.Mesh(
@@ -727,11 +976,27 @@ export function buildTougeTrack(
           sideOffset,
           0.81,
           mapId === 'f1' || mapId === 'practice' || mapId === 'highway' ? 0.96 : 0.86,
+          skipFn,
         ),
       ),
       railInkMat,
     );
     group.add(upperRail, inkLip);
+  }
+
+  if (forkRightSamples) {
+    for (const sideOffset of [-guardrailHalfWidth, guardrailHalfWidth]) {
+      const skipFn = sideOffset < 0 ? skipForkRightInner : skipForkRightOuter;
+      const rbUpper = new THREE.Mesh(
+        track(createVerticalRailGeometryFrom(forkRightSamples, false, sideOffset, 0.42, 0.82, skipFn)),
+        railMat,
+      );
+      const rbInk = new THREE.Mesh(
+        track(createVerticalRailGeometryFrom(forkRightSamples, false, sideOffset, 0.81, 0.86, skipFn)),
+        railInkMat,
+      );
+      group.add(rbUpper, rbInk);
+    }
   }
 
   // Guardrail posts
@@ -745,6 +1010,7 @@ export function buildTougeTrack(
     const s = samples[(i * postStep) % SAMPLE_COUNT];
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
     for (const sideOffset of [-guardrailHalfWidth - 0.12, guardrailHalfWidth + 0.12]) {
+      if (sideOffset > 0 && skipMainRightFork && skipMainRightFork(s)) continue;
       dummy.position.set(
         s.point.x + s.right.x * sideOffset,
         s.point.y + 0.4,
@@ -756,11 +1022,12 @@ export function buildTougeTrack(
       postInstanced.setMatrixAt(postIdx++, dummy.matrix);
     }
   }
+  postInstanced.count = postIdx;
   postInstanced.instanceMatrix.needsUpdate = true;
   postInstanced.computeBoundingSphere();
   group.add(postInstanced);
 
-  // If mountain open road, add start & summit end barriers so road has clean physical caps
+  // If mountain or crossroads open road, add start & branch end barriers so road has clean physical caps
   if (!isClosed) {
     const endBarrierMat = track(
       new THREE.MeshToonMaterial({
@@ -777,9 +1044,17 @@ export function buildTougeTrack(
       attachAnimeOutline(barrier, 0.03, disposables);
       group.add(barrier);
     }
+    if (forkRightSamples) {
+      const sEnd = forkRightSamples[forkRightSamples.length - 3];
+      const barrierR = new THREE.Mesh(endBarrierGeo, endBarrierMat);
+      barrierR.position.set(sEnd.point.x, sEnd.point.y + 0.48, sEnd.point.z);
+      barrierR.rotation.y = Math.atan2(sEnd.flatTangent.x, sEnd.flatTangent.z);
+      attachAnimeOutline(barrierR, 0.03, disposables);
+      group.add(barrierR);
+    }
   }
 
-  // 4b. Reflective Road Cat's-Eye Studs along center line (Touge/City/Practice roads)
+  // 4b. Reflective Road Cat's-Eye Studs along center line (Touge/City/Practice/Crossroads)
   if (mapId !== 'f1') {
     const studStep = 8;
     const studCount = Math.floor(SAMPLE_COUNT / studStep);
@@ -827,10 +1102,15 @@ export function buildTougeTrack(
                   idx,
                   side: i % 2 === 0 ? -1 : 1,
                 }))
-              : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
-                  idx,
-                  side: i % 6 < 3 ? 1 : -1,
-                }));
+              : mapId === 'crossroads'
+                ? [340, 380, 440, 500].map((idx) => ({
+                    idx,
+                    side: -1,
+                  }))
+                : [130, 140, 150, 295, 305, 315, 425, 435, 445, 515, 525].map((idx, i) => ({
+                    idx,
+                    side: i % 6 < 3 ? 1 : -1,
+                  }));
 
   const chevGeo = track(new THREE.BoxGeometry(1.4, 1.4, 0.08));
   const chevPostGeo = track(new THREE.CylinderGeometry(0.05, 0.06, 2.4, 6));
@@ -937,7 +1217,9 @@ export function buildTougeTrack(
               ? textures.practiceSignMap
               : mapId === 'highway'
                 ? textures.highwaySignMap
-                : textures.signMap,
+                : mapId === 'crossroads'
+                  ? textures.crossroadsSignMap
+                  : textures.signMap,
       gradientMap: textures.toonGradientMap,
     }),
   );
@@ -954,6 +1236,32 @@ export function buildTougeTrack(
   signMesh.position.set(0, 7.35, 0.15);
   attachAnimeOutline(signMesh, 0.04, disposables);
   gantryGroup.add(signMesh);
+
+  if (mapId === 'crossroads') {
+    // Second Overhead Gantry right before the Two-Way Y-Split (at z = +34)
+    const forkGantry = new THREE.Group();
+    forkGantry.position.set(0, 0, 34);
+    group.add(forkGantry);
+
+    for (const side of [-1, 1]) {
+      const p = new THREE.Mesh(pillarGeo, trussMat);
+      p.position.set(side * (roadHalfWidth + 1.8), 3.6, 0);
+      attachAnimeOutline(p, 0.035, disposables);
+      forkGantry.add(p);
+    }
+    const fBeam = new THREE.Mesh(beamGeo, trussMat);
+    fBeam.position.set(0, 7.35, 0);
+    attachAnimeOutline(fBeam, 0.035, disposables);
+    forkGantry.add(fBeam);
+
+    const fSign = new THREE.Mesh(
+      track(new THREE.BoxGeometry(12.2, 2.8, 0.28)),
+      [trussMat, trussMat, trussMat, trussMat, signFaceMat, signFaceMat],
+    );
+    fSign.position.set(0, 7.35, 0.15);
+    attachAnimeOutline(fSign, 0.04, disposables);
+    forkGantry.add(fSign);
+  }
 
   if (mapId === 'f1') {
     // FIA 5-Light Red Start Signal Pods mounted under the Start/Finish Gantry
@@ -1198,13 +1506,25 @@ export function buildTougeTrack(
     }),
   );
 
-  const lampPoles = new THREE.InstancedMesh(poleGeo, poleMat, lampCount);
-  const lampArms = new THREE.InstancedMesh(armGeo, poleMat, lampCount);
-  const lampBulbs = new THREE.InstancedMesh(bulbGeo, lampMaterial, lampCount);
-
+  const lampEntries: Array<{ s: TrackSample; side: 1 | -1 }> = [];
   for (let i = 0; i < lampCount; i++) {
     const s = samples[(i * lampStep) % SAMPLE_COUNT];
-    const side = i % 2 === 0 ? 1 : -1;
+    const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
+    if (side === 1 && skipMainRightFork && skipMainRightFork(s)) continue;
+    lampEntries.push({ s, side });
+  }
+  if (forkRightSamples) {
+    for (let i = 28; i < forkRightSamples.length; i += 10) {
+      const s = forkRightSamples[i];
+      lampEntries.push({ s, side: 1 });
+    }
+  }
+
+  const lampPoles = new THREE.InstancedMesh(poleGeo, poleMat, lampEntries.length);
+  const lampArms = new THREE.InstancedMesh(armGeo, poleMat, lampEntries.length);
+  const lampBulbs = new THREE.InstancedMesh(bulbGeo, lampMaterial, lampEntries.length);
+
+  lampEntries.forEach(({ s, side }, i) => {
     const yaw = Math.atan2(s.flatTangent.x, s.flatTangent.z);
     const baseX = s.point.x + s.right.x * side * (guardrailHalfWidth + 0.8);
     const baseY = s.point.y;
@@ -1228,7 +1548,7 @@ export function buildTougeTrack(
     dummy.position.set(bulbX, baseY + 5.98, bulbZ);
     dummy.updateMatrix();
     lampBulbs.setMatrixAt(i, dummy.matrix);
-  }
+  });
   lampPoles.instanceMatrix.needsUpdate = true;
   lampArms.instanceMatrix.needsUpdate = true;
   lampBulbs.instanceMatrix.needsUpdate = true;
@@ -1380,6 +1700,15 @@ export function buildTougeTrack(
       if (p.z < tMinZ) tMinZ = p.z;
       if (p.z > tMaxZ) tMaxZ = p.z;
     }
+    if (forkRightSamples) {
+      for (let i = 0; i < forkRightSamples.length; i++) {
+        const p = forkRightSamples[i].point;
+        if (p.x < tMinX) tMinX = p.x;
+        if (p.x > tMaxX) tMaxX = p.x;
+        if (p.z < tMinZ) tMinZ = p.z;
+        if (p.z > tMaxZ) tMaxZ = p.z;
+      }
+    }
     const tCenterX = (tMinX + tMaxX) * 0.5;
     const tCenterZ = (tMinZ + tMaxZ) * 0.5;
     let trackOuterRadius = 0;
@@ -1387,6 +1716,13 @@ export function buildTougeTrack(
       const p = samples[i].point;
       const r = Math.hypot(p.x - tCenterX, p.z - tCenterZ);
       if (r > trackOuterRadius) trackOuterRadius = r;
+    }
+    if (forkRightSamples) {
+      for (let i = 0; i < forkRightSamples.length; i++) {
+        const p = forkRightSamples[i].point;
+        const r = Math.hypot(p.x - tCenterX, p.z - tCenterZ);
+        if (r > trackOuterRadius) trackOuterRadius = r;
+      }
     }
 
     const hillCount = 32;
@@ -1729,7 +2065,9 @@ export function buildTougeTrack(
             ? [132, 200, 295, 365, 455, 540]
             : mapId === 'highway'
               ? [135, 225, 345, 480, 565]
-              : [138, 235, 305, 435, 520];
+              : mapId === 'crossroads'
+                ? [340, 420, 510]
+                : [138, 235, 305, 435, 520];
   const clipGeo = track(
     new THREE.RingGeometry(
       mapId === 'practice' || mapId === 'highway' ? 3.5 : 2.6,
@@ -2115,6 +2453,9 @@ export function buildTougeTrack(
     const pagodaGroup = new THREE.Group();
     if (mapId === 'circuit') {
       pagodaGroup.position.set(-54, 0, -58);
+    } else if (mapId === 'crossroads') {
+      // Iconic sunset/night Pagoda perched cleanly on the central island between the diverging 2-way roads
+      pagodaGroup.position.set(0, 1.5, 240);
     } else {
       // Perched on summit overlook beside Finish Torii
       const sFin = samples[finishIndex];
@@ -2396,7 +2737,49 @@ export function buildTougeTrack(
       }
     }
 
-    const s = samples[fineBestIdx];
+    let s = samples[fineBestIdx];
+    let usingRightBranch = false;
+    let rightBestIdx = 0;
+
+    if (forkRightSamples && pos.z > 24) {
+      let rBestIdx = 0;
+      let rBestD2 = Infinity;
+      for (let i = 0; i < forkRightSamples.length; i += 4) {
+        const p = forkRightSamples[i].point;
+        const dx = pos.x - p.x;
+        const dz = pos.z - p.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < rBestD2) {
+          rBestD2 = d2;
+          rBestIdx = i;
+        }
+      }
+      rightBestIdx = rBestIdx;
+      let rightFineD2 = rBestD2;
+      for (let off = -6; off <= 6; off++) {
+        const idx = Math.max(0, Math.min(forkRightSamples.length - 1, rBestIdx + off));
+        const p = forkRightSamples[idx].point;
+        const dx = pos.x - p.x;
+        const dz = pos.z - p.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < rightFineD2) {
+          rightFineD2 = d2;
+          rightBestIdx = idx;
+        }
+      }
+      if (rightFineD2 < fineBestDistSq) {
+        usingRightBranch = true;
+        s = forkRightSamples[rightBestIdx];
+        fineBestDistSq = rightFineD2;
+        const splitBase = Math.floor(SAMPLE_COUNT * 0.43);
+        const fracBranch = rightBestIdx / Math.max(1, forkRightSamples.length - 1);
+        fineBestIdx = Math.min(
+          SAMPLE_COUNT - 1,
+          splitBase + Math.round(fracBranch * (SAMPLE_COUNT - 1 - splitBase)),
+        );
+      }
+    }
+
     const relX = pos.x - s.point.x;
     const relZ = pos.z - s.point.z;
     const lateralOffset = relX * s.right.x + relZ * s.right.z;
@@ -2404,13 +2787,22 @@ export function buildTougeTrack(
     // Smooth continuous surface height & slope interpolation along road tangent
     const along = relX * s.flatTangent.x + relZ * s.flatTangent.z;
     const neighborOffset = along >= 0 ? 1 : -1;
-    let neighborIdx = fineBestIdx + neighborOffset;
-    if (isClosed) {
-      neighborIdx = (neighborIdx + SAMPLE_COUNT) % SAMPLE_COUNT;
+    let n: TrackSample;
+    if (usingRightBranch && forkRightSamples) {
+      const rNeighborIdx = Math.max(
+        0,
+        Math.min(forkRightSamples.length - 1, rightBestIdx + neighborOffset),
+      );
+      n = forkRightSamples[rNeighborIdx];
     } else {
-      neighborIdx = Math.max(0, Math.min(SAMPLE_COUNT - 1, neighborIdx));
+      let neighborIdx = fineBestIdx + neighborOffset;
+      if (isClosed) {
+        neighborIdx = (neighborIdx + SAMPLE_COUNT) % SAMPLE_COUNT;
+      } else {
+        neighborIdx = Math.max(0, Math.min(SAMPLE_COUNT - 1, neighborIdx));
+      }
+      n = samples[neighborIdx];
     }
-    const n = samples[neighborIdx];
     const segLen =
       Math.hypot(n.point.x - s.point.x, n.point.z - s.point.z) || 1;
     const frac = Math.min(1, Math.max(0, Math.abs(along) / segLen));
@@ -2442,6 +2834,15 @@ export function buildTougeTrack(
     if (p.z < minZ) minZ = p.z;
     if (p.z > maxZ) maxZ = p.z;
   }
+  if (forkRightSamples) {
+    for (let i = 0; i < forkRightSamples.length; i++) {
+      const p = forkRightSamples[i].point;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+  }
   const centerX = (minX + maxX) * 0.5;
   const centerZ = (minZ + maxZ) * 0.5;
   const span = Math.max(40, maxX - minX, maxZ - minZ);
@@ -2456,6 +2857,17 @@ export function buildTougeTrack(
     const p = samples[i].point;
     minimapPoints.push(projectToMinimap(p.x, p.z));
   }
+  const extraMinimapPoints: RaceMinimapPoint[] | undefined = forkRightSamples
+    ? (() => {
+        const pts: RaceMinimapPoint[] = [];
+        for (let i = 0; i < forkRightSamples.length; i += 6) {
+          pts.push(projectToMinimap(forkRightSamples[i].point.x, forkRightSamples[i].point.z));
+        }
+        const last = forkRightSamples[forkRightSamples.length - 1].point;
+        pts.push(projectToMinimap(last.x, last.z));
+        return pts;
+      })()
+    : undefined;
   const minimapStartPos = projectToMinimap(
     samples[startIndex].point.x,
     samples[startIndex].point.z,
@@ -2475,6 +2887,7 @@ export function buildTougeTrack(
     group,
     curve,
     samples,
+    forkRightSamples,
     totalLength,
     clipZones,
     lampMaterial,
@@ -2484,6 +2897,7 @@ export function buildTougeTrack(
     setSkyMode,
     getClosestSample,
     minimapPoints,
+    extraMinimapPoints,
     minimapStartPos,
     minimapFinishPos,
     projectToMinimap,

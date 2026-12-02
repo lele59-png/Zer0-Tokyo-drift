@@ -126,7 +126,19 @@ const INITIAL_TELEMETRY: HudTelemetry = {
       playerYaw: 0,
       botPos: { x: 50, y: 50 },
       botYaw: 0,
+      extraPoints: undefined,
     },
+  },
+  tribute: {
+    phase: 'idle',
+    beat: 'slowing',
+    cinematicTime: 0,
+    cinematicDuration: 14.8,
+    distanceToForkMeters: 300,
+    musicActive: false,
+    customAudioName: null,
+    friendCarName: 'Brian · Supra Putih',
+    captionText: '',
   },
   photo: {
     active: false,
@@ -416,6 +428,9 @@ export default function App() {
 
   const handleSelectGameMode = useCallback((mode: GameMode) => {
     setGameMode(mode);
+    if (mode === 'tribute') {
+      setSelectedMap('crossroads');
+    }
     engineRef.current?.setGameMode(mode);
   }, []);
 
@@ -446,6 +461,11 @@ export default function App() {
 
   const handleSelectMap = useCallback((mapId: TrackMapId) => {
     setSelectedMap(mapId);
+    if (mapId === 'crossroads') {
+      setGameMode('tribute');
+    } else {
+      setGameMode((prev) => (prev === 'tribute' ? 'solo' : prev));
+    }
     engineRef.current?.selectMap(mapId);
   }, []);
 
@@ -628,6 +648,47 @@ export default function App() {
       feedbackTimerRef.current = null;
     }, 5000);
   }, []);
+
+  const handleRestartTribute = useCallback(() => {
+    lockLandscapeOrientation();
+    setGameMode('tribute');
+    setSelectedMap('crossroads');
+    setIsPlaying(true);
+    setSettingsOpen(false);
+    setEditingLayout(false);
+    engineRef.current?.restartTributeScene();
+  }, [lockLandscapeOrientation]);
+
+  const handleTriggerTributeCinematic = useCallback(() => {
+    lockLandscapeOrientation();
+    setGameMode('tribute');
+    setSelectedMap('crossroads');
+    setIsPlaying(true);
+    setSettingsOpen(false);
+    setEditingLayout(false);
+    engineRef.current?.triggerTributeCinematicNow();
+  }, [lockLandscapeOrientation]);
+
+  const handleSkipTributeCinematic = useCallback(() => {
+    engineRef.current?.skipTributeCinematic();
+  }, []);
+
+  const handleToggleTributeMusic = useCallback(() => {
+    engineRef.current?.toggleTributeMusic();
+  }, []);
+
+  const handleSelectCustomTributeAudio = useCallback(
+    (file: File | null) => {
+      const name = engineRef.current?.setCustomTributeAudioFile(file);
+      showGalleryFeedback({
+        status: 'gallery',
+        message: name
+          ? `Lagu "${name}" dimuatkan untuk mod 1→2 Hala!`
+          : 'Kembali ke melodi asal See You Again Tribute.',
+      });
+    },
+    [showGalleryFeedback],
+  );
 
   const handleRequestStoragePermission = useCallback(async (): Promise<StoragePermissionState> => {
     const next = await requestStoragePermission();
@@ -980,6 +1041,11 @@ export default function App() {
           onSelectBotLevel={handleSelectBotLevel}
           onRestartRace={handleRestartRace}
           onChallengeNextBot={handleChallengeNextBot}
+          onRestartTribute={handleRestartTribute}
+          onTriggerTributeCinematic={handleTriggerTributeCinematic}
+          onSkipTributeCinematic={handleSkipTributeCinematic}
+          onToggleTributeMusic={handleToggleTributeMusic}
+          onSelectCustomTributeAudio={handleSelectCustomTributeAudio}
           onSelectMap={handleSelectMap}
           onSelectCar={handleSelectCar}
           onSelectCamera={handleSelectCamera}

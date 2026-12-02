@@ -16,7 +16,12 @@ export interface AnimeDriverRig {
   standingHead: THREE.Group;
   setMode: (mode: 'outside' | 'inside') => void;
   setPlayerSkin: (skinId: PlayerSkinId) => void;
-  updateIdle: (timeSec: number, steerAngle: number) => void;
+  updateIdle: (
+    timeSec: number,
+    steerAngle: number,
+    headLookYaw?: number,
+    headLookPitch?: number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -816,14 +821,20 @@ export function buildAnimeDriver(
       seatedGroup.visible = mode === 'inside';
     },
     setPlayerSkin: applyPlayerSkin,
-    updateIdle: (timeSec: number, steerAngle: number) => {
+    updateIdle: (
+      timeSec: number,
+      steerAngle: number,
+      headLookYaw = 0,
+      headLookPitch = 0,
+    ) => {
       if (standingGroup.visible) {
         standingChest.position.y = 0.94 + Math.sin(timeSec * 2.1) * 0.007;
         standingHead.rotation.y = 0.12 + Math.sin(timeSec * 0.9) * 0.07;
       }
       if (seatedGroup.visible) {
         cabinSteeringWheel.rotation.z = -steerAngle * 2.4;
-        seatedHead.rotation.y = steerAngle * 0.45;
+        seatedHead.rotation.y = steerAngle * 0.45 + headLookYaw;
+        seatedHead.rotation.x = headLookPitch;
       }
     },
     dispose: () => {

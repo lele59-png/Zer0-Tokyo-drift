@@ -35,11 +35,13 @@ import {
   TitleId,
   TRACK_MAPS,
   TrackMapId,
+  TributeCinematicBeat,
+  TributePhase,
   WEATHER_SPECS,
   WeatherMode,
 } from '../types/game';
 import { buildJapaneseCar, CarModelRig } from './cars';
-import { buildTougeTrack, TougeTrack } from './track';
+import { buildTougeTrack, TougeTrack, TrackSample } from './track';
 import { createProceduralTextures, ProceduralTextures } from './textures';
 import { TrafficManager } from './traffic';
 import { DriftEffectsManager } from './particles';
@@ -127,7 +129,8 @@ function loadCareerRecords(fallbackBestScore: number): CareerRecordsState {
               s.mapId === 'city' ||
               s.mapId === 'f1' ||
               s.mapId === 'practice' ||
-              s.mapId === 'highway'
+              s.mapId === 'highway' ||
+              s.mapId === 'crossroads'
                 ? s.mapId
                 : 'circuit';
             const weather: WeatherMode =
@@ -202,6 +205,20 @@ const _vTireSmokeVel = new THREE.Vector3();
 const _botFwd = new THREE.Vector3();
 const _botRight = new THREE.Vector3();
 const _botTrailPos = new THREE.Vector3();
+const _friendFwd = new THREE.Vector3();
+const _friendRight = new THREE.Vector3();
+const _friendTrailPos = new THREE.Vector3();
+const _tributeBranchOut = {
+  x: 0,
+  y: 0,
+  z: 0,
+  fwdX: 0,
+  fwdZ: 1,
+  rightX: -1,
+  rightZ: 0,
+  slopeGradX: 0,
+  slopeGradZ: 0,
+};
 const _tracksideAnchor = new THREE.Vector3();
 const _vShakeRight = new THREE.Vector3();
 const _vShakeUp = new THREE.Vector3();
@@ -427,6 +444,34 @@ export class DriftGameEngine {
   private playerFinishTime: number | null = null;
   private raceWinner: 'player' | 'bot' | null = null;
 
+  // Tribute One-Way -> Two-Way (Fast & Furious style) friend & cinematic state
+  private friendRig: CarModelRig | null = null;
+  private friendPos = new THREE.Vector3();
+  private friendYaw = 0;
+  private friendSpeed = 0;
+  private friendSteerAngle = 0;
+  private friendWheelSpin = 0;
+  private friendBodyRoll = 0;
+  private friendBodyPitch = 0;
+  private friendSlopePitch = 0;
+  private friendSlopeRoll = 0;
+  private friendSmokeAccum = 0;
+  private tributePhase: TributePhase = 'idle';
+  private tributeBeat: TributeCinematicBeat = 'slowing';
+  private tributeCinematicTime = 0;
+  private readonly tributeCinematicDuration = 14.8;
+  private tributeCinStartPlayerX = 2.85;
+  private tributeCinStartPlayerZ = -4;
+  private tributeCinStartPlayerYaw = 0;
+  private tributeCinStartFriendX = -2.85;
+  private tributeCinStartFriendZ = -4;
+  private tributeCinStartFriendYaw = 0;
+  private playerHeadYaw = 0;
+  private playerHeadPitch = 0;
+  private friendHeadYaw = 0;
+  private friendHeadPitch = 0;
+  private readonly friendCarName = 'Brian · Supra Putih';
+
   // Inputs
   private readonly keysDown = new Set<string>();
   private touchInputs: ControlInputs = {
@@ -587,6 +632,7 @@ export class DriftGameEngine {
     this.carRig.root.rotation.order = 'YXZ';
     this.scene.add(this.carRig.root);
     this.rebuildBotRig();
+    this.rebuildFriendRig();
 
     this.applyAtmosphere('night');
     this.applyGraphicsQuality(this.settings.graphicsQuality);
@@ -681,17 +727,52 @@ export class DriftGameEngine {
         this.raceCountdownTimer = 3.0;
         this.raceGoTimer = 0;
         this.raceLastBeep = 4;
+      } else if (this.gameMode === 'tribute') {
+        if (this.tributePhase === 'idle') {
+          this.tributePhase = 'oneway';
+        }
+        this.audio.setTributeMusicEmphasis(
+          this.tributePhase === 'cinematic' ? 'cinematic' : 'cruise',
+        );
+        this.audio.startTributeMusic(this.tributePhase === 'oneway' && this.pos.z < -220);
       }
     } else {
       this.clearAllInputs();
+      if (this.gameMode === 'tribute') {
+        this.audio.stopTributeMusic();
+      }
     }
   }
 
   public setGameMode(mode: GameMode): void {
+    if (this.photoModeActive) this.exitPhotoMode();
     if (this.replayActive) this.stopReplay();
-    if (mode === this.gameMode) return;
+    if (mode === this.gameMode) {
+      if (mode !== 'tribute' || this.mapId === 'crossroads') return;
+    }
     this.gameMode = mode;
-    if (mode === 'race') {
+    if (mode === 'tribute') {
+      if (this.mapId !== 'crossroads') {
+        this.swapTrackMap('crossroads');
+      }
+      if (this.botRig) this.botRig.root.visible = false;
+      if (!this.friendRig) this.rebuildFriendRig();
+      this.racePhase = 'idle';
+      this.raceGoTimer = 0;
+      this.lapCount = 1;
+      this.bestLapTime = null;
+      this.resetCarToStart();
+      if (this.isPlaying) {
+        this.tributePhase = 'oneway';
+        this.audio.setTributeMusicEmphasis('cruise');
+        this.audio.startTributeMusic(true);
+      }
+      this.triggerEvent('MOD PERPISAHAN 1→2 HALA · SEE YOU AGAIN', 'amber');
+    } else if (mode === 'race') {
+      this.tributePhase = 'idle';
+      this.audio.stopTributeMusic();
+      this.audio.setTributeMusicEmphasis('idle');
+      if (this.friendRig) this.friendRig.root.visible = false;
       if (!this.botRig) this.rebuildBotRig();
       this.resetCarToStart();
       if (this.isPlaying) {
@@ -703,6 +784,10 @@ export class DriftGameEngine {
       const tier = this.getActiveBotTier();
       this.triggerEvent(`LUMBA VS BOT LV.${tier.level} · ${tier.name.toUpperCase()}`, 'cyan');
     } else {
+      this.tributePhase = 'idle';
+      this.audio.stopTributeMusic();
+      this.audio.setTributeMusicEmphasis('idle');
+      if (this.friendRig) this.friendRig.root.visible = false;
       if (this.botRig) this.botRig.root.visible = false;
       this.racePhase = 'idle';
       this.raceGoTimer = 0;
@@ -711,6 +796,7 @@ export class DriftGameEngine {
       }
       this.triggerEvent('MOD DRIFT SOLO', 'cyan');
     }
+    this.hudEmitTimer = 1;
   }
 
   public setBotLevel(level: BotLevel): void {
@@ -736,6 +822,10 @@ export class DriftGameEngine {
     if (this.photoModeActive) this.exitPhotoMode();
     if (this.replayActive) this.stopReplay();
     this.gameMode = 'race';
+    this.tributePhase = 'idle';
+    this.audio.stopTributeMusic();
+    this.audio.setTributeMusicEmphasis('idle');
+    if (this.friendRig) this.friendRig.root.visible = false;
     if (!this.botRig) this.rebuildBotRig();
     this.resetCarToStart();
     this.isPlaying = true;
@@ -744,6 +834,76 @@ export class DriftGameEngine {
     this.raceCountdownTimer = 3.0;
     this.raceGoTimer = 0;
     this.raceLastBeep = 4;
+  }
+
+  public restartTributeScene(): void {
+    if (this.photoModeActive) this.exitPhotoMode();
+    if (this.replayActive) this.stopReplay();
+    this.gameMode = 'tribute';
+    if (this.mapId !== 'crossroads') {
+      this.swapTrackMap('crossroads');
+    }
+    if (this.botRig) this.botRig.root.visible = false;
+    if (!this.friendRig) this.rebuildFriendRig();
+    this.isPlaying = true;
+    this.resetCarToStart();
+    this.tributePhase = 'oneway';
+    this.audio.setTributeMusicEmphasis('cruise');
+    this.audio.startTributeMusic(true);
+    this.triggerEvent('JALAN 1-HALA · BERSAMA KAWAN', 'amber');
+    this.hudEmitTimer = 1;
+  }
+
+  public triggerTributeCinematicNow(): void {
+    if (this.photoModeActive) this.exitPhotoMode();
+    if (this.replayActive) this.stopReplay();
+    if (this.gameMode !== 'tribute' || this.mapId !== 'crossroads') {
+      this.setGameMode('tribute');
+    }
+    this.isPlaying = true;
+    this.audio.unlock();
+    if (!this.audio.isTributeMusicPlaying()) {
+      this.audio.startTributeMusic(false);
+    }
+    if (this.pos.z < -20 || this.pos.z > 24) {
+      this.pos.set(2.85, 0, -14);
+      this.yaw = 0;
+      this.vel.set(0, 0, 22);
+    }
+    if (this.friendPos.z < -20 || this.friendPos.z > 24) {
+      this.friendPos.set(-2.85, 0, -14);
+      this.friendYaw = 0;
+      this.friendSpeed = 22;
+    }
+    this.enterTributeCinematic();
+    this.hudEmitTimer = 1;
+  }
+
+  public skipTributeCinematic(): void {
+    if (this.gameMode !== 'tribute' || this.tributePhase !== 'cinematic') return;
+    this.finishTributeCinematic();
+    this.hudEmitTimer = 1;
+  }
+
+  public toggleTributeMusic(): boolean {
+    this.audio.unlock();
+    if (this.audio.isTributeMusicPlaying()) {
+      this.audio.stopTributeMusic();
+      this.hudEmitTimer = 1;
+      return false;
+    }
+    this.audio.startTributeMusic(false);
+    this.hudEmitTimer = 1;
+    return true;
+  }
+
+  public setCustomTributeAudioFile(file: File | null): string | null {
+    const name = this.audio.setCustomTributeAudioFile(file);
+    if (name && this.gameMode === 'tribute' && this.isPlaying) {
+      this.audio.startTributeMusic(true);
+    }
+    this.hudEmitTimer = 1;
+    return name;
   }
 
   private getActiveBotTier(): BotTierSpec {
@@ -782,6 +942,35 @@ export class DriftGameEngine {
     this.resetBotToGrid();
   }
 
+  private rebuildFriendRig(): void {
+    const baseSpec = JAPANESE_CARS.find((c) => c.id === 's15') ?? JAPANESE_CARS[0];
+    const friendSpec: CarSpec = {
+      ...baseSpec,
+      name: this.friendCarName,
+      primaryColor: 0xf8fafc,
+      secondaryColor: 0x1e293b,
+      rimColor: 0xd4af37,
+      caliperColor: 0x38bdf8,
+      accentHex: '#f8fafc',
+    };
+    if (this.friendRig) {
+      this.scene.remove(this.friendRig.root);
+      this.friendRig.dispose();
+    }
+    this.friendRig = buildJapaneseCar(
+      friendSpec,
+      this.textures,
+      this.isSoftwareGl,
+      'akina_white',
+    );
+    this.friendRig.root.rotation.order = 'YXZ';
+    this.friendRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
+    this.friendRig.exhaustFlame.visible = false;
+    this.friendRig.root.visible = this.gameMode === 'tribute' && !this.replayActive;
+    this.scene.add(this.friendRig.root);
+    this.resetFriendToStart();
+  }
+
   public selectCar(carId: CarId): void {
     const found = JAPANESE_CARS.find((c) => c.id === carId);
     if (!found || found.id === this.carSpec.id) return;
@@ -797,10 +986,25 @@ export class DriftGameEngine {
     if (this.photoModeActive) this.exitPhotoMode();
     if (this.replayActive) this.stopReplay();
     this.swapTrackMap(nextMapId);
+    if (nextMapId === 'crossroads' && this.gameMode !== 'tribute') {
+      this.gameMode = 'tribute';
+      if (this.botRig) this.botRig.root.visible = false;
+      if (!this.friendRig) this.rebuildFriendRig();
+    } else if (nextMapId !== 'crossroads' && this.gameMode === 'tribute') {
+      this.gameMode = 'solo';
+      this.tributePhase = 'idle';
+      this.audio.stopTributeMusic();
+      this.audio.setTributeMusicEmphasis('idle');
+      if (this.friendRig) this.friendRig.root.visible = false;
+    }
     this.lapCount = 1;
     this.bestLapTime = null;
     this.resetCarToStart();
-    if (this.gameMode === 'race' && this.isPlaying) {
+    if (this.gameMode === 'tribute' && this.isPlaying) {
+      this.tributePhase = 'oneway';
+      this.audio.setTributeMusicEmphasis('cruise');
+      this.audio.startTributeMusic(true);
+    } else if (this.gameMode === 'race' && this.isPlaying) {
       this.racePhase = 'countdown';
       this.raceCountdownTimer = 3.0;
       this.raceGoTimer = 0;
@@ -811,6 +1015,7 @@ export class DriftGameEngine {
       spec ? `MAP: ${spec.name.toUpperCase()}` : 'MAP DITUKAR',
       'cyan',
     );
+    this.hudEmitTimer = 1;
   }
 
   private swapTrackMap(nextMapId: TrackMapId): void {
@@ -931,9 +1136,16 @@ export class DriftGameEngine {
   }
 
   private syncDriverState(): void {
-    const showOutside = !this.replayActive && (!this.isPlaying || this.isParked);
+    const showOutside =
+      !this.replayActive &&
+      (!this.isPlaying || (this.isParked && this.tributePhase !== 'cinematic'));
     this.carRig.driver.setMode(showOutside ? 'outside' : 'inside');
-    this.carRig.driver.updateIdle(this.animTime, this.steerAngle);
+    this.carRig.driver.updateIdle(
+      this.animTime,
+      this.steerAngle,
+      this.playerHeadYaw,
+      this.playerHeadPitch,
+    );
 
     if (this.botRig) {
       const botVisible = this.gameMode === 'race' && !this.replayActive;
@@ -942,6 +1154,21 @@ export class DriftGameEngine {
         const showBotOutside = !this.isPlaying || this.racePhase === 'idle';
         this.botRig.driver.setMode(showBotOutside ? 'outside' : 'inside');
         this.botRig.driver.updateIdle(this.animTime + 0.7, this.botSteerAngle);
+      }
+    }
+
+    if (this.friendRig) {
+      const friendVisible = this.gameMode === 'tribute' && !this.replayActive;
+      this.friendRig.root.visible = friendVisible;
+      if (friendVisible) {
+        const showFriendOutside = !this.isPlaying || this.tributePhase === 'idle';
+        this.friendRig.driver.setMode(showFriendOutside ? 'outside' : 'inside');
+        this.friendRig.driver.updateIdle(
+          this.animTime + 1.1,
+          this.friendSteerAngle,
+          this.friendHeadYaw,
+          this.friendHeadPitch,
+        );
       }
     }
   }
@@ -1707,13 +1934,80 @@ export class DriftGameEngine {
     this.botRig.root.rotation.set(this.botSlopePitch, this.botYaw, this.botSlopeRoll);
   }
 
+  private resetFriendToStart(): void {
+    const startIdx = this.track.startIndex;
+    const start = this.track.samples[startIdx];
+    const rightLaneOffset = 2.85;
+    this.friendPos.set(
+      start.point.x + start.right.x * rightLaneOffset,
+      start.point.y,
+      start.point.z + start.right.z * rightLaneOffset,
+    );
+    this.friendYaw = Math.atan2(start.flatTangent.x, start.flatTangent.z);
+    this.friendSpeed = 0;
+    this.friendSteerAngle = 0;
+    this.friendWheelSpin = 0;
+    this.friendBodyRoll = 0;
+    this.friendBodyPitch = 0;
+    this.friendSmokeAccum = 0;
+    this.playerHeadYaw = 0;
+    this.playerHeadPitch = 0;
+    this.friendHeadYaw = 0;
+    this.friendHeadPitch = 0;
+
+    if (this.friendRig) {
+      this.friendRig.exhaustFlame.visible = false;
+      this.friendRig.chassisGroup.rotation.set(0, 0, 0);
+      this.updateFriendGroundOrientation(
+        start.point.y,
+        start.slopeGradX,
+        start.slopeGradZ,
+        0.016,
+        true,
+      );
+      this.friendRig.root.visible = this.gameMode === 'tribute' && !this.replayActive;
+    }
+  }
+
+  private updateFriendGroundOrientation(
+    surfaceY: number,
+    slopeGradX: number,
+    slopeGradZ: number,
+    dt: number,
+    instant = false,
+  ): void {
+    if (!this.friendRig) return;
+    this.friendPos.y = surfaceY;
+    _friendFwd.set(Math.sin(this.friendYaw), 0, Math.cos(this.friendYaw));
+    _friendRight.set(Math.cos(this.friendYaw), 0, -Math.sin(this.friendYaw));
+    const slopeFwd = _friendFwd.x * slopeGradX + _friendFwd.z * slopeGradZ;
+    const slopeLeft = _friendRight.x * slopeGradX + _friendRight.z * slopeGradZ;
+    const targetSlopePitch = -Math.atan(slopeFwd);
+    const targetSlopeRoll = Math.atan(slopeLeft);
+    if (instant) {
+      this.friendSlopePitch = targetSlopePitch;
+      this.friendSlopeRoll = targetSlopeRoll;
+    } else {
+      this.friendSlopePitch = THREE.MathUtils.damp(this.friendSlopePitch, targetSlopePitch, 18, dt);
+      this.friendSlopeRoll = THREE.MathUtils.damp(this.friendSlopeRoll, targetSlopeRoll, 18, dt);
+    }
+    this.friendRig.root.position.copy(this.friendPos);
+    this.friendRig.root.rotation.order = 'YXZ';
+    this.friendRig.root.rotation.set(this.friendSlopePitch, this.friendYaw, this.friendSlopeRoll);
+  }
+
   public resetCarToStart(): void {
     if (this.replayActive) this.stopReplay();
     const startIdx = this.track.startIndex;
     const start = this.track.samples[startIdx];
     const gridOffset =
       this.mapId === 'practice' || this.mapId === 'highway' ? 3.2 : 2.35;
-    const laneOffset = this.gameMode === 'race' ? -gridOffset : 0;
+    const laneOffset =
+      this.gameMode === 'race'
+        ? -gridOffset
+        : this.gameMode === 'tribute'
+          ? -2.85
+          : 0;
     this.pos.set(
       start.point.x + start.right.x * laneOffset,
       start.point.y,
@@ -1751,6 +2045,10 @@ export class DriftGameEngine {
     this.playerFinishTime = null;
     this.raceWinner = null;
 
+    this.tributePhase = this.gameMode === 'tribute' ? (this.isPlaying ? 'oneway' : 'idle') : 'idle';
+    this.tributeBeat = 'slowing';
+    this.tributeCinematicTime = 0;
+
     this.smokeEmitAccum = 0;
     this.effects.clearSkids();
     this.effects.clearSmoke();
@@ -1765,6 +2063,7 @@ export class DriftGameEngine {
       true,
     );
     this.resetBotToGrid();
+    this.resetFriendToStart();
 
     this.previewOrbitAngle = this.yaw - 0.55;
     this.syncDriverState();
@@ -1873,6 +2172,7 @@ export class DriftGameEngine {
     this.carHeadlight.intensity = headlightSpot;
     this.carRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
     if (this.botRig) this.botRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
+    if (this.friendRig) this.friendRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
     this.traffic?.setAtmosphere(mode);
 
     this.effects.setAtmosphere(mode);
@@ -3425,12 +3725,20 @@ export class DriftGameEngine {
       }
       phys = this.replayActive
         ? this.stepReplay(dt)
-        : (() => {
-            const p = this.stepPhysics(dt);
-            this.stepBotAi(dt);
-            this.updateCamera(dt, p.speedKmh, p.slipAngleDeg);
-            return p;
-          })();
+        : this.gameMode === 'tribute' && this.tributePhase === 'cinematic'
+          ? this.stepTributeCinematic(dt)
+          : (() => {
+              const p = this.stepPhysics(dt);
+              if (this.gameMode === 'tribute') {
+                this.stepFriendOneWay(dt);
+              } else {
+                this.stepBotAi(dt);
+              }
+              if (!(this.gameMode === 'tribute' && this.tributePhase === 'cinematic')) {
+                this.updateCamera(dt, p.speedKmh, p.slipAngleDeg);
+              }
+              return p;
+            })();
       this.photoFrozenPhys = phys;
 
       this.syncDriverState();
@@ -3474,6 +3782,21 @@ export class DriftGameEngine {
             : this.playerRaceProgress >= this.botRaceProgress
               ? 1
               : 2;
+
+      const isTribute = this.gameMode === 'tribute';
+      const friendOrBotPos = isTribute ? this.friendPos : this.botPos;
+      const friendOrBotYaw = isTribute ? this.friendYaw : this.botYaw;
+      const tributeDistanceToFork = Math.max(0, Math.round(20 - this.pos.z));
+      const tributeCaption =
+        this.tributePhase !== 'cinematic'
+          ? ''
+          : this.tributeBeat === 'slowing'
+            ? 'Memperlahankan kereta di hujung jalan 1-hala...'
+            : this.tributeBeat === 'glance'
+              ? this.tributeCinematicTime < 5.5
+                ? 'Berhenti sejenak di persimpangan... saling berpandangan.'
+                : 'Setiap jalan ada destinasinya. Jumpa lagi, sahabat.'
+              : 'Dua laluan berasingan — selamanya bersama dalam kenangan.';
 
       this.onTelemetry({
         speedKmh: phys.speedKmh,
@@ -3530,11 +3853,11 @@ export class DriftGameEngine {
         race: {
           mode: this.gameMode,
           botLevel: this.botLevel,
-          botName: activeTier.name,
-          botTitle: activeTier.title,
-          botCarName: activeTier.carName,
-          botAccentHex: activeTier.accentHex,
-          difficultyLabel: activeTier.difficultyLabel,
+          botName: isTribute ? 'Brian' : activeTier.name,
+          botTitle: isTribute ? 'Sahabat 1-Hala' : activeTier.title,
+          botCarName: isTribute ? this.friendCarName : activeTier.carName,
+          botAccentHex: isTribute ? '#f8fafc' : activeTier.accentHex,
+          difficultyLabel: isTribute ? 'Sinematik' : activeTier.difficultyLabel,
           phase: this.racePhase,
           countdownSec: Math.max(0, Math.ceil(this.raceCountdownTimer)),
           countdownProgress:
@@ -3562,13 +3885,25 @@ export class DriftGameEngine {
             mapId: this.mapId,
             isClosed: this.track.isClosed,
             points: this.track.minimapPoints,
+            extraPoints: this.track.extraMinimapPoints,
             startPos: this.track.minimapStartPos,
             finishPos: this.track.minimapFinishPos,
             playerPos: this.track.projectToMinimap(this.pos.x, this.pos.z),
             playerYaw: this.yaw,
-            botPos: this.track.projectToMinimap(this.botPos.x, this.botPos.z),
-            botYaw: this.botYaw,
+            botPos: this.track.projectToMinimap(friendOrBotPos.x, friendOrBotPos.z),
+            botYaw: friendOrBotYaw,
           },
+        },
+        tribute: {
+          phase: this.tributePhase,
+          beat: this.tributeBeat,
+          cinematicTime: this.tributeCinematicTime,
+          cinematicDuration: this.tributeCinematicDuration,
+          distanceToForkMeters: tributeDistanceToFork,
+          musicActive: this.audio.isTributeMusicPlaying(),
+          customAudioName: this.audio.getCustomAudioName(),
+          friendCarName: this.friendCarName,
+          captionText: tributeCaption,
         },
         career: this.careerSnapshot,
         dailyChallenge: this.refreshDailyTimerAndRollover(),
@@ -4264,6 +4599,524 @@ export class DriftGameEngine {
     );
   }
 
+  private sampleBranchAtDistance(
+    srcSamples: TrackSample[],
+    targetDist: number,
+  ): void {
+    const count = srcSamples.length;
+    if (count === 0) return;
+    const maxDist = srcSamples[count - 1].distance;
+    const d = THREE.MathUtils.clamp(targetDist, 0, maxDist);
+
+    let lo = 0;
+    let hi = count - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (srcSamples[mid].distance <= d) lo = mid;
+      else hi = mid - 1;
+    }
+
+    const a = srcSamples[lo];
+    const b = srcSamples[Math.min(count - 1, lo + 1)];
+    const span = Math.max(0.0001, b.distance - a.distance);
+    const f = THREE.MathUtils.clamp((d - a.distance) / span, 0, 1);
+
+    _tributeBranchOut.x = THREE.MathUtils.lerp(a.point.x, b.point.x, f);
+    _tributeBranchOut.y = THREE.MathUtils.lerp(a.point.y, b.point.y, f);
+    _tributeBranchOut.z = THREE.MathUtils.lerp(a.point.z, b.point.z, f);
+    const fx = THREE.MathUtils.lerp(a.flatTangent.x, b.flatTangent.x, f);
+    const fz = THREE.MathUtils.lerp(a.flatTangent.z, b.flatTangent.z, f);
+    const fLen = Math.hypot(fx, fz) || 1;
+    _tributeBranchOut.fwdX = fx / fLen;
+    _tributeBranchOut.fwdZ = fz / fLen;
+    const rx = THREE.MathUtils.lerp(a.right.x, b.right.x, f);
+    const rz = THREE.MathUtils.lerp(a.right.z, b.right.z, f);
+    const rLen = Math.hypot(rx, rz) || 1;
+    _tributeBranchOut.rightX = rx / rLen;
+    _tributeBranchOut.rightZ = rz / rLen;
+    _tributeBranchOut.slopeGradX = THREE.MathUtils.lerp(a.slopeGradX, b.slopeGradX, f);
+    _tributeBranchOut.slopeGradZ = THREE.MathUtils.lerp(a.slopeGradZ, b.slopeGradZ, f);
+  }
+
+  private enterTributeCinematic(): void {
+    this.tributePhase = 'cinematic';
+    this.tributeBeat = 'slowing';
+    this.tributeCinematicTime = 0;
+    this.isParked = false;
+    this.clearAllInputs();
+    this.activeDriftPoints = 0;
+    this.comboMultiplier = 1;
+    this.tributeCinStartPlayerX = this.pos.x;
+    this.tributeCinStartPlayerZ = Math.min(18, this.pos.z);
+    this.tributeCinStartPlayerYaw = this.yaw;
+    this.tributeCinStartFriendX = this.friendPos.x;
+    this.tributeCinStartFriendZ = Math.min(18, this.friendPos.z);
+    this.tributeCinStartFriendYaw = this.friendYaw;
+    this.audio.setTributeMusicEmphasis('cinematic');
+    if (!this.audio.isTributeMusicPlaying()) {
+      this.audio.startTributeMusic(false);
+    }
+    this.effects.endAllTireStreams();
+    this.hudEmitTimer = 1;
+  }
+
+  private finishTributeCinematic(): void {
+    this.tributePhase = 'finished';
+    this.playerHeadYaw = 0;
+    this.playerHeadPitch = 0;
+    this.friendHeadYaw = 0;
+    this.friendHeadPitch = 0;
+    this.audio.setTributeMusicEmphasis('cruise');
+
+    // Place Player smoothly along Left Branch (+X) at end of split so free drive continues seamlessly
+    const splitOriginSample = this.track.getClosestSample(new THREE.Vector3(0, 0, 20));
+    const endDist = splitOriginSample.sample.distance + 155;
+    this.sampleBranchAtDistance(this.track.samples, endDist);
+    this.pos.set(_tributeBranchOut.x, _tributeBranchOut.y, _tributeBranchOut.z);
+    this.yaw = Math.atan2(_tributeBranchOut.fwdX, _tributeBranchOut.fwdZ);
+    this.vel.set(_tributeBranchOut.fwdX * 26, 0, _tributeBranchOut.fwdZ * 26);
+    this.steerAngle = 0;
+    this.bodyRoll = 0;
+    this.bodyPitch = 0;
+    this.carRig.chassisGroup.rotation.set(0, 0, 0);
+    this.carRig.exhaustFlame.visible = false;
+    this.updateCarGroundOrientation(
+      _tributeBranchOut.y,
+      _tributeBranchOut.slopeGradX,
+      _tributeBranchOut.slopeGradZ,
+      0.016,
+      true,
+    );
+
+    if (this.friendRig && this.track.forkRightSamples) {
+      this.sampleBranchAtDistance(this.track.forkRightSamples, 149);
+      this.friendPos.set(_tributeBranchOut.x, _tributeBranchOut.y, _tributeBranchOut.z);
+      this.friendYaw = Math.atan2(_tributeBranchOut.fwdX, _tributeBranchOut.fwdZ);
+      this.friendRig.exhaustFlame.visible = false;
+      this.friendRig.chassisGroup.rotation.set(0, 0, 0);
+      this.updateFriendGroundOrientation(
+        _tributeBranchOut.y,
+        _tributeBranchOut.slopeGradX,
+        _tributeBranchOut.slopeGradZ,
+        0.016,
+        true,
+      );
+    }
+
+    this.camera.up.set(0, 1, 0);
+    this.camera.fov = 62;
+    this.camera.updateProjectionMatrix();
+    this.triggerEvent('JALAN BERPECAH · TERUSKAN MEMANDU', 'amber');
+  }
+
+  private stepFriendOneWay(dt: number): void {
+    if (!this.friendRig || this.gameMode !== 'tribute') return;
+
+    if (!this.isPlaying || this.tributePhase === 'idle') {
+      this.friendRig.brakeLightMaterial.emissiveIntensity = 1.4;
+      this.friendRig.exhaustFlame.visible = false;
+      return;
+    }
+
+    if (this.tributePhase === 'finished') {
+      // Friend gently cruises ahead along Right Branch out into the distance
+      if (this.track.forkRightSamples) {
+        const totalDist =
+          this.track.forkRightSamples[this.track.forkRightSamples.length - 1].distance;
+        const curClosest = this.track.getClosestSample(this.friendPos);
+        const curDist = Math.min(totalDist - 8, curClosest.sample.distance + 18 * dt);
+        this.sampleBranchAtDistance(this.track.forkRightSamples, curDist);
+        const moving = curDist < totalDist - 10;
+        this.friendPos.set(_tributeBranchOut.x, _tributeBranchOut.y, _tributeBranchOut.z);
+        this.friendYaw = Math.atan2(_tributeBranchOut.fwdX, _tributeBranchOut.fwdZ);
+        this.friendWheelSpin += (moving ? 18 / 0.33 : 0) * dt;
+        for (const wheel of this.friendRig.wheelSpinMeshes) {
+          wheel.rotation.x = this.friendWheelSpin;
+        }
+        this.friendRig.brakeLightMaterial.emissiveIntensity = moving ? 1.3 : 3.2;
+        this.updateFriendGroundOrientation(
+          _tributeBranchOut.y,
+          _tributeBranchOut.slopeGradX,
+          _tributeBranchOut.slopeGradZ,
+          dt,
+        );
+      }
+      return;
+    }
+
+    if (this.tributePhase !== 'oneway') return;
+
+    // Trigger Fast & Furious intersection cinematic right before the Two-Way Y-fork
+    if (this.pos.z >= -4.5) {
+      this.enterTributeCinematic();
+      return;
+    }
+
+    const playerSpeed = this.vel.length();
+    const desiredZ = Math.min(10, this.pos.z + 0.6);
+    const zGap = desiredZ - this.friendPos.z;
+    const targetSpeed =
+      playerSpeed < 1.2 && Math.abs(zGap) < 3.5
+        ? 0
+        : THREE.MathUtils.clamp(playerSpeed + zGap * 1.45, 0, 40);
+
+    const prevSpeed = this.friendSpeed;
+    this.friendSpeed = THREE.MathUtils.damp(
+      this.friendSpeed,
+      targetSpeed,
+      targetSpeed > this.friendSpeed ? 3.5 : 4.2,
+      dt,
+    );
+    const isBraking = this.friendSpeed < prevSpeed - 0.15 || this.friendSpeed < 0.8;
+
+    // Stay smoothly aligned in the Right lane (-2.85 X) on the One-Way straight
+    this.friendPos.x = THREE.MathUtils.damp(this.friendPos.x, -2.85, 6.5, dt);
+    this.friendPos.z += Math.cos(this.friendYaw) * this.friendSpeed * dt;
+    this.friendPos.z = Math.min(this.friendPos.z, 10);
+
+    const desiredYaw = Math.atan2(-2.85 - this.friendPos.x, 12);
+    let yawDiff = desiredYaw - this.friendYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.friendYaw += THREE.MathUtils.clamp(yawDiff * 4.5, -1.8, 1.8) * dt;
+
+    // Subtle soft side-by-side separation if player steers into Friend's lane on One-Way
+    const dx = this.pos.x - this.friendPos.x;
+    const dz = this.pos.z - this.friendPos.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > 0.0001 && distSq < 2.6 * 2.6) {
+      const dist = Math.sqrt(distSq);
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const push = 2.6 - dist;
+      this.pos.x += nx * push * 0.65;
+      this.pos.z += nz * push * 0.65;
+      this.friendPos.x -= nx * push * 0.35;
+      this.friendPos.z -= nz * push * 0.35;
+    }
+
+    const closest = this.track.getClosestSample(this.friendPos);
+    this.updateFriendGroundOrientation(
+      closest.surfaceY,
+      closest.slopeGradX,
+      closest.slopeGradZ,
+      dt,
+    );
+
+    this.friendSteerAngle = THREE.MathUtils.damp(
+      this.friendSteerAngle,
+      THREE.MathUtils.clamp(yawDiff * 0.7, -0.35, 0.35),
+      10,
+      dt,
+    );
+    for (const pivot of this.friendRig.frontWheelSteerPivots) {
+      pivot.rotation.y = this.friendSteerAngle;
+    }
+
+    this.friendWheelSpin += (this.friendSpeed / 0.33) * dt;
+    for (const wheel of this.friendRig.wheelSpinMeshes) {
+      wheel.rotation.x = this.friendWheelSpin;
+    }
+
+    const targetPitch = THREE.MathUtils.clamp((prevSpeed - this.friendSpeed) * 0.035, -0.04, 0.04);
+    this.friendBodyPitch = THREE.MathUtils.damp(this.friendBodyPitch, targetPitch, 9, dt);
+    this.friendRig.chassisGroup.rotation.set(this.friendBodyPitch, 0, 0);
+    this.friendRig.brakeLightMaterial.emissiveIntensity = isBraking ? 3.4 : 1.3;
+    this.friendRig.exhaustFlame.visible = false;
+  }
+
+  private stepTributeCinematic(dt: number): {
+    speedKmh: number;
+    rpmRatio: number;
+    gear: string;
+    slipAngleDeg: number;
+    isDrifting: boolean;
+    progressNorm: number;
+  } {
+    this.tributeCinematicTime += dt;
+    const t = this.tributeCinematicTime;
+
+    let displaySpeedMs = 0;
+    let rpmRatio = 0.22;
+    let throttleOn = false;
+    let brakingOn = false;
+
+    const smooth01 = (val: number) => {
+      const c = THREE.MathUtils.clamp(val, 0, 1);
+      return c * c * (3 - 2 * c);
+    };
+
+    if (t < 2.8) {
+      // Beat 1: Both cars decelerate smoothly side-by-side right before the Two-Way split (z = +20)
+      this.tributeBeat = 'slowing';
+      const u = smooth01(t / 2.8);
+      const easeDecel = 1 - Math.pow(1 - u, 2.2);
+      brakingOn = u < 0.92;
+      displaySpeedMs = (1 - u) * 20;
+      rpmRatio = THREE.MathUtils.lerp(0.55, 0.2, u);
+
+      this.pos.set(
+        THREE.MathUtils.lerp(this.tributeCinStartPlayerX, 2.85, easeDecel),
+        0,
+        THREE.MathUtils.lerp(this.tributeCinStartPlayerZ, 20, easeDecel),
+      );
+      this.yaw = THREE.MathUtils.lerp(this.tributeCinStartPlayerYaw, 0, easeDecel);
+
+      this.friendPos.set(
+        THREE.MathUtils.lerp(this.tributeCinStartFriendX, -2.85, easeDecel),
+        0,
+        THREE.MathUtils.lerp(this.tributeCinStartFriendZ, 20, easeDecel),
+      );
+      this.friendYaw = THREE.MathUtils.lerp(this.tributeCinStartFriendYaw, 0, easeDecel);
+
+      this.playerHeadYaw = THREE.MathUtils.damp(this.playerHeadYaw, 0, 8, dt);
+      this.playerHeadPitch = THREE.MathUtils.damp(this.playerHeadPitch, 0, 8, dt);
+      this.friendHeadYaw = THREE.MathUtils.damp(this.friendHeadYaw, 0, 8, dt);
+      this.friendHeadPitch = THREE.MathUtils.damp(this.friendHeadPitch, 0, 8, dt);
+
+      this.bodyPitch = Math.sin(u * Math.PI) * 0.032;
+      this.friendBodyPitch = Math.sin(u * Math.PI) * 0.032;
+      this.carRig.exhaustFlame.visible = false;
+      if (this.friendRig) this.friendRig.exhaustFlame.visible = false;
+
+      // Sweeping side-front dolly as both cars come to rest under the split gantry
+      _vCamTarget.set(
+        THREE.MathUtils.lerp(5.8, 6.2, u),
+        THREE.MathUtils.lerp(2.7, 1.85, u),
+        THREE.MathUtils.lerp(this.tributeCinStartPlayerZ - 7.5, 25.4, u),
+      );
+      _vLookTarget.set(0, 0.96, THREE.MathUtils.lerp(this.tributeCinStartPlayerZ + 4, 20.0, u));
+      this.camPos.lerp(_vCamTarget, 1 - Math.exp(-6.5 * dt));
+      this.camLook.lerp(_vLookTarget, 1 - Math.exp(-7.5 * dt));
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 52, 6, dt);
+      this.camera.updateProjectionMatrix();
+    } else if (t < 8.2) {
+      // Beat 2: Both cars paused at z = 20; drivers turn heads & share a quiet look before parting ways
+      this.tributeBeat = 'glance';
+      const beatT = t - 2.8; // 0..5.4s
+      brakingOn = true;
+      displaySpeedMs = 0;
+      rpmRatio = 0.21;
+
+      this.pos.set(2.85, 0, 20);
+      this.yaw = 0;
+      this.friendPos.set(-2.85, 0, 20);
+      this.friendYaw = 0;
+      this.bodyPitch = THREE.MathUtils.damp(this.bodyPitch, 0, 10, dt);
+      this.friendBodyPitch = THREE.MathUtils.damp(this.friendBodyPitch, 0, 10, dt);
+
+      // Player sits on Left (+X), looks Right (-rotation.y) toward Friend; Friend looks Left (+rotation.y)
+      this.playerHeadYaw = THREE.MathUtils.damp(this.playerHeadYaw, -1.02, 5.2, dt);
+      this.friendHeadYaw = THREE.MathUtils.damp(this.friendHeadYaw, 1.02, 5.2, dt);
+
+      const playerNod =
+        beatT > 1.2 && beatT < 2.2 ? Math.sin(((beatT - 1.2) / 1.0) * Math.PI) * 0.11 : 0;
+      const friendNod =
+        beatT > 3.1 && beatT < 4.1 ? Math.sin(((beatT - 3.1) / 1.0) * Math.PI) * 0.12 : 0;
+      this.playerHeadPitch = THREE.MathUtils.damp(this.playerHeadPitch, playerNod, 10, dt);
+      this.friendHeadPitch = THREE.MathUtils.damp(this.friendHeadPitch, friendNod, 10, dt);
+
+      this.camera.up.set(0, 1, 0);
+      if (beatT < 2.0) {
+        // Shot A: Close-up through open air between cars into Player's window
+        const uA = beatT / 2.0;
+        this.camera.position.set(
+          THREE.MathUtils.lerp(0.45, 0.55, uA),
+          1.14,
+          THREE.MathUtils.lerp(20.95, 20.65, uA),
+        );
+        this.camera.lookAt(2.51, 1.01, 19.98);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 35, 16, dt);
+      } else if (beatT < 4.0) {
+        // Shot B: Reverse close-up into Friend's window (Brian · Supra Putih)
+        const uB = (beatT - 2.0) / 2.0;
+        this.camera.position.set(
+          THREE.MathUtils.lerp(-0.45, -0.55, uB),
+          1.14,
+          THREE.MathUtils.lerp(21.05, 20.72, uB),
+        );
+        this.camera.lookAt(-3.19, 1.01, 19.98);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 33, 16, dt);
+      } else {
+        // Shot C: Iconic front two-shot under the Two-Way split gantry
+        const uC = smooth01((beatT - 4.0) / 1.4);
+        this.camera.position.set(0, THREE.MathUtils.lerp(1.22, 1.46, uC), THREE.MathUtils.lerp(25.8, 27.6, uC));
+        this.camera.lookAt(0, 1.05, 20.0);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 48, 12, dt);
+      }
+      this.camera.updateProjectionMatrix();
+    } else if (t < this.tributeCinematicDuration) {
+      // Beat 3: Launch together under the split gantry and diverge onto Left & Right branches!
+      this.tributeBeat = 'split';
+      const splitDur = this.tributeCinematicDuration - 8.2; // 6.6s
+      const u = THREE.MathUtils.clamp((t - 8.2) / splitDur, 0, 1);
+      throttleOn = true;
+      brakingOn = false;
+
+      // Smooth accelerating distance curve (starts v=0, ramps smoothly up to ~155m)
+      const distTraveled = 155 * (u * u * (2.6 - 1.6 * u));
+      displaySpeedMs = THREE.MathUtils.clamp(u * 52, 0, 38);
+      rpmRatio = THREE.MathUtils.clamp(0.38 + u * 0.56, 0.35, 0.94);
+
+      this.playerHeadYaw = THREE.MathUtils.damp(this.playerHeadYaw, 0, 8, dt);
+      this.playerHeadPitch = THREE.MathUtils.damp(this.playerHeadPitch, 0, 8, dt);
+      this.friendHeadYaw = THREE.MathUtils.damp(this.friendHeadYaw, 0, 8, dt);
+      this.friendHeadPitch = THREE.MathUtils.damp(this.friendHeadPitch, 0, 8, dt);
+
+      const splitOriginSample = this.track.getClosestSample(new THREE.Vector3(0, 0, 20));
+      const baseDist = splitOriginSample.sample.distance;
+      const mergeBlend = 1 - smooth01(distTraveled / 36);
+
+      // Player follows Left Branch (+X)
+      this.sampleBranchAtDistance(this.track.samples, baseDist + distTraveled);
+      const pLat = -2.85 * mergeBlend;
+      this.pos.set(
+        _tributeBranchOut.x + _tributeBranchOut.rightX * pLat,
+        _tributeBranchOut.y,
+        _tributeBranchOut.z + _tributeBranchOut.rightZ * pLat,
+      );
+      this.yaw = Math.atan2(_tributeBranchOut.fwdX, _tributeBranchOut.fwdZ);
+
+      // Friend follows Right Branch (-X)
+      if (distTraveled < 6 || !this.track.forkRightSamples) {
+        this.friendPos.set(-2.85, 0, 20 + distTraveled);
+        this.friendYaw = 0;
+      } else {
+        this.sampleBranchAtDistance(this.track.forkRightSamples, distTraveled - 6);
+        const fLat = 2.85 * mergeBlend;
+        this.friendPos.set(
+          _tributeBranchOut.x + _tributeBranchOut.rightX * fLat,
+          _tributeBranchOut.y,
+          _tributeBranchOut.z + _tributeBranchOut.rightZ * fLat,
+        );
+        this.friendYaw = Math.atan2(_tributeBranchOut.fwdX, _tributeBranchOut.fwdZ);
+      }
+
+      // Subtle launch squat + backfire exhaust flare
+      this.bodyPitch = -0.032 * Math.sin(Math.min(1, u * 2.2) * Math.PI);
+      this.friendBodyPitch = this.bodyPitch;
+      const launchFlare = u > 0.04 && u < 0.16;
+      this.carRig.exhaustFlame.visible = launchFlare;
+      if (this.friendRig) this.friendRig.exhaustFlame.visible = launchFlare;
+
+      if (u > 0.02 && u < 0.28 && this.settings.tireSmokeEnabled) {
+        this.friendSmokeAccum += dt * 26;
+        if (this.friendSmokeAccum >= 1) {
+          this.friendSmokeAccum -= Math.floor(this.friendSmokeAccum);
+          for (const side of [-0.82, 0.82]) {
+            _friendTrailPos.set(this.pos.x + side, this.pos.y + 0.14, this.pos.z - 1.3);
+            this.effects.spawnSmokePuff({
+              x: _friendTrailPos.x,
+              y: _friendTrailPos.y,
+              z: _friendTrailPos.z,
+              vx: 0,
+              vy: 0.75,
+              vz: -1.8,
+              intensity: 0.45,
+            });
+            _friendTrailPos.set(this.friendPos.x + side, this.friendPos.y + 0.14, this.friendPos.z - 1.3);
+            this.effects.spawnSmokePuff({
+              x: _friendTrailPos.x,
+              y: _friendTrailPos.y,
+              z: _friendTrailPos.z,
+              vx: 0,
+              vy: 0.75,
+              vz: -1.8,
+              intensity: 0.45,
+            });
+          }
+        }
+      }
+
+      // Rising Helicopter / Crane Camera framing both diverging roads toward the horizon
+      const craneEase = smooth01(u);
+      const midZ = (this.pos.z + this.friendPos.z) * 0.5;
+      _vCamTarget.set(
+        0,
+        THREE.MathUtils.lerp(3.4, 27.5, craneEase),
+        THREE.MathUtils.lerp(10.5, midZ - 46, craneEase),
+      );
+      _vLookTarget.set(
+        0,
+        THREE.MathUtils.lerp(1.1, 3.2, craneEase),
+        midZ + THREE.MathUtils.lerp(24, 92, craneEase),
+      );
+      this.camPos.lerp(_vCamTarget, 1 - Math.exp(-5.5 * dt));
+      this.camLook.lerp(_vLookTarget, 1 - Math.exp(-6.5 * dt));
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 58, 5, dt);
+      this.camera.updateProjectionMatrix();
+    } else {
+      this.finishTributeCinematic();
+      return {
+        speedKmh: Math.round(this.vel.length() * 3.6),
+        rpmRatio: 0.48,
+        gear: '3',
+        slipAngleDeg: 0,
+        isDrifting: false,
+        progressNorm: 0.65,
+      };
+    }
+
+    // Sync car & friend rig ground transforms, wheels, headlights & audio
+    const pClosest = this.track.getClosestSample(this.pos);
+    this.updateCarGroundOrientation(
+      pClosest.surfaceY,
+      pClosest.slopeGradX,
+      pClosest.slopeGradZ,
+      dt,
+      true,
+    );
+    this.carRig.chassisGroup.rotation.set(this.bodyPitch, 0, 0);
+    this.wheelSpin += (displaySpeedMs / 0.33) * dt;
+    for (const wheel of this.carRig.wheelSpinMeshes) {
+      wheel.rotation.x = this.wheelSpin;
+    }
+    this.carRig.brakeLightMaterial.emissiveIntensity = brakingOn ? 3.8 : 1.5;
+
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    this.carHeadlight.position.set(this.pos.x + _vFwd.x * 1.9, this.pos.y + 0.78, this.pos.z + _vFwd.z * 1.9);
+    this.carHeadlight.target.position.set(this.pos.x + _vFwd.x * 26, this.pos.y + 0.1, this.pos.z + _vFwd.z * 26);
+    this.keyLight.position.set(this.pos.x + 42, this.pos.y + 68, this.pos.z + 32);
+    this.keyLight.target.position.copy(this.pos);
+
+    if (this.friendRig) {
+      const fClosest = this.track.getClosestSample(this.friendPos);
+      this.updateFriendGroundOrientation(
+        fClosest.surfaceY,
+        fClosest.slopeGradX,
+        fClosest.slopeGradZ,
+        dt,
+        true,
+      );
+      this.friendRig.chassisGroup.rotation.set(this.friendBodyPitch, 0, 0);
+      this.friendWheelSpin += (displaySpeedMs / 0.33) * dt;
+      for (const wheel of this.friendRig.wheelSpinMeshes) {
+        wheel.rotation.x = this.friendWheelSpin;
+      }
+      this.friendRig.brakeLightMaterial.emissiveIntensity = brakingOn ? 3.8 : 1.5;
+    }
+
+    this.audio.update(rpmRatio, throttleOn, 0, this.weather);
+
+    const speedKmh = Math.round(displaySpeedMs * 3.6);
+    const gear =
+      speedKmh < 2 ? 'N' : speedKmh < 40 ? '1' : speedKmh < 82 ? '2' : '3';
+    return {
+      speedKmh,
+      rpmRatio,
+      gear,
+      slipAngleDeg: 0,
+      isDrifting: false,
+      progressNorm: pClosest.sample.t,
+    };
+  }
+
   private clearAllInputs = (): void => {
     this.keysDown.clear();
     this.touchInputs = {
@@ -4481,6 +5334,7 @@ export class DriftGameEngine {
 
     this.carRig.dispose();
     this.botRig?.dispose();
+    this.friendRig?.dispose();
     this.traffic?.dispose();
     this.track.dispose();
     this.effects.dispose();
