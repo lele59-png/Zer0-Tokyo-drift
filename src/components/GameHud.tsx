@@ -83,6 +83,7 @@ import {
   WeatherMode,
 } from '../types/game';
 import { getRewardLabel } from '../engine/dailyChallenge';
+import { GallerySaveResult, StoragePermissionState } from '../engine/photoAlbum';
 import { SteeringWheelControl } from './SteeringWheelControl';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 
@@ -107,6 +108,8 @@ interface GameHudProps {
   photoHudHidden: boolean;
   photoAlbum: PhotoAlbumEntry[];
   lastCapturedPhoto: PhotoAlbumEntry | null;
+  storagePermission: StoragePermissionState;
+  gallerySaveFeedback: GallerySaveResult | null;
   onStartGame: () => void;
   onSelectGameMode: (mode: GameMode) => void;
   onSelectBotLevel: (level: BotLevel) => void;
@@ -141,6 +144,7 @@ interface GameHudProps {
   onUpdatePhotoSettings: (patch: Partial<Omit<PhotoModeState, 'active'>>) => void;
   onResetPhotoCamera: () => void;
   onCapturePhoto: () => void;
+  onRequestStoragePermission: () => void;
   onSavePhotoToGallery: (entry: PhotoAlbumEntry, preferShareSheet?: boolean) => void;
   onDeleteAlbumPhoto: (id: string) => void;
   onClearPhotoAlbum: () => void;
@@ -214,6 +218,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   photoHudHidden,
   photoAlbum,
   lastCapturedPhoto,
+  storagePermission,
+  gallerySaveFeedback,
   onStartGame,
   onSelectGameMode,
   onSelectBotLevel,
@@ -248,6 +254,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onUpdatePhotoSettings,
   onResetPhotoCamera,
   onCapturePhoto,
+  onRequestStoragePermission,
   onSavePhotoToGallery,
   onDeleteAlbumPhoto,
   onClearPhotoAlbum,
@@ -706,6 +713,20 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </button>
                   </div>
 
+                  {storagePermission !== 'granted' && (
+                    <div className="flex items-center gap-2 rounded-xl border border-amber-400/55 bg-[#191206]/95 px-3 py-1.5 text-xs text-amber-200 shadow-lg">
+                      <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      <span>Kebenaran storan diperlukan untuk simpan ke galeri</span>
+                      <button
+                        type="button"
+                        onClick={onRequestStoragePermission}
+                        className="rounded-md bg-amber-400 px-2.5 py-1 font-display text-[11px] font-bold text-slate-950 hover:bg-amber-300 cursor-pointer shrink-0"
+                      >
+                        Benarkan Storan
+                      </button>
+                    </div>
+                  )}
+
                   {lastCapturedPhoto && (
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-[#080d18]/95 p-1.5 text-xs text-emerald-200 shadow-lg">
                       <img
@@ -717,8 +738,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <div className="font-display text-[11px] font-bold text-emerald-300">
                           Disimpan ke Album zer0 Tokyo!
                         </div>
-                        <div className="text-[10px] text-slate-400">
-                          Fail PNG disimpan & sedia ke galeri
+                        <div className="text-[10px] text-slate-300 max-w-[200px] truncate">
+                          {gallerySaveFeedback?.message ?? 'Fail PNG disimpan & sedia ke galeri'}
                         </div>
                       </div>
                       <button
@@ -729,6 +750,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                         <Share2 className="h-3 w-3" />
                         <span>Simpan Galeri</span>
                       </button>
+                    </div>
+                  )}
+
+                  {!lastCapturedPhoto && gallerySaveFeedback && (
+                    <div
+                      className={`rounded-xl border px-3 py-1.5 text-[11px] font-semibold shadow-lg ${
+                        gallerySaveFeedback.status === 'denied' || gallerySaveFeedback.status === 'error'
+                          ? 'border-red-400/50 bg-[#1a0a0d]/95 text-red-200'
+                          : 'border-emerald-400/50 bg-[#080d18]/95 text-emerald-200'
+                      }`}
+                    >
+                      {gallerySaveFeedback.message}
                     </div>
                   )}
                 </div>
@@ -2876,6 +2909,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
 
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
+                        <span>Storan Galeri (Album zer0 Tokyo)</span>
+                        <button
+                          type="button"
+                          onClick={onRequestStoragePermission}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                            storagePermission === 'granted'
+                              ? 'border border-emerald-400/40 bg-emerald-500/20 text-emerald-300'
+                              : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                          }`}
+                        >
+                          {storagePermission === 'granted'
+                            ? 'Dibenarkan ✓'
+                            : 'Benarkan Storan'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
                         <span>Sentiasa Orientation Landskap: Aktif</span>
                         <PWAInstallButton />
                       </div>
@@ -3777,6 +3827,36 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
+              {storagePermission !== 'granted' && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Lock className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span>
+                      Benarkan akses storan galeri supaya gambar boleh disimpan ke album telefon <strong>zer0 Tokyo</strong>.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onRequestStoragePermission}
+                    className="rounded-lg bg-amber-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-amber-300 cursor-pointer shrink-0"
+                  >
+                    Benarkan Akses Storan
+                  </button>
+                </div>
+              )}
+
+              {gallerySaveFeedback && (
+                <div
+                  className={`mb-3 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                    gallerySaveFeedback.status === 'denied' || gallerySaveFeedback.status === 'error'
+                      ? 'border-red-400/45 bg-red-500/15 text-red-200'
+                      : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                  }`}
+                >
+                  {gallerySaveFeedback.message}
+                </div>
+              )}
+
               {selectedAlbumPhoto ? (
                 <div className="flex flex-col gap-3">
                   <div className="overflow-hidden rounded-xl border border-white/15 bg-black">

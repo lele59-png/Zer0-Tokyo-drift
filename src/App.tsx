@@ -32,9 +32,13 @@ import { loadDailyChallengeManagerState } from './engine/dailyChallenge';
 import {
   clearPhotoAlbum,
   deletePhotoFromAlbum,
+  GallerySaveResult,
+  getStoragePermissionState,
   loadPhotoAlbum,
+  requestStoragePermission,
   savePhotoToAlbum,
   savePhotoToDeviceGallery,
+  StoragePermissionState,
 } from './engine/photoAlbum';
 
 const SETTINGS_STORAGE_KEY = 'touge_drift_settings_v1';
@@ -226,7 +230,12 @@ export default function App() {
   const [photoHudHidden, setPhotoHudHidden] = useState(false);
   const [photoAlbum, setPhotoAlbum] = useState<PhotoAlbumEntry[]>([]);
   const [lastCapturedPhoto, setLastCapturedPhoto] = useState<PhotoAlbumEntry | null>(null);
+  const [storagePermission, setStoragePermission] = useState<StoragePermissionState>(() =>
+    getStoragePermissionState(),
+  );
+  const [gallerySaveFeedback, setGallerySaveFeedback] = useState<GallerySaveResult | null>(null);
   const photoPreviewTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
 
   const lockLandscapeOrientation = useCallback(() => {
     try {
@@ -264,6 +273,9 @@ export default function App() {
     return () => {
       if (photoPreviewTimerRef.current !== null) {
         window.clearTimeout(photoPreviewTimerRef.current);
+      }
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
       }
       engine.dispose();
       engineRef.current = null;
@@ -577,9 +589,42 @@ export default function App() {
     weather,
   ]);
 
-  const handleCapturePhoto = useCallback(() => {
+  const showGalleryFeedback = useCallback((result: GallerySaveResult) => {
+    setGallerySaveFeedback(result);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setGallerySaveFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 5000);
+  }, []);
+
+  const handleRequestStoragePermission = useCallback(async (): Promise<StoragePermissionState> => {
+    const next = await requestStoragePermission();
+    setStoragePermission(next);
+    if (next === 'granted') {
+      showGalleryFeedback({
+        status: 'gallery',
+        message: 'Kebenaran storan dibenarkan! Gambar boleh disimpan ke Album zer0 Tokyo.',
+      });
+    } else {
+      showGalleryFeedback({
+        status: 'denied',
+        message: 'Kebenaran storan ditolak. Sila benarkan akses foto/storan dalam tetapan.',
+      });
+    }
+    return next;
+  }, [showGalleryFeedback]);
+
+  const handleCapturePhoto = useCallback(async () => {
     const dataUrl = engineRef.current?.capturePhotoDataUrl();
     if (!dataUrl) return;
+
+    if (storagePermission !== 'granted') {
+      const perm = await requestStoragePermission();
+      setStoragePermission(perm);
+    }
 
     const now = new Date();
     const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -604,7 +649,10 @@ export default function App() {
     void savePhotoToAlbum(entry).then((updated) => {
       setPhotoAlbum(updated);
     });
-    void savePhotoToDeviceGallery(entry, false);
+
+    const saveResult = await savePhotoToDeviceGallery(entry, false);
+    setStoragePermission(getStoragePermissionState());
+    showGalleryFeedback(saveResult);
 
     setLastCapturedPhoto(entry);
     if (photoPreviewTimerRef.current !== null) {
@@ -613,14 +661,27 @@ export default function App() {
     photoPreviewTimerRef.current = window.setTimeout(() => {
       setLastCapturedPhoto(null);
       photoPreviewTimerRef.current = null;
-    }, 5500);
-  }, [selectedCar, selectedMap, telemetry.photo.filter]);
+    }, 6000);
+  }, [selectedCar, selectedMap, showGalleryFeedback, storagePermission, telemetry.photo.filter]);
 
   const handleSavePhotoToGallery = useCallback(
-    (entry: PhotoAlbumEntry, preferShareSheet = true) => {
-      void savePhotoToDeviceGallery(entry, preferShareSheet);
+    async (entry: PhotoAlbumEntry, preferShareSheet = true) => {
+      if (storagePermission !== 'granted') {
+        const perm = await requestStoragePermission();
+        setStoragePermission(perm);
+        if (perm === 'denied') {
+          showGalleryFeedback({
+            status: 'denied',
+            message: 'Sila benarkan akses storan galeri terlebih dahulu.',
+          });
+          return;
+        }
+      }
+      const res = await savePhotoToDeviceGallery(entry, preferShareSheet);
+      setStoragePermission(getStoragePermissionState());
+      showGalleryFeedback(res);
     },
-    [],
+    [showGalleryFeedback, storagePermission],
   );
 
   const handleDeleteAlbumPhoto = useCallback((id: string) => {
@@ -672,6 +733,8 @@ export default function App() {
           photoHudHidden={photoHudHidden}
           photoAlbum={photoAlbum}
           lastCapturedPhoto={lastCapturedPhoto}
+          storagePermission={storagePermission}
+          gallerySaveFeedback={gallerySaveFeedback}
           onStartGame={handleStartGame}
           onSelectGameMode={handleSelectGameMode}
           onSelectBotLevel={handleSelectBotLevel}
@@ -705,8 +768,11 @@ export default function App() {
           onTogglePhotoHud={() => setPhotoHudHidden((v) => !v)}
           onUpdatePhotoSettings={handleUpdatePhotoSettings}
           onResetPhotoCamera={handleResetPhotoCamera}
-          onCapturePhoto={handleCapturePhoto}
-          onSavePhotoToGallery={handleSavePhotoToGallery}
+          onCapturePhoto={() => void handleCapturePhoto()}
+          onRequestStoragePermission={() => void handleRequestStoragePermission()}
+          onSavePhotoToGallery={(entry, preferShare) =>
+            void handleSavePhotoToGallery(entry, preferShare)
+          }
           onDeleteAlbumPhoto={handleDeleteAlbumPhoto}
           onClearPhotoAlbum={handleClearPhotoAlbum}
           onClearCareerRecords={handleClearCareerRecords}
