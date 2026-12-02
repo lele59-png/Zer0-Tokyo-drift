@@ -163,6 +163,9 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   playerSkinId: 'takumi_hoodie',
   hasClutch: false,
   clutchPressed: false,
+  engineRunning: true,
+  engineStalled: false,
+  lowRpmWarning: false,
 };
 
 function loadSavedSettings(): GameSettings {
@@ -430,6 +433,10 @@ export default function App() {
         });
       } else if (e.code === 'KeyP') {
         engineRef.current?.toggleParkBrake();
+      } else if (e.code === 'KeyE' || e.code === 'KeyI') {
+        if (!telemetry.photo.active && !telemetry.replay.active) {
+          engineRef.current?.turnIgnition();
+        }
       } else if (e.code === 'KeyV') {
         if (telemetry.photo.active) return;
         if (telemetry.replay.active) {
@@ -555,6 +562,10 @@ export default function App() {
 
   const handleResetCar = useCallback(() => {
     engineRef.current?.resetCarToTrack();
+  }, []);
+
+  const handleTurnIgnition = useCallback(() => {
+    engineRef.current?.turnIgnition();
   }, []);
 
   const handleUpdateSettings = useCallback((next: GameSettings) => {
@@ -1126,6 +1137,7 @@ export default function App() {
           onUpdateTouchLayout={handleUpdateTouchLayout}
           onTouchInput={handleTouchInput}
           onToggleParkBrake={handleToggleParkBrake}
+          onTurnIgnition={handleTurnIgnition}
           onStartReplay={handleStartReplay}
           onStopReplay={handleStopReplay}
           onToggleReplayPause={handleToggleReplayPause}

@@ -1227,6 +1227,9 @@ export interface HudTelemetry {
   playerSkinId: PlayerSkinId;
   hasClutch: boolean;
   clutchPressed: boolean;
+  engineRunning: boolean;
+  engineStalled: boolean;
+  lowRpmWarning: boolean;
 }
 
 export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle';

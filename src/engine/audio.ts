@@ -356,11 +356,13 @@ export class DriftAudioEngine {
     throttle: boolean,
     slipIntensity: number,
     weather: WeatherMode = 'clear',
+    engineRunning = true,
+    previewIdle = false,
   ): void {
     if (!this.initialized || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
-    if (this.backgrounded || !this.engineActive || this.muted) {
+    if (this.backgrounded || (!this.engineActive && !previewIdle) || this.muted) {
       if (this.engineGain) {
         this.engineGain.gain.setTargetAtTime(0, now, 0.02);
       }
@@ -372,34 +374,40 @@ export class DriftAudioEngine {
     }
 
     const engDuck =
-      this.tributeEmphasis === 'cinematic'
-        ? 0.42
-        : this.tributeEmphasis === 'cruise'
-          ? 0.72
-          : 1.0;
+      previewIdle
+        ? 0.48
+        : this.tributeEmphasis === 'cinematic'
+          ? 0.42
+          : this.tributeEmphasis === 'cruise'
+            ? 0.72
+            : 1.0;
 
     if (this.engineOsc1 && this.engineOsc2 && this.engineFilter && this.engineGain) {
-      const baseFreq = 46 + rpmRatio * 145;
-      this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
-      this.engineOsc2.frequency.setTargetAtTime(baseFreq * 2.02, now, 0.04);
-      this.engineFilter.frequency.setTargetAtTime(
-        260 + rpmRatio * 1400 + (throttle ? 420 : 0),
-        now,
-        0.05,
-      );
-      this.engineGain.gain.setTargetAtTime((throttle ? 0.24 : 0.14) * engDuck, now, 0.06);
+      if (!engineRunning) {
+        this.engineGain.gain.setTargetAtTime(0, now, 0.03);
+      } else {
+        const baseFreq = 46 + rpmRatio * 145;
+        this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
+        this.engineOsc2.frequency.setTargetAtTime(baseFreq * 2.02, now, 0.04);
+        this.engineFilter.frequency.setTargetAtTime(
+          260 + rpmRatio * 1400 + (throttle ? 420 : 0),
+          now,
+          0.05,
+        );
+        this.engineGain.gain.setTargetAtTime((throttle ? 0.24 : 0.14) * engDuck, now, 0.06);
+      }
     }
 
-    // Turbo blow-off flutter on lift-off at high RPM
-    if (this.prevThrottle && !throttle && rpmRatio > 0.62) {
+    // Turbo blow-off flutter on lift-off at high RPM (only while engine running)
+    if (engineRunning && this.prevThrottle && !throttle && rpmRatio > 0.62) {
       this.playBlowOff();
     }
-    this.prevThrottle = throttle;
+    this.prevThrottle = engineRunning ? throttle : false;
 
     if (this.screechGain && this.screechFilter) {
       const screechScale = (weather === 'snow' ? 0.16 : weather === 'rain' ? 0.21 : 0.28) * engDuck;
       const baseFreq = weather === 'snow' ? 680 : weather === 'rain' ? 820 : 1150;
-      const targetScreech = Math.min(screechScale, slipIntensity * screechScale);
+      const targetScreech = previewIdle ? 0 : Math.min(screechScale, slipIntensity * screechScale);
       this.screechGain.gain.setTargetAtTime(targetScreech, now, 0.04);
       this.screechFilter.frequency.setTargetAtTime(
         baseFreq + slipIntensity * 650,
@@ -460,6 +468,88 @@ export class DriftAudioEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.18);
+  }
+
+  public playStarterStart(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.backgrounded) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    // Starter crank pulses
+    for (let i = 0; i < 2; i++) {
+      const t0 = now + i * 0.11;
+      const crankOsc = this.ctx.createOscillator();
+      const crankGain = this.ctx.createGain();
+      crankOsc.type = 'sawtooth';
+      crankOsc.frequency.setValueAtTime(92, t0);
+      crankOsc.frequency.linearRampToValueAtTime(128, t0 + 0.09);
+      crankGain.gain.setValueAtTime(0.14, t0);
+      crankGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.095);
+      crankOsc.connect(crankGain);
+      crankGain.connect(this.masterGain);
+      crankOsc.start(t0);
+      crankOsc.stop(t0 + 0.1);
+    }
+
+    // Engine fire-up bark
+    const tFire = now + 0.21;
+    const fireOsc = this.ctx.createOscillator();
+    const fireFilter = this.ctx.createBiquadFilter();
+    const fireGain = this.ctx.createGain();
+    fireOsc.type = 'sawtooth';
+    fireOsc.frequency.setValueAtTime(64, tFire);
+    fireOsc.frequency.exponentialRampToValueAtTime(165, tFire + 0.14);
+    fireOsc.frequency.exponentialRampToValueAtTime(66, tFire + 0.44);
+    fireFilter.type = 'lowpass';
+    fireFilter.frequency.setValueAtTime(950, tFire);
+    fireGain.gain.setValueAtTime(0.01, tFire);
+    fireGain.gain.linearRampToValueAtTime(0.28, tFire + 0.08);
+    fireGain.gain.exponentialRampToValueAtTime(0.001, tFire + 0.46);
+    fireOsc.connect(fireFilter);
+    fireFilter.connect(fireGain);
+    fireGain.connect(this.masterGain);
+    fireOsc.start(tFire);
+    fireOsc.stop(tFire + 0.48);
+  }
+
+  public playIgnitionFail(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.backgrounded) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.setValueAtTime(160, now + 0.06);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  public playEngineStall(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.backgrounded) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(76, now);
+    osc.frequency.exponentialRampToValueAtTime(26, now + 0.28);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(340, now);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.32);
   }
 
   public getAudioStreamTrack(): MediaStreamTrack | null {

@@ -25,6 +25,7 @@ import {
   Gauge,
   GitFork,
   Images,
+  KeyRound,
   Lock,
   Maximize2,
   Minimize2,
@@ -160,6 +161,7 @@ interface GameHudProps {
   onUpdateTouchLayout: (next: TouchLayoutMap) => void;
   onTouchInput: (inputs: Partial<ControlInputs>) => void;
   onToggleParkBrake: () => void;
+  onTurnIgnition: () => void;
   onStartReplay: (source: ReplayClipSource) => void;
   onStopReplay: () => void;
   onToggleReplayPause: () => void;
@@ -297,6 +299,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onUpdateTouchLayout,
   onTouchInput,
   onToggleParkBrake,
+  onTurnIgnition,
   onStartReplay,
   onStopReplay,
   onToggleReplayPause,
@@ -1663,6 +1666,66 @@ export const GameHud: React.FC<GameHudProps> = ({
                 {telemetry.lastEventText}
               </div>
             )}
+
+            {/* In-Game Ignition Key (KUNCI): Hidden when engine is running, reappears immediately when engine stalls or is off */}
+            {isPlaying &&
+              !isTributeCinematic &&
+              activeSpec.hasClutch &&
+              !telemetry.engineRunning && (
+                <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border-2 border-red-400/75 bg-[#0c0d16]/95 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-[0_6px_22px_rgba(0,0,0,0.75)]">
+                  <div className="flex flex-col text-left leading-tight">
+                    <span className="font-display text-[10px] sm:text-[11px] font-black tracking-wide text-red-300">
+                      {telemetry.engineStalled ? 'ENJIN MATI!' : 'ENJIN BELUM HIDUP'}
+                    </span>
+                    <span className="text-[9px] sm:text-[10px] font-medium text-slate-300">
+                      Tahan KLAC + tekan KUNCI
+                    </span>
+                  </div>
+
+                  {!showTouchControls && (
+                    <button
+                      type="button"
+                      onContextMenu={(e) => e.preventDefault()}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        pedalPointerRef.current.clutch = e.pointerId;
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
+                        setActiveClutch(true);
+                        onTouchInput({ clutch: true });
+                      }}
+                      onPointerUp={(e) => releasePedal('clutch', e)}
+                      onPointerCancel={(e) => releasePedal('clutch', e)}
+                      onLostPointerCapture={(e) => releasePedal('clutch', e)}
+                      className={`touch-none select-none rounded-lg border-2 px-2.5 py-1.5 font-display text-[11px] font-black transition-colors cursor-pointer ${
+                        activeClutch || telemetry.clutchPressed
+                          ? 'border-cyan-200 bg-cyan-500 text-slate-950 ring-2 ring-cyan-300'
+                          : 'border-cyan-400/70 bg-[#071822] text-cyan-200'
+                      }`}
+                    >
+                      TAHAN KLAC (Q)
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={onTurnIgnition}
+                    className={`flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-display text-xs font-black tracking-wide transition-all cursor-pointer ${
+                      activeClutch || telemetry.clutchPressed
+                        ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.75)] animate-pulse'
+                        : 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
+                    }`}
+                  >
+                    <KeyRound className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    <span>KUNCI (E)</span>
+                  </button>
+                </div>
+              )}
           </div>
 
           {/* Top-Right: Car Spec (Idle) or Speedometer (Driving) */}
@@ -1716,13 +1779,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </button>
                 </div>
                 <div className="mt-1 text-[11px] text-slate-400">
-                  WASD / Anak Panah Pandu · Space Drift{activeSpec.hasClutch ? ' · Q Klac' : ''} · P Park · C Kamera
+                  WASD / Anak Panah Pandu · Space Drift{activeSpec.hasClutch ? ' · Q Klac · E Kunci' : ''} · P Park · C Kamera
                 </div>
               </div>
             </div>
           ) : (
             <div className="pointer-events-auto flex flex-col items-end gap-1 sm:gap-1.5 shrink-0">
-              <div className="rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+              <div
+                className={`rounded-xl border-2 bg-[#080d18]/92 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)] ${
+                  telemetry.hasClutch && !telemetry.engineRunning
+                    ? 'border-red-500/70'
+                    : telemetry.lowRpmWarning
+                      ? 'border-amber-400/80 animate-pulse'
+                      : 'border-sky-400/30'
+                }`}
+              >
                 <div className="flex items-baseline justify-end gap-1.5 sm:gap-2">
                   <span className="font-mono-tabular text-xl sm:text-3xl font-bold leading-none text-slate-100">
                     {telemetry.speedKmh}
@@ -1742,10 +1813,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </span>
                   )}
                   <span
-                    className={`ml-0.5 sm:ml-1 inline-flex h-5 w-5 sm:h-7 sm:w-7 items-center justify-center rounded-md border font-display text-[11px] sm:text-sm font-bold ${
-                      telemetry.isParked
-                        ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
-                        : 'border-white/15 bg-slate-900 text-amber-400'
+                    className={`ml-0.5 sm:ml-1 inline-flex h-5 min-w-5 sm:h-7 sm:min-w-7 px-1 items-center justify-center rounded-md border font-display text-[10px] sm:text-xs font-bold ${
+                      telemetry.hasClutch && !telemetry.engineRunning && !telemetry.isParked
+                        ? 'border-red-500/80 bg-red-600/25 text-red-300'
+                        : telemetry.isParked
+                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
+                          : 'border-white/15 bg-slate-900 text-amber-400'
                     }`}
                   >
                     {telemetry.gear}
@@ -1753,7 +1826,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
                 <div className="mt-1 sm:mt-1.5 flex items-center justify-end gap-0.5">
                   {Array.from({ length: rpmSegments }).map((_, idx) => {
-                    const lit = idx < activeSegments;
+                    const lit = telemetry.engineRunning && idx < activeSegments;
                     const isRedline = idx >= rpmSegments - 3;
                     return (
                       <span
@@ -1769,6 +1842,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                     );
                   })}
                 </div>
+                {telemetry.hasClutch && !telemetry.engineRunning && (
+                  <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-red-300">
+                    ENJIN MATI · TEKAN KLAC + KUNCI
+                  </div>
+                )}
+                {telemetry.hasClutch && telemetry.engineRunning && telemetry.lowRpmWarning && (
+                  <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-amber-300 animate-pulse">
+                    RPM RENDAH · TEKAN KLAC!
+                  </div>
+                )}
               </div>
 
               {canShowParkButton && (
@@ -2295,6 +2378,65 @@ export const GameHud: React.FC<GameHudProps> = ({
               )
             )}
 
+            {/* Manual Clutch Ignition Bar (Pre-Game: Key is present before engine starts, disappears once running) */}
+            {activeSpec.hasClutch && (
+              telemetry.engineRunning ? (
+                <div className="flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-3 py-1 font-display text-[11px] font-bold text-emerald-200">
+                  <Check className="h-3.5 w-3.5 text-emerald-300" />
+                  <span>Enjin Hidup · Sedia Memandu (Q Klac)</span>
+                </div>
+              ) : (
+                <div className="flex w-full flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-amber-400/45 bg-amber-950/35 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      pedalPointerRef.current.clutch = e.pointerId;
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
+                      setActiveClutch(true);
+                      onTouchInput({ clutch: true });
+                    }}
+                    onPointerUp={(e) => releasePedal('clutch', e)}
+                    onPointerCancel={(e) => releasePedal('clutch', e)}
+                    onLostPointerCapture={(e) => releasePedal('clutch', e)}
+                    className={`touch-none select-none flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-display text-xs font-black tracking-wide transition-colors cursor-pointer ${
+                      activeClutch || telemetry.clutchPressed
+                        ? 'border-cyan-200 bg-cyan-500 text-slate-950 ring-2 ring-cyan-300/70'
+                        : 'border-cyan-400/70 bg-[#071822]/95 text-cyan-200 hover:bg-cyan-900/40'
+                    }`}
+                  >
+                    <span>TAHAN KLAC (Q)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={onTurnIgnition}
+                    className={`flex items-center gap-1.5 rounded-lg border-2 px-3.5 py-1.5 font-display text-xs font-black tracking-wide transition-all cursor-pointer ${
+                      activeClutch || telemetry.clutchPressed
+                        ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.6)] animate-pulse'
+                        : 'border-amber-400/75 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
+                    }`}
+                  >
+                    <KeyRound className="h-4 w-4" />
+                    <span>KUNCI (E) · HIDUPKAN ENJIN</span>
+                  </button>
+
+                  {!isShortLandscape && (
+                    <span className="text-[10px] font-medium text-amber-200/90">
+                      Tahan Klac dahulu, kemudian tekan Kunci
+                    </span>
+                  )}
+                </div>
+              )
+            )}
+
             <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
               <button
                 type="button"
@@ -2555,7 +2697,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-between rounded-xl border-2 py-2 px-2.5 font-display text-xs font-bold h-18 w-16 shadow-lg cursor-pointer transition-colors ${
                 activeClutch || telemetry.clutchPressed
                   ? 'border-cyan-200 bg-cyan-600/60 text-white ring-2 ring-cyan-300/80'
-                  : 'border-cyan-400/60 bg-[#071822]/92 text-cyan-200'
+                  : !telemetry.engineRunning
+                    ? 'border-cyan-300 bg-[#082433]/95 text-cyan-100 ring-2 ring-cyan-400/75 animate-pulse'
+                    : 'border-cyan-400/60 bg-[#071822]/92 text-cyan-200'
               }`}
             >
               <div className="flex w-full flex-col gap-1 opacity-70">
