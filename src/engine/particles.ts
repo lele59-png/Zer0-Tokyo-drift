@@ -101,6 +101,7 @@ export class DriftEffectsManager {
   private weather: WeatherMode = 'clear';
   private atmosphere: AtmosphereMode = 'night';
   private smokeEnabled = true;
+  private smokeIntensityScale = 1.0;
 
   private readonly dummy = new THREE.Object3D();
   private readonly hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -579,12 +580,13 @@ export class DriftEffectsManager {
   }
 
   public spawnSmokePuff(params: SmokePuffParams): void {
-    if (!this.smokeEnabled) return;
+    if (!this.smokeEnabled || this.smokeIntensityScale <= 0.01) return;
     const idx = this.smokeCursor;
     const p = this.smokeParticles[idx];
     this.smokeCursor = (this.smokeCursor + 1) % this.smokeCount;
 
     const clampedInt = THREE.MathUtils.clamp(params.intensity, 0.08, 1.0);
+    const scaleFactor = 0.5 + this.smokeIntensityScale * 0.5;
     const isRain = this.weather === 'rain';
     const isSnow = this.weather === 'snow';
     const isFog = this.weather === 'fog';
@@ -593,8 +595,8 @@ export class DriftEffectsManager {
     p.active = true;
     p.life = 0;
     p.maxLife = isSpray
-      ? 0.55 + Math.random() * 0.38
-      : 0.92 + clampedInt * 0.58 + Math.random() * 0.32;
+      ? (0.55 + Math.random() * 0.38) * (0.75 + this.smokeIntensityScale * 0.25)
+      : (0.92 + clampedInt * 0.58 + Math.random() * 0.32) * (0.7 + this.smokeIntensityScale * 0.3);
 
     p.pos.set(
       params.x + (Math.random() - 0.5) * 0.18,
@@ -609,10 +611,11 @@ export class DriftEffectsManager {
 
     p.buoyancy = isRain ? 0.22 : isSnow ? 0.35 : 0.78 + clampedInt * 0.45;
     p.drag = isRain ? 2.6 : 1.95;
-    p.startScale = 0.44 + clampedInt * 0.32 + Math.random() * 0.12;
-    p.endScale = isSpray
+    p.startScale = (0.44 + clampedInt * 0.32 + Math.random() * 0.12) * (0.8 + this.smokeIntensityScale * 0.2);
+    const fullEndScale = isSpray
       ? p.startScale + 1.15 + clampedInt * 0.9
       : p.startScale + 1.65 + clampedInt * 1.75 + Math.random() * 0.55;
+    p.endScale = THREE.MathUtils.lerp(p.startScale + 0.7, fullEndScale, scaleFactor);
     p.roll = Math.random() * Math.PI * 2;
     p.rollVel = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 1.15);
 
@@ -623,11 +626,12 @@ export class DriftEffectsManager {
         : isFog
           ? 0.44
           : 0.58;
-    p.peakAlpha = THREE.MathUtils.clamp(
-      baseAlpha * (0.38 + clampedInt * 0.68) * (0.88 + Math.random() * 0.22),
-      0.14,
-      0.72,
-    );
+    p.peakAlpha =
+      THREE.MathUtils.clamp(
+        baseAlpha * (0.38 + clampedInt * 0.68) * (0.88 + Math.random() * 0.22),
+        0.14,
+        0.72,
+      ) * scaleFactor;
 
     if (isRain) {
       _tmpColor.setHex(0xcbd5e1);
@@ -744,8 +748,18 @@ export class DriftEffectsManager {
   public setSmokeEnabled(enabled: boolean): void {
     if (this.smokeEnabled === enabled) return;
     this.smokeEnabled = enabled;
-    this.smokeMesh.visible = enabled;
-    if (!enabled) {
+    this.smokeMesh.visible = enabled && this.smokeIntensityScale > 0.01;
+    if (!this.smokeMesh.visible) {
+      this.clearSmoke();
+    }
+  }
+
+  public setSmokeIntensity(intensity: number): void {
+    const clamped = THREE.MathUtils.clamp(intensity, 0, 1);
+    this.smokeIntensityScale = clamped;
+    const shouldShow = this.smokeEnabled && clamped > 0.01;
+    this.smokeMesh.visible = shouldShow;
+    if (!shouldShow) {
       this.clearSmoke();
     }
   }

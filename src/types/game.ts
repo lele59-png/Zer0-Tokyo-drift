@@ -292,6 +292,7 @@ export interface GameSettings {
   graphicsQuality: GraphicsQuality;
   fpsLimit: FpsLimit;
   tireSmokeEnabled: boolean;
+  tireSmokeIntensity: number;    // 0.0 .. 1.0
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
@@ -300,6 +301,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   graphicsQuality: 'medium',
   fpsLimit: 60,
   tireSmokeEnabled: true,
+  tireSmokeIntensity: 1.0,
 };
 
 export type ReplayCameraMode = 'auto' | 'trackside' | 'lowWheel' | 'drone' | 'heli';
@@ -1227,6 +1229,10 @@ export interface HudTelemetry {
   playerSkinId: PlayerSkinId;
   hasClutch: boolean;
   clutchPressed: boolean;
+  clutchPressure: number;   // 0..1
+  clutchKickCharge: number; // 0..1
+  throttlePressed: boolean;
+  throttlePressure: number; // 0..1
   engineRunning: boolean;
   engineStalled: boolean;
   lowRpmWarning: boolean;

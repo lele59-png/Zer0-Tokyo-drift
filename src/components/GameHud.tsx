@@ -1682,34 +1682,45 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </span>
                   </div>
 
-                  {!showTouchControls && (
-                    <button
-                      type="button"
-                      onContextMenu={(e) => e.preventDefault()}
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        pedalPointerRef.current.clutch = e.pointerId;
-                        try {
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                        } catch {
-                          // ignore
-                        }
-                        setActiveClutch(true);
-                        onTouchInput({ clutch: true });
-                      }}
-                      onPointerUp={(e) => releasePedal('clutch', e)}
-                      onPointerCancel={(e) => releasePedal('clutch', e)}
-                      onLostPointerCapture={(e) => releasePedal('clutch', e)}
-                      className={`touch-none select-none rounded-lg border-2 px-2.5 py-1.5 font-display text-[11px] font-black transition-colors cursor-pointer ${
-                        activeClutch || telemetry.clutchPressed
-                          ? 'border-cyan-200 bg-cyan-500 text-slate-950 ring-2 ring-cyan-300'
-                          : 'border-cyan-400/70 bg-[#071822] text-cyan-200'
-                      }`}
-                    >
-                      TAHAN KLAC (Q)
-                    </button>
-                  )}
+                  {!showTouchControls && (() => {
+                    const quickClutchPressed = activeClutch || telemetry.clutchPressed;
+                    const quickClutchPct = Math.round(
+                      Math.min(1, Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure)) * 100,
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onContextMenu={(e) => e.preventDefault()}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          pedalPointerRef.current.clutch = e.pointerId;
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {
+                            // ignore
+                          }
+                          setActiveClutch(true);
+                          onTouchInput({ clutch: true });
+                        }}
+                        onPointerUp={(e) => releasePedal('clutch', e)}
+                        onPointerCancel={(e) => releasePedal('clutch', e)}
+                        onLostPointerCapture={(e) => releasePedal('clutch', e)}
+                        className={`relative overflow-hidden touch-none select-none rounded-lg border-2 px-2.5 py-1.5 font-display text-[11px] font-black transition-all duration-100 ease-out cursor-pointer ${
+                          quickClutchPressed
+                            ? 'translate-y-[2px] scale-95 border-cyan-200 bg-cyan-600/80 text-white ring-2 ring-cyan-300 shadow-[0_0_14px_rgba(34,211,238,0.65)]'
+                            : 'border-cyan-400/70 bg-[#071822] text-cyan-200'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{ width: `${quickClutchPct}%` }}
+                          className="pointer-events-none absolute inset-y-0 left-0 bg-cyan-400/35 transition-[width] duration-100 ease-out"
+                        />
+                        <span className="relative z-10">TAHAN KLAC (Q)</span>
+                      </button>
+                    );
+                  })()}
 
                   <button
                     type="button"
@@ -1852,6 +1863,42 @@ export const GameHud: React.FC<GameHudProps> = ({
                     RPM RENDAH · TEKAN KLAC!
                   </div>
                 )}
+                {(() => {
+                  const hudGasPct = Math.round(
+                    Math.min(1, Math.max(activeGas ? 1 : 0, telemetry.throttlePressure)) * 100,
+                  );
+                  const hudClutchPct = Math.round(
+                    Math.min(1, Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure)) * 100,
+                  );
+                  return (
+                    <div className="mt-1.5 flex items-center justify-end gap-2 border-t border-white/10 pt-1">
+                      {telemetry.hasClutch && (
+                        <div className="flex items-center gap-1">
+                          <span className="font-display text-[8px] font-bold tracking-wider text-cyan-300/90">
+                            KLAC
+                          </span>
+                          <div className="h-1.5 w-8 overflow-hidden rounded-full bg-slate-800">
+                            <div
+                              style={{ width: `${hudClutchPct}%` }}
+                              className="h-full rounded-full bg-cyan-400 transition-[width] duration-75 ease-out"
+                            />
+                          </div>
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1">
+                        <span className="font-display text-[8px] font-bold tracking-wider text-emerald-300/90">
+                          GAS
+                        </span>
+                        <div className="h-1.5 w-10 overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            style={{ width: `${hudGasPct}%` }}
+                            className="h-full rounded-full bg-emerald-400 transition-[width] duration-75 ease-out"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {canShowParkButton && (
@@ -2387,32 +2434,45 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
               ) : (
                 <div className="flex w-full flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-amber-400/45 bg-amber-950/35 px-2.5 py-1.5">
-                  <button
-                    type="button"
-                    onContextMenu={(e) => e.preventDefault()}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      pedalPointerRef.current.clutch = e.pointerId;
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                      } catch {
-                        // ignore
-                      }
-                      setActiveClutch(true);
-                      onTouchInput({ clutch: true });
-                    }}
-                    onPointerUp={(e) => releasePedal('clutch', e)}
-                    onPointerCancel={(e) => releasePedal('clutch', e)}
-                    onLostPointerCapture={(e) => releasePedal('clutch', e)}
-                    className={`touch-none select-none flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-display text-xs font-black tracking-wide transition-colors cursor-pointer ${
-                      activeClutch || telemetry.clutchPressed
-                        ? 'border-cyan-200 bg-cyan-500 text-slate-950 ring-2 ring-cyan-300/70'
-                        : 'border-cyan-400/70 bg-[#071822]/95 text-cyan-200 hover:bg-cyan-900/40'
-                    }`}
-                  >
-                    <span>TAHAN KLAC (Q)</span>
-                  </button>
+                  {(() => {
+                    const preClutchPressed = activeClutch || telemetry.clutchPressed;
+                    const preClutchPct = Math.round(
+                      Math.min(1, Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure)) * 100,
+                    );
+                    return (
+                      <button
+                        type="button"
+                        onContextMenu={(e) => e.preventDefault()}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          pedalPointerRef.current.clutch = e.pointerId;
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {
+                            // ignore
+                          }
+                          setActiveClutch(true);
+                          onTouchInput({ clutch: true });
+                        }}
+                        onPointerUp={(e) => releasePedal('clutch', e)}
+                        onPointerCancel={(e) => releasePedal('clutch', e)}
+                        onLostPointerCapture={(e) => releasePedal('clutch', e)}
+                        className={`relative overflow-hidden touch-none select-none flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-display text-xs font-black tracking-wide transition-all duration-100 ease-out cursor-pointer ${
+                          preClutchPressed
+                            ? 'translate-y-[2px] scale-95 border-cyan-200 bg-cyan-600/80 text-white ring-2 ring-cyan-300/70 shadow-[0_0_14px_rgba(34,211,238,0.6)]'
+                            : 'border-cyan-400/70 bg-[#071822]/95 text-cyan-200 hover:bg-cyan-900/40'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{ width: `${preClutchPct}%` }}
+                          className="pointer-events-none absolute inset-y-0 left-0 bg-cyan-400/35 transition-[width] duration-100 ease-out"
+                        />
+                        <span className="relative z-10">TAHAN KLAC (Q)</span>
+                      </button>
+                    );
+                  })()}
 
                   <button
                     type="button"
@@ -2631,87 +2691,219 @@ export const GameHud: React.FC<GameHudProps> = ({
             />
           </div>
 
-          {/* Gas Pedal */}
-          <button
-            type="button"
-            onContextMenu={(e) => e.preventDefault()}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              pedalPointerRef.current.throttle = e.pointerId;
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                // ignore capture failure
-              }
-              setActiveGas(true);
-              onTouchInput({ throttle: true });
-            }}
-            onPointerUp={(e) => releasePedal('throttle', e)}
-            onPointerCancel={(e) => releasePedal('throttle', e)}
-            onLostPointerCapture={(e) => releasePedal('throttle', e)}
-            style={{
-              left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.throttle.x}%, calc(100% - var(--safe-right) - 34px))`,
-              top: `clamp(calc(var(--safe-top) + 52px), ${effectiveTouchLayout.throttle.y}%, calc(100% - var(--safe-bottom) - 48px))`,
-              transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.throttle.scale * compactTouchScale})`,
-            }}
-            className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-24 w-16 shadow-lg cursor-pointer transition-colors ${
-              activeGas
-                ? 'border-emerald-300 bg-emerald-600/55 text-white ring-2 ring-emerald-400/70'
-                : 'border-emerald-400/55 bg-[#091912]/92 text-emerald-200'
-            }`}
-          >
-            <div className="flex w-full flex-col gap-1 opacity-65">
-              <span className="h-0.5 w-full rounded bg-emerald-300" />
-              <span className="h-0.5 w-full rounded bg-emerald-300" />
-              <span className="h-0.5 w-full rounded bg-emerald-300" />
-            </div>
-            <span className="tracking-wider">GAS</span>
-          </button>
+          {/* Gas / Accelerator Pedal with Real-Time Pressure Animation */}
+          {(() => {
+            const gasPressed = activeGas || telemetry.throttlePressed;
+            const gasPressure = Math.min(
+              1,
+              Math.max(activeGas ? 1 : 0, telemetry.throttlePressure),
+            );
+            const gasFillPct = Math.round(gasPressure * 100);
+            const litGasBars = Math.round((gasFillPct / 100) * 4);
+            const engineBlocked = activeSpec.hasClutch && !telemetry.engineRunning;
 
-          {/* Clutch Pedal (shown for cars with Manual Clutch) */}
-          {activeSpec.hasClutch && (
-            <button
-              type="button"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                pedalPointerRef.current.clutch = e.pointerId;
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // ignore capture failure
-                }
-                setActiveClutch(true);
-                onTouchInput({ clutch: true });
-              }}
-              onPointerUp={(e) => releasePedal('clutch', e)}
-              onPointerCancel={(e) => releasePedal('clutch', e)}
-              onLostPointerCapture={(e) => releasePedal('clutch', e)}
-              style={{
-                left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.clutch.x}%, calc(100% - var(--safe-right) - 34px))`,
-                top: `clamp(calc(var(--safe-top) + 46px), ${effectiveTouchLayout.clutch.y}%, calc(100% - var(--safe-bottom) - 42px))`,
-                transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.clutch.scale * compactTouchScale})`,
-              }}
-              className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-between rounded-xl border-2 py-2 px-2.5 font-display text-xs font-bold h-18 w-16 shadow-lg cursor-pointer transition-colors ${
-                activeClutch || telemetry.clutchPressed
-                  ? 'border-cyan-200 bg-cyan-600/60 text-white ring-2 ring-cyan-300/80'
-                  : !telemetry.engineRunning
-                    ? 'border-cyan-300 bg-[#082433]/95 text-cyan-100 ring-2 ring-cyan-400/75 animate-pulse'
-                    : 'border-cyan-400/60 bg-[#071822]/92 text-cyan-200'
-              }`}
-            >
-              <div className="flex w-full flex-col gap-1 opacity-70">
-                <span className="h-0.5 w-full rounded bg-cyan-300" />
-                <span className="h-0.5 w-full rounded bg-cyan-300" />
-              </div>
-              <div className="flex flex-col items-center leading-tight">
-                <span className="tracking-wider">KLAC</span>
-                <span className="text-[8px] font-semibold opacity-80">KICK (Q)</span>
-              </div>
-            </button>
-          )}
+            return (
+              <button
+                type="button"
+                aria-label="Pedal Pemecut (Gas)"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  pedalPointerRef.current.throttle = e.pointerId;
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore capture failure
+                  }
+                  setActiveGas(true);
+                  onTouchInput({ throttle: true });
+                }}
+                onPointerUp={(e) => releasePedal('throttle', e)}
+                onPointerCancel={(e) => releasePedal('throttle', e)}
+                onLostPointerCapture={(e) => releasePedal('throttle', e)}
+                style={{
+                  left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.throttle.x}%, calc(100% - var(--safe-right) - 34px))`,
+                  top: `clamp(calc(var(--safe-top) + 52px), ${effectiveTouchLayout.throttle.y}%, calc(100% - var(--safe-bottom) - 48px))`,
+                  transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.throttle.scale * compactTouchScale})`,
+                }}
+                className="pointer-events-auto fixed touch-none select-none h-24 w-16 bg-transparent p-0 cursor-pointer"
+              >
+                <div
+                  className={`relative flex h-full w-full flex-col items-center justify-between overflow-hidden rounded-xl border-2 py-2 px-2.5 font-display text-xs font-bold transition-all duration-100 ease-out ${
+                    gasPressed
+                      ? engineBlocked
+                        ? 'translate-y-[3px] scale-[0.93] border-amber-300 bg-[#221608]/95 text-amber-100 ring-2 ring-amber-400/70 shadow-[0_0_16px_rgba(245,158,11,0.5)]'
+                        : 'translate-y-[3px] scale-[0.93] border-emerald-200 bg-emerald-950/90 text-white ring-2 ring-emerald-400/80 shadow-[0_0_22px_rgba(16,185,129,0.65)]'
+                      : 'border-emerald-400/55 bg-[#091912]/92 text-emerald-200 shadow-lg'
+                  }`}
+                >
+                  {/* Rising real-time pedal pressure fill */}
+                  <div
+                    aria-hidden="true"
+                    style={{ height: `${gasFillPct}%` }}
+                    className={`pointer-events-none absolute inset-x-0 bottom-0 transition-[height,opacity] duration-100 ease-out ${
+                      engineBlocked
+                        ? 'bg-gradient-to-t from-amber-500/70 via-amber-400/35 to-amber-300/15'
+                        : 'bg-gradient-to-t from-emerald-500/80 via-emerald-400/45 to-emerald-300/15'
+                    } ${gasFillPct > 4 ? 'border-t-2 border-emerald-200/90' : ''}`}
+                  />
+
+                  {/* Segmented travel / pressure grip bars */}
+                  <div className="relative z-10 flex w-full flex-col-reverse gap-1">
+                    {[0, 1, 2, 3].map((barIdx) => {
+                      const activeBar = barIdx < litGasBars;
+                      const isPeakBar = barIdx === 3 && telemetry.rpmRatio > 0.78;
+                      return (
+                        <span
+                          key={barIdx}
+                          className={`h-1 w-full rounded-full transition-all duration-100 ${
+                            activeBar
+                              ? engineBlocked
+                                ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.85)]'
+                                : isPeakBar
+                                  ? 'bg-lime-200 shadow-[0_0_8px_rgba(190,242,100,0.95)]'
+                                  : 'bg-emerald-200 shadow-[0_0_7px_rgba(110,231,183,0.9)]'
+                              : 'bg-emerald-300/35'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Pedal label + live pressure percentage */}
+                  <div className="relative z-10 flex flex-col items-center leading-tight">
+                    <span className="tracking-wider">GAS</span>
+                    <span
+                      className={`font-mono-tabular text-[9px] font-bold transition-colors ${
+                        gasPressed
+                          ? engineBlocked
+                            ? 'text-amber-200'
+                            : 'text-emerald-100'
+                          : 'text-emerald-300/75'
+                      }`}
+                    >
+                      {gasPressed && engineBlocked ? 'MATI' : `${gasFillPct}%`}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })()}
+
+          {/* Clutch Pedal (shown for cars with Manual Clutch) with Real-Time Pressure Animation */}
+          {activeSpec.hasClutch && (() => {
+            const clutchPressed = activeClutch || telemetry.clutchPressed;
+            const clutchPressure = Math.min(
+              1,
+              Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure),
+            );
+            const clutchFillPct = Math.round(clutchPressure * 100);
+            const kickChargePct = Math.round(
+              Math.min(1, Math.max(0, telemetry.clutchKickCharge)) * 100,
+            );
+            const isKickCharged = clutchPressed && kickChargePct >= 25;
+            const litClutchBars = Math.round((clutchFillPct / 100) * 3);
+
+            return (
+              <button
+                type="button"
+                aria-label="Pedal Klac"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  pedalPointerRef.current.clutch = e.pointerId;
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore capture failure
+                  }
+                  setActiveClutch(true);
+                  onTouchInput({ clutch: true });
+                }}
+                onPointerUp={(e) => releasePedal('clutch', e)}
+                onPointerCancel={(e) => releasePedal('clutch', e)}
+                onLostPointerCapture={(e) => releasePedal('clutch', e)}
+                style={{
+                  left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.clutch.x}%, calc(100% - var(--safe-right) - 34px))`,
+                  top: `clamp(calc(var(--safe-top) + 46px), ${effectiveTouchLayout.clutch.y}%, calc(100% - var(--safe-bottom) - 42px))`,
+                  transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.clutch.scale * compactTouchScale})`,
+                }}
+                className="pointer-events-auto fixed touch-none select-none h-18 w-16 bg-transparent p-0 cursor-pointer"
+              >
+                <div
+                  className={`relative flex h-full w-full flex-col items-center justify-between overflow-hidden rounded-xl border-2 py-1.5 px-2 font-display text-xs font-bold transition-all duration-100 ease-out ${
+                    clutchPressed
+                      ? isKickCharged
+                        ? 'translate-y-[3px] scale-[0.93] border-amber-200 bg-cyan-950/95 text-white ring-2 ring-amber-300/85 shadow-[0_0_22px_rgba(34,211,238,0.8)]'
+                        : 'translate-y-[3px] scale-[0.93] border-cyan-200 bg-cyan-950/90 text-white ring-2 ring-cyan-300/85 shadow-[0_0_18px_rgba(34,211,238,0.65)]'
+                      : !telemetry.engineRunning
+                        ? 'border-cyan-300 bg-[#082433]/95 text-cyan-100 ring-2 ring-cyan-400/75 animate-pulse shadow-lg'
+                        : 'border-cyan-400/60 bg-[#071822]/92 text-cyan-200 shadow-lg'
+                  }`}
+                >
+                  {/* Rising real-time hydraulic clutch pressure fill */}
+                  <div
+                    aria-hidden="true"
+                    style={{ height: `${clutchFillPct}%` }}
+                    className={`pointer-events-none absolute inset-x-0 bottom-0 transition-[height,opacity] duration-100 ease-out ${
+                      isKickCharged
+                        ? 'bg-gradient-to-t from-cyan-500/85 via-sky-400/50 to-amber-300/30 border-t-2 border-amber-200/90'
+                        : `bg-gradient-to-t from-cyan-500/80 via-cyan-400/45 to-cyan-300/15 ${
+                            clutchFillPct > 4 ? 'border-t-2 border-cyan-200/90' : ''
+                          }`
+                    }`}
+                  />
+
+                  {/* Segmented clutch travel bars */}
+                  <div className="relative z-10 flex w-full flex-col-reverse gap-1">
+                    {[0, 1, 2].map((barIdx) => (
+                      <span
+                        key={barIdx}
+                        className={`h-0.5 w-full rounded-full transition-all duration-100 ${
+                          barIdx < litClutchBars
+                            ? isKickCharged
+                              ? 'bg-amber-200 shadow-[0_0_7px_rgba(253,224,71,0.9)]'
+                              : 'bg-cyan-200 shadow-[0_0_7px_rgba(165,243,252,0.9)]'
+                            : 'bg-cyan-300/40'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Clutch label + real-time bite/kick pressure status */}
+                  <div className="relative z-10 flex flex-col items-center leading-tight">
+                    <span className="tracking-wider">KLAC</span>
+                    <span
+                      className={`font-mono-tabular text-[8px] font-bold transition-colors ${
+                        isKickCharged
+                          ? 'text-amber-200'
+                          : clutchPressed
+                            ? 'text-cyan-100'
+                            : 'text-cyan-300/80'
+                      }`}
+                    >
+                      {isKickCharged
+                        ? `KICK ${kickChargePct}%`
+                        : clutchPressed
+                          ? `${clutchFillPct}%`
+                          : 'KICK (Q)'}
+                    </span>
+                  </div>
+
+                  {/* Subtle bottom clutch-kick charge strip */}
+                  {kickChargePct > 0 && (
+                    <div
+                      aria-hidden="true"
+                      style={{ width: `${kickChargePct}%` }}
+                      className="pointer-events-none absolute bottom-0 left-0 h-1 bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.9)] transition-[width] duration-75"
+                    />
+                  )}
+                </div>
+              </button>
+            );
+          })()}
 
           {/* Brake Pedal */}
           <button
@@ -3419,6 +3611,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       graphicsQuality: 'medium',
                       fpsLimit: 60,
                       tireSmokeEnabled: true,
+                      tireSmokeIntensity: 1.0,
                     });
                     onUpdateTouchLayout(structuredClone(TOUCH_LAYOUT_PRESETS.classic));
                   }}
@@ -3640,27 +3833,80 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between rounded-lg border border-white/10 bg-slate-900/75 px-2.5 py-2">
-                      <div className="flex items-center gap-2">
-                        <Wind className="h-3.5 w-3.5 text-sky-300" />
-                        <span className="font-semibold text-slate-200">Asap Tayar Drift</span>
+                    <div className="flex flex-col gap-2 rounded-lg border border-white/10 bg-slate-900/75 px-2.5 py-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Wind className="h-3.5 w-3.5 text-sky-300" />
+                          <span className="font-semibold text-slate-200">Asap Tayar Drift</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextEnabled = !settings.tireSmokeEnabled;
+                            onUpdateSettings({
+                              ...settings,
+                              tireSmokeEnabled: nextEnabled,
+                              tireSmokeIntensity:
+                                nextEnabled && settings.tireSmokeIntensity <= 0
+                                  ? 1.0
+                                  : settings.tireSmokeIntensity,
+                            });
+                          }}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                            settings.tireSmokeEnabled && settings.tireSmokeIntensity > 0
+                              ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
+                              : 'border border-white/15 bg-slate-900 text-slate-400'
+                          }`}
+                        >
+                          {settings.tireSmokeEnabled && settings.tireSmokeIntensity > 0
+                            ? 'ON · Aktif'
+                            : 'OFF · Mati'}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateSettings({
-                            ...settings,
-                            tireSmokeEnabled: !settings.tireSmokeEnabled,
-                          })
-                        }
-                        className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
-                          settings.tireSmokeEnabled
-                            ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
-                            : 'border border-white/15 bg-slate-900 text-slate-400'
-                        }`}
-                      >
-                        {settings.tireSmokeEnabled ? 'ON · Aktif' : 'OFF · Mati'}
-                      </button>
+
+                      {(() => {
+                        const effectiveIntensity = settings.tireSmokeEnabled
+                          ? settings.tireSmokeIntensity
+                          : 0;
+                        const pct = Math.round(effectiveIntensity * 100);
+                        const tierLabel =
+                          pct <= 0
+                            ? 'Mati'
+                            : pct <= 35
+                              ? 'Ringan (Jimat GPU)'
+                              : pct <= 70
+                                ? 'Seimbang'
+                                : 'Penuh';
+                        return (
+                          <label className="flex flex-col gap-1">
+                            <div className="flex justify-between text-[11px] text-slate-400">
+                              <span>Keamatan Zarah Asap</span>
+                              <span className="font-mono-tabular text-slate-100">
+                                {pct}% · {tierLabel}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              value={effectiveIntensity}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                onUpdateSettings({
+                                  ...settings,
+                                  tireSmokeEnabled: val > 0,
+                                  tireSmokeIntensity: val,
+                                });
+                              }}
+                              className="h-1.5 w-full cursor-pointer accent-sky-400"
+                            />
+                            <span className="text-[10px] text-slate-400">
+                              Laraskan ketumpatan asap mengikut keupayaan peranti anda.
+                            </span>
+                          </label>
+                        );
+                      })()}
                     </div>
 
                     <div className="border-t border-white/10 pt-2.5 flex flex-col gap-2">
@@ -5521,14 +5767,19 @@ export const GameHud: React.FC<GameHudProps> = ({
 
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const nextEnabled = !settings.tireSmokeEnabled;
                     onUpdateSettings({
                       ...settings,
-                      tireSmokeEnabled: !settings.tireSmokeEnabled,
-                    })
-                  }
+                      tireSmokeEnabled: nextEnabled,
+                      tireSmokeIntensity:
+                        nextEnabled && settings.tireSmokeIntensity <= 0
+                          ? 1.0
+                          : settings.tireSmokeIntensity,
+                    });
+                  }}
                   className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                    settings.tireSmokeEnabled
+                    settings.tireSmokeEnabled && settings.tireSmokeIntensity > 0
                       ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                       : 'border-white/10 bg-slate-900 text-slate-400 hover:bg-slate-800'
                   }`}
@@ -5536,7 +5787,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                   title="Hidup / Matikan Asap Tayar Drift"
                 >
                   <Wind className="h-3.5 w-3.5" />
-                  <span>{settings.tireSmokeEnabled ? 'Asap ON' : 'Asap OFF'}</span>
+                  <span>
+                    {settings.tireSmokeEnabled && settings.tireSmokeIntensity > 0
+                      ? settings.tireSmokeIntensity < 0.99
+                        ? `Asap ${Math.round(settings.tireSmokeIntensity * 100)}%`
+                        : 'Asap ON'
+                      : 'Asap OFF'}
+                  </span>
                 </button>
 
                 <button

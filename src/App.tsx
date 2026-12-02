@@ -163,6 +163,10 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   playerSkinId: 'takumi_hoodie',
   hasClutch: false,
   clutchPressed: false,
+  clutchPressure: 0,
+  clutchKickCharge: 0,
+  throttlePressed: false,
+  throttlePressure: 0,
   engineRunning: true,
   engineStalled: false,
   lowRpmWarning: false,
@@ -199,6 +203,10 @@ function loadSavedSettings(): GameSettings {
         typeof parsed.tireSmokeEnabled === 'boolean'
           ? parsed.tireSmokeEnabled
           : DEFAULT_GAME_SETTINGS.tireSmokeEnabled,
+      tireSmokeIntensity:
+        typeof parsed.tireSmokeIntensity === 'number' && !Number.isNaN(parsed.tireSmokeIntensity)
+          ? Math.min(1, Math.max(0, parsed.tireSmokeIntensity))
+          : DEFAULT_GAME_SETTINGS.tireSmokeIntensity,
     };
   } catch {
     return { ...DEFAULT_GAME_SETTINGS };

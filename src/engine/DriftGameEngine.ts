@@ -332,6 +332,9 @@ export class DriftGameEngine {
   private gearShiftBoostTimer = 0;
   private shiftBogTimer = 0;
   private lastShiftGearNum = 1;
+  private throttlePressed = false;
+  private throttlePressure = 0;
+  private clutchPressure = 0;
 
   // Replay recording & playback state
   private readonly replayRecorder = new ReplayRecorder();
@@ -700,8 +703,10 @@ export class DriftGameEngine {
 
   public updateSettings(next: GameSettings): void {
     const prevQuality = this.settings.graphicsQuality;
-    this.settings = { ...next };
-    this.effects.setSmokeEnabled(next.tireSmokeEnabled);
+    const smokeIntensity = THREE.MathUtils.clamp(next.tireSmokeIntensity ?? 1.0, 0, 1);
+    this.settings = { ...next, tireSmokeIntensity: smokeIntensity };
+    this.effects.setSmokeEnabled(next.tireSmokeEnabled && smokeIntensity > 0.01);
+    this.effects.setSmokeIntensity(smokeIntensity);
     if (prevQuality !== next.graphicsQuality) {
       this.applyGraphicsQuality(next.graphicsQuality);
       this.weatherEffects.setWeather(
@@ -2514,6 +2519,21 @@ export class DriftGameEngine {
       this.carSpec.hasClutch && inputs.clutch && !this.isParked && !isCountingDown,
     );
     this.clutchPressed = clutchHeld;
+    this.throttlePressed = inputs.throttle;
+    this.throttlePressure = THREE.MathUtils.damp(
+      this.throttlePressure,
+      inputs.throttle ? 1 : 0,
+      inputs.throttle ? 18 : 12,
+      dt,
+    );
+    const clutchTarget =
+      clutchHeld || (!this.isPlaying && this.isClutchHeldNow()) ? 1 : 0;
+    this.clutchPressure = THREE.MathUtils.damp(
+      this.clutchPressure,
+      clutchTarget,
+      clutchTarget > 0 ? 18 : 13,
+      dt,
+    );
 
     const currentGearBandNum = Math.min(
       6,
@@ -3380,16 +3400,21 @@ export class DriftGameEngine {
       );
     }
 
-    // 2. Particle-Based Drift Smoke / Wet Spray (time-based cadence per rear tire, toggleable)
-    const activePlumeIntensity = this.settings.tireSmokeEnabled
-      ? isSmokeDrifting
-        ? smokeIntensity
-        : sprayIntensity
+    // 2. Particle-Based Drift Smoke / Wet Spray (time-based cadence per rear tire, toggleable & scalable)
+    const smokeSettingScale = this.settings.tireSmokeEnabled
+      ? THREE.MathUtils.clamp(this.settings.tireSmokeIntensity ?? 1.0, 0, 1)
       : 0;
+    const activePlumeIntensity =
+      smokeSettingScale > 0.01
+        ? isSmokeDrifting
+          ? smokeIntensity
+          : sprayIntensity
+        : 0;
     if (activePlumeIntensity > 0.05) {
       const emitRateHz =
         (isSmokeDrifting ? 16 + activePlumeIntensity * 34 : 8 + activePlumeIntensity * 14) *
-        qualityScale;
+        qualityScale *
+        smokeSettingScale;
       this.smokeEmitAccum += dt * emitRateHz;
 
       if (this.smokeEmitAccum >= 1) {
@@ -3941,14 +3966,17 @@ export class DriftGameEngine {
         );
       }
 
-      if (slipIntensity > 0.12) {
+      const replaySmokeSetting = this.settings.tireSmokeEnabled
+        ? THREE.MathUtils.clamp(this.settings.tireSmokeIntensity ?? 1.0, 0, 1)
+        : 0;
+      if (slipIntensity > 0.12 && replaySmokeSetting > 0.01) {
         const qualityScale =
           this.isSoftwareGl || this.settings.graphicsQuality === 'low'
             ? 0.42
             : this.settings.graphicsQuality === 'medium'
               ? 0.75
               : 1.0;
-        const emitRateHz = (16 + slipIntensity * 34) * qualityScale;
+        const emitRateHz = (16 + slipIntensity * 34) * qualityScale * replaySmokeSetting;
         this.replaySmokeAccum += dt * this.replaySpeed * emitRateHz;
         if (this.replaySmokeAccum >= 1) {
           const puffsPerTire = Math.min(2, Math.floor(this.replaySmokeAccum));
@@ -4379,6 +4407,13 @@ export class DriftGameEngine {
         playerSkinId: this.playerSkinId,
         hasClutch: Boolean(this.carSpec.hasClutch),
         clutchPressed: this.clutchPressed || (!this.isPlaying && this.isClutchHeldNow()),
+        clutchPressure: Math.max(
+          this.clutchPressure,
+          !this.isPlaying && this.isClutchHeldNow() ? 1 : 0,
+        ),
+        clutchKickCharge: this.clutchRevCharge,
+        throttlePressed: this.throttlePressed,
+        throttlePressure: this.throttlePressure,
         engineRunning: this.engineRunning,
         engineStalled: this.engineStalled,
         lowRpmWarning: this.lowRpmWarning,
@@ -5003,8 +5038,11 @@ export class DriftGameEngine {
       );
     }
 
+    const botSmokeSetting = this.settings.tireSmokeEnabled
+      ? THREE.MathUtils.clamp(this.settings.tireSmokeIntensity ?? 1.0, 0, 1)
+      : 0;
     if (
-      this.settings.tireSmokeEnabled &&
+      botSmokeSetting > 0.01 &&
       botSlipDeg >= DRIFT_SMOKE_SLIP_THRESHOLD_DEG &&
       this.botSpeed > 11
     ) {
@@ -5014,7 +5052,7 @@ export class DriftGameEngine {
           : this.settings.graphicsQuality === 'medium'
             ? 0.65
             : 0.9;
-      this.botSmokeAccum += dt * (14 + botIntensity * 26) * botQualityScale;
+      this.botSmokeAccum += dt * (14 + botIntensity * 26) * botQualityScale * botSmokeSetting;
       if (this.botSmokeAccum >= 1) {
         this.botSmokeAccum -= Math.floor(this.botSmokeAccum);
         for (const side of [-0.8, 0.8]) {
@@ -5498,8 +5536,11 @@ export class DriftGameEngine {
       this.carRig.exhaustFlame.visible = launchFlare;
       if (this.friendRig) this.friendRig.exhaustFlame.visible = launchFlare;
 
-      if (u > 0.02 && u < 0.28 && this.settings.tireSmokeEnabled) {
-        this.friendSmokeAccum += dt * 26;
+      const tributeSmokeSetting = this.settings.tireSmokeEnabled
+        ? THREE.MathUtils.clamp(this.settings.tireSmokeIntensity ?? 1.0, 0, 1)
+        : 0;
+      if (u > 0.02 && u < 0.28 && tributeSmokeSetting > 0.01) {
+        this.friendSmokeAccum += dt * 26 * tributeSmokeSetting;
         if (this.friendSmokeAccum >= 1) {
           this.friendSmokeAccum -= Math.floor(this.friendSmokeAccum);
           for (const side of [-0.82, 0.82]) {
@@ -5624,6 +5665,9 @@ export class DriftGameEngine {
     this.clutchPressed = false;
     this.prevClutchPressed = false;
     this.clutchRevCharge = 0;
+    this.throttlePressed = false;
+    this.throttlePressure = 0;
+    this.clutchPressure = 0;
     this.touchInputs = {
       throttle: false,
       brake: false,
