@@ -484,8 +484,9 @@ export class DriftGameEngine {
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    const initialW = Math.max(1, container.clientWidth || window.innerWidth);
-    const initialH = Math.max(1, container.clientHeight || window.innerHeight);
+    const rect = container.getBoundingClientRect();
+    const initialW = Math.max(1, Math.round(rect.width) || container.clientWidth || window.innerWidth);
+    const initialH = Math.max(1, Math.round(rect.height) || container.clientHeight || window.innerHeight);
     this.renderer.setSize(initialW, initialH, false);
 
     this.renderer.domElement.style.display = 'block';
@@ -3916,8 +3917,9 @@ export class DriftGameEngine {
   };
 
   private handleResize = (): void => {
-    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
-    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const rect = this.container.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width) || this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, Math.round(rect.height) || this.container.clientHeight || window.innerHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);

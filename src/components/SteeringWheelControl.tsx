@@ -6,23 +6,25 @@ interface SteeringWheelControlProps {
   externalAngleDeg?: number;
 }
 
+const FULL_LOCK_DEG = 165;
+
 export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
   onSteerChange,
   disabled = false,
   externalAngleDeg,
 }) => {
   const [steerVal, setSteerVal] = useState(0); // -1 (right) .. +1 (left)
+  const [visualAngleDeg, setVisualAngleDeg] = useState(0); // unbounded rotation degrees
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef<{
     pointerId: number;
-    startX: number;
-    baseSteer: number;
-    centerX: number;
-    radius: number;
+    lastAngleDeg: number;
+    totalRotationDeg: number;
   } | null>(null);
 
-  const applySteer = (next: number) => {
-    const clamped = Math.max(-1, Math.min(1, next));
+  const applySteerFromAngle = (rotDeg: number) => {
+    // Clockwise (+rotDeg) steers right (-1); counter-clockwise (-rotDeg) steers left (+1)
+    const clamped = Math.max(-1, Math.min(1, -rotDeg / FULL_LOCK_DEG));
     setSteerVal(clamped);
     onSteerChange(clamped);
   };
@@ -31,46 +33,49 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
     if (disabled) {
       dragRef.current = null;
       setIsDragging(false);
+      setVisualAngleDeg(0);
       setSteerVal(0);
       onSteerChange(0);
     }
   }, [disabled, onSteerChange]);
+
+  const getPointerAngleFromCenter = (
+    e: React.PointerEvent<HTMLDivElement>,
+  ): { angleDeg: number; dist: number } => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const dx = e.clientX - centerX;
+    const dy = e.clientY - centerY;
+    const dist = Math.hypot(dx, dy);
+    // 0° at 12-o'clock (top), +90° at 3-o'clock (right), ±180° at 6-o'clock, -90° at 9-o'clock
+    const angleDeg = Math.atan2(dx, -dy) * (180 / Math.PI);
+    return { angleDeg, dist };
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
     e.preventDefault();
     e.stopPropagation();
 
-    const rect = e.currentTarget.getBoundingClientRect();
-    const pointerCoord = e.clientX;
-    const centerX = rect.left + rect.width / 2;
-    const radius = Math.max(52, rect.width / 2);
-    const dxFromCenter = pointerCoord - centerX;
-
-    // Immediate tap-zone response when pressing left/right side of the wheel
-    let baseSteer = 0;
-    if (Math.abs(dxFromCenter) > radius * 0.1) {
-      baseSteer = Math.max(
-        -1,
-        Math.min(1, -dxFromCenter / (radius * 0.52)),
-      );
-    }
+    const { angleDeg, dist } = getPointerAngleFromCenter(e);
+    // Rotate the red 12-o'clock marker straight to the touching finger's angle
+    const startRotationDeg = dist >= 8 ? angleDeg : 0;
 
     dragRef.current = {
       pointerId: e.pointerId,
-      startX: pointerCoord,
-      baseSteer,
-      centerX,
-      radius,
+      lastAngleDeg: angleDeg,
+      totalRotationDeg: startRotationDeg,
     };
     setIsDragging(true);
+    setVisualAngleDeg(startRotationDeg);
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // ignore if capture is unavailable
     }
-    applySteer(baseSteer);
+    applySteerFromAngle(startRotationDeg);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -78,23 +83,19 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
     if (!drag || drag.pointerId !== e.pointerId) return;
     e.preventDefault();
 
-    const pointerCoord = e.clientX;
-    const deltaX = pointerCoord - drag.startX;
-    // Short, snappy throw (~28-38px) reaches full lock regardless of larger visual wheel size
-    const fullLockDragPx = Math.max(24, Math.min(38, drag.radius * 0.42));
-    // Left drag (negative deltaX) => positive steer (+1 left); re-anchor at ±1 for instant counter-steer
-    const rawNext = drag.baseSteer + -deltaX / fullLockDragPx;
-    if (rawNext > 1) {
-      drag.baseSteer = 1;
-      drag.startX = pointerCoord;
-      applySteer(1);
-    } else if (rawNext < -1) {
-      drag.baseSteer = -1;
-      drag.startX = pointerCoord;
-      applySteer(-1);
-    } else {
-      applySteer(rawNext);
-    }
+    const { angleDeg, dist } = getPointerAngleFromCenter(e);
+    if (dist < 6) return;
+
+    // Shortest signed angular step across the ±180° boundary so rotation is unlimited
+    let delta = angleDeg - drag.lastAngleDeg;
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+
+    drag.totalRotationDeg += delta;
+    drag.lastAngleDeg = angleDeg;
+
+    setVisualAngleDeg(drag.totalRotationDeg);
+    applySteerFromAngle(drag.totalRotationDeg);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -109,11 +110,12 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
     } catch {
       // ignore release failure
     }
-    applySteer(0);
+    setVisualAngleDeg(0);
+    applySteerFromAngle(0);
   };
 
-  const visualRotationDeg =
-    externalAngleDeg !== undefined ? externalAngleDeg : -steerVal * 135;
+  const displayRotationDeg =
+    externalAngleDeg !== undefined ? externalAngleDeg : visualAngleDeg;
 
   return (
     <div
@@ -129,14 +131,14 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
       onLostPointerCapture={handlePointerUp}
       className="relative flex h-28 w-28 sm:h-40 sm:w-40 md:h-48 md:w-48 touch-none select-none items-center justify-center rounded-full cursor-grab active:cursor-grabbing"
     >
-      {/* Extended invisible outer touch ring so thumb grabs slightly outside rim still respond */}
-      <div className="absolute -inset-3 rounded-full" />
+      {/* Extended invisible outer touch ring so thumb grabs outside rim still rotate smoothly */}
+      <div className="absolute -inset-5 rounded-full" />
 
       {/* Subtle dark backing ring for crisp contrast over asphalt */}
       <div
         className={`pointer-events-none absolute inset-1 rounded-full transition-colors ${
           isDragging || Math.abs(steerVal) > 0.08
-            ? 'bg-[#070a10]/82 border-2 border-amber-400/80'
+            ? 'bg-[#070a10]/82 border-2 border-red-500/80'
             : 'bg-[#070a10]/68 border border-white/20'
         }`}
       />
@@ -145,9 +147,9 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
       <svg
         viewBox="0 0 120 120"
         className={`pointer-events-none relative h-full w-full drop-shadow-[0_6px_14px_rgba(0,0,0,0.65)] ${
-          isDragging ? '' : 'transition-transform duration-100 ease-out'
+          isDragging ? '' : 'transition-transform duration-150 ease-out'
         }`}
-        style={{ transform: `rotate(${visualRotationDeg}deg)` }}
+        style={{ transform: `rotate(${displayRotationDeg}deg)` }}
       >
         <defs>
           <linearGradient id="rimLeather" x1="0" y1="0" x2="1" y2="1">
@@ -203,16 +205,16 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
           strokeWidth="1"
         />
 
-        {/* Red 12-o'clock JDM Centering Stripe */}
+        {/* Red 12-o'clock JDM Centering Stripe (follows finger) */}
         <rect
-          x="56.5"
-          y="6"
-          width="7"
-          height="12"
-          rx="1.5"
+          x="55"
+          y="4.5"
+          width="10"
+          height="15"
+          rx="2.2"
           fill="#ef4444"
           stroke="#fee2e2"
-          strokeWidth="0.6"
+          strokeWidth="1"
         />
 
         {/* Center Horn Pad */}
