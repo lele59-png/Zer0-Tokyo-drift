@@ -26,6 +26,8 @@ import {
   GitFork,
   Images,
   Lock,
+  Maximize2,
+  Minimize2,
   Moon,
   Mountain,
   Move,
@@ -128,6 +130,9 @@ interface GameHudProps {
   } | null;
   storagePermission: StoragePermissionState;
   gallerySaveFeedback: GallerySaveResult | null;
+  isFullscreen: boolean;
+  canFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onStartGame: () => void;
   onSelectGameMode: (mode: GameMode) => void;
   onSelectBotLevel: (level: BotLevel) => void;
@@ -195,7 +200,7 @@ const TOUCH_BUTTON_META: Record<
 > = {
   steering: {
     label: 'Stereng',
-    widthClass: 'h-28 w-28 sm:h-40 sm:w-40 md:h-48 md:w-48 rounded-full',
+    widthClass: 'h-28 w-28 lg:h-36 lg:w-36 rounded-full',
     colorClass: 'border-white/20 bg-[#0a0d14]/85 text-slate-100',
   },
   brake: {
@@ -257,6 +262,9 @@ export const GameHud: React.FC<GameHudProps> = ({
   readyReplayVideo,
   storagePermission,
   gallerySaveFeedback,
+  isFullscreen,
+  canFullscreen,
+  onToggleFullscreen,
   onStartGame,
   onSelectGameMode,
   onSelectBotLevel,
@@ -337,22 +345,64 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
   const [activeDrift, setActiveDrift] = useState(false);
-  const [compactTouchScale, setCompactTouchScale] = useState(() =>
-    typeof window !== 'undefined' &&
-    Math.max(window.innerWidth, window.innerHeight) < 540
-      ? 0.78
-      : 1,
-  );
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.visualViewport?.width ?? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.visualViewport?.height ?? window.innerHeight : 720,
+  }));
 
   useEffect(() => {
     const onResize = () => {
-      setCompactTouchScale(
-        Math.max(window.innerWidth, window.innerHeight) < 540 ? 0.78 : 1,
-      );
+      setViewport({
+        w: window.visualViewport?.width ?? window.innerWidth,
+        h: window.visualViewport?.height ?? window.innerHeight,
+      });
     };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
+    };
   }, []);
+
+  const isPortrait = viewport.w < viewport.h;
+  const isShortLandscape = !isPortrait && viewport.h < 460;
+  const compactTouchScale = isPortrait
+    ? viewport.w < 380
+      ? 0.8
+      : viewport.w < 540
+        ? 0.88
+        : 1
+    : viewport.h < 370
+      ? 0.76
+      : viewport.h < 450
+        ? 0.86
+        : viewport.h < 540
+          ? 0.94
+          : 1;
+
+  const effectiveTouchLayout = useMemo<TouchLayoutMap>(() => {
+    if (!isPortrait || viewport.w >= 600) {
+      return touchLayout;
+    }
+    const isLeftHanded = touchLayout.steering.x > 50;
+    if (isLeftHanded) {
+      return {
+        steering: { x: 79, y: 78, scale: touchLayout.steering.scale },
+        brake: { x: 38, y: 81, scale: touchLayout.brake.scale },
+        throttle: { x: 14, y: 77, scale: touchLayout.throttle.scale },
+        handbrake: { x: 18, y: 61, scale: touchLayout.handbrake.scale },
+      };
+    }
+    return {
+      steering: { x: 21, y: 78, scale: touchLayout.steering.scale },
+      brake: { x: 62, y: 81, scale: touchLayout.brake.scale },
+      throttle: { x: 86, y: 77, scale: touchLayout.throttle.scale },
+      handbrake: { x: 82, y: 61, scale: touchLayout.handbrake.scale },
+    };
+  }, [isPortrait, touchLayout, viewport.w]);
 
   const minimapPath = useMemo(() => {
     const pts = telemetry.race.minimap.points;
@@ -507,8 +557,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   ) => {
     const drag = dragStateRef.current;
     if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
-    const rawX = (e.clientX / window.innerWidth) * 100;
-    const rawY = (e.clientY / window.innerHeight) * 100;
+    const vw = window.visualViewport?.width || window.innerWidth || 1;
+    const vh = window.visualViewport?.height || window.innerHeight || 1;
+    const rawX = (e.clientX / vw) * 100;
+    const rawY = (e.clientY / vh) * 100;
     const xPct = Math.min(95, Math.max(5, rawX));
     const yPct = Math.min(94, Math.max(15, rawY));
     onUpdateTouchLayout({
@@ -566,7 +618,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           btn.blur();
         }
       }}
-      className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden hud-safe-area"
     >
       <OfflineIndicator />
       {/* Anime Radial Manga Speed-Lines Overlay at high speed or active drift */}
@@ -604,9 +656,9 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* On-Screen Layout Editor Mode Overlay */}
       {editingLayout && (
-        <div className="pointer-events-none fixed inset-0 z-30">
+        <div className="pointer-events-none fixed inset-0 z-30 hud-safe-area">
           {/* Top Editor Toolbar */}
-          <div className="pointer-events-auto mx-auto mt-2 sm:mt-3 flex max-w-[min(860px,95cqw)] flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3 sm:px-4 py-2 text-xs">
+          <div className="pointer-events-auto mx-auto mt-1.5 sm:mt-3 flex max-h-[34cqh] max-w-[min(860px,95cqw)] flex-wrap items-center justify-between gap-2 overflow-y-auto rounded-xl border border-amber-400/40 bg-[#0a0d14]/95 px-3 sm:px-4 py-2 text-xs">
             <div className="flex items-center gap-2">
               <Move className="h-4 w-4 text-amber-400 shrink-0" />
               <span className="font-display font-bold text-slate-100">
@@ -723,7 +775,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Photo Mode Studio Overlay (HUD stripped, scene frozen, orbit + camera sliders + filters + screenshot) */}
       {!editingLayout && isPhoto && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-1.5 sm:p-2.5">
+        <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-1.5 sm:p-2.5 hud-safe-area">
           {!photoHudHidden && (
             <>
               {/* Subtle Viewfinder Corner Frame */}
@@ -1151,15 +1203,25 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {!editingLayout && !isReplay && !isPhoto && !isTributeCinematic && (
-        <div className="relative z-20 shrink-0 flex items-start justify-between gap-2 p-1.5 sm:p-2.5">
+        <div className="relative z-20 shrink-0 flex flex-wrap lg:flex-nowrap items-start justify-between gap-1.5 sm:gap-2 p-1.5 sm:p-2.5">
           {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap */}
-          <div className="pointer-events-none flex min-w-0 flex-col items-start gap-2">
-            <div className="pointer-events-auto rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap">
+          <div
+            className={`pointer-events-none flex min-w-0 ${
+              !isPlaying && !canFullscreen
+                ? 'max-w-full md:max-w-[58%] lg:max-w-none'
+                : 'max-w-[63%] sm:max-w-[58%] lg:max-w-none'
+            } flex-col items-start gap-1.5 sm:gap-2`}
+          >
+            <div className="pointer-events-auto max-w-full rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+              <div className="flex flex-wrap items-baseline gap-x-1.5 sm:gap-x-2 gap-y-0.5 min-w-0">
+                <h1
+                  className={`font-display text-xs sm:text-base md:text-lg font-bold tracking-tight text-slate-100 truncate ${
+                    !isPlaying && !canFullscreen ? 'max-w-none' : 'max-w-[165px] sm:max-w-none'
+                  }`}
+                >
                   {activeMap.name}
                 </h1>
-                <span className="text-xs font-bold text-amber-400 whitespace-nowrap">
+                <span className="hidden sm:inline text-xs font-bold text-amber-400 whitespace-nowrap">
                   {activeSpec.jpName} · 頭文字
                 </span>
                 {activeTitleSpec && (
@@ -1181,7 +1243,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 )}
               </div>
 
-              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400">
+              <div className="mt-0.5 sm:mt-1 flex flex-wrap items-center gap-x-1.5 sm:gap-x-2.5 gap-y-0.5 text-[10px] sm:text-xs text-slate-400">
                 <span>
                   Skor{' '}
                   <strong className="font-mono-tabular text-slate-100">
@@ -1289,7 +1351,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
                 <svg
                   viewBox="0 0 100 100"
-                  className="h-[88px] w-[96px] sm:h-[116px] sm:w-[126px] rounded-lg bg-slate-950/75"
+                  className="h-[62px] w-[70px] sm:h-[96px] sm:w-[106px] md:h-[116px] md:w-[126px] rounded-lg bg-slate-950/75"
                 >
                   <path
                     d={minimapPath}
@@ -1402,7 +1464,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           {/* Top-Center: Live Race Standings Bar / Tribute Cruise Bar + Drift Points / Event Notification */}
-          <div className="flex flex-col items-center gap-2">
+          <div className="order-last w-full lg:order-none lg:w-auto lg:flex-1 flex flex-col items-center gap-1.5 sm:gap-2">
             {isPlaying && gameMode === 'tribute' && (
               <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border-2 border-amber-400/45 bg-[#080d18]/94 px-3 py-1.5 text-xs shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
                 <input
@@ -1510,7 +1572,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="relative h-2 w-56 sm:w-64 rounded-full bg-slate-800">
+                <div className="relative h-2 w-44 sm:w-64 rounded-full bg-slate-800">
                   <div
                     className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white bg-amber-400"
                     style={{
@@ -1573,49 +1635,66 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* Top-Right: Car Spec (Idle) or Speedometer (Driving) */}
           {!isPlaying ? (
-            <div className="pointer-events-auto hidden md:block rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-4 py-3 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
-              <div className="font-display text-sm font-bold text-slate-100">
-                {activeSpec.name}
-              </div>
-              <div className="mt-0.5 text-xs text-slate-300">
-                {activeSpec.chassis} · {activeSpec.powerLabel} · {activeSpec.weightLabel}
-              </div>
-              <div className="mt-1 flex items-center justify-end gap-2 text-[11px] font-semibold text-sky-300">
-                <span>
-                  Pemandu: {activePlayerSkin.shortLabel} · Skin:{' '}
-                  {activeLiverySpec ? activeLiverySpec.name : activeCarSkin.name}
-                </span>
+            <div className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0">
+              {canFullscreen && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (settingsOpen) onToggleSettings();
-                    setAtmosphereOpen(false);
-                    setCareerOpen(false);
-                    setDailyOpen(false);
-                    setSkinTab('car');
-                    setSkinOpen(true);
-                  }}
-                  className="rounded border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 cursor-pointer"
+                  onClick={onToggleFullscreen}
+                  className="flex md:hidden items-center gap-1 rounded-lg border border-sky-400/40 bg-[#080d18]/92 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-slate-800 cursor-pointer shadow-[2px_2px_0_rgba(2,6,23,0.9)]"
+                  title={isFullscreen ? 'Keluar Skrin Penuh' : 'Skrin Penuh'}
                 >
-                  Tukar Skin
+                  {isFullscreen ? (
+                    <Minimize2 className="h-3.5 w-3.5 text-sky-300" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5 text-sky-300" />
+                  )}
+                  <span>{isFullscreen ? 'Kecilkan' : 'Skrin Penuh'}</span>
                 </button>
-              </div>
-              <div className="mt-1 text-[11px] text-slate-400">
-                WASD / Anak Panah Pandu · Space/Shift Drift · P Park · V Replay · C Kamera
+              )}
+              <div className="hidden md:block rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-4 py-3 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+                <div className="font-display text-sm font-bold text-slate-100">
+                  {activeSpec.name}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-300">
+                  {activeSpec.chassis} · {activeSpec.powerLabel} · {activeSpec.weightLabel}
+                </div>
+                <div className="mt-1 flex items-center justify-end gap-2 text-[11px] font-semibold text-sky-300">
+                  <span>
+                    Pemandu: {activePlayerSkin.shortLabel} · Skin:{' '}
+                    {activeLiverySpec ? activeLiverySpec.name : activeCarSkin.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (settingsOpen) onToggleSettings();
+                      setAtmosphereOpen(false);
+                      setCareerOpen(false);
+                      setDailyOpen(false);
+                      setSkinTab('car');
+                      setSkinOpen(true);
+                    }}
+                    className="rounded border border-sky-400/50 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 cursor-pointer"
+                  >
+                    Tukar Skin
+                  </button>
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400">
+                  WASD / Anak Panah Pandu · Space/Shift Drift · P Park · V Replay · C Kamera
+                </div>
               </div>
             </div>
           ) : (
-            <div className="pointer-events-auto flex flex-col items-end gap-1.5">
-              <div className="rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-3.5 py-2 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
-                <div className="flex items-baseline justify-end gap-2">
-                  <span className="font-mono-tabular text-2xl sm:text-3xl font-bold leading-none text-slate-100">
+            <div className="pointer-events-auto flex flex-col items-end gap-1 sm:gap-1.5 shrink-0">
+              <div className="rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
+                <div className="flex items-baseline justify-end gap-1.5 sm:gap-2">
+                  <span className="font-mono-tabular text-xl sm:text-3xl font-bold leading-none text-slate-100">
                     {telemetry.speedKmh}
                   </span>
-                  <span className="font-display text-xs font-semibold text-slate-400">
+                  <span className="font-display text-[10px] sm:text-xs font-semibold text-slate-400">
                     KM/J
                   </span>
                   <span
-                    className={`ml-1 inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-md border font-display text-xs sm:text-sm font-bold ${
+                    className={`ml-0.5 sm:ml-1 inline-flex h-5 w-5 sm:h-7 sm:w-7 items-center justify-center rounded-md border font-display text-[11px] sm:text-sm font-bold ${
                       telemetry.isParked
                         ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
                         : 'border-white/15 bg-slate-900 text-amber-400'
@@ -1624,14 +1703,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {telemetry.gear}
                   </span>
                 </div>
-                <div className="mt-1.5 flex items-center justify-end gap-0.5">
+                <div className="mt-1 sm:mt-1.5 flex items-center justify-end gap-0.5">
                   {Array.from({ length: rpmSegments }).map((_, idx) => {
                     const lit = idx < activeSegments;
                     const isRedline = idx >= rpmSegments - 3;
                     return (
                       <span
                         key={idx}
-                        className={`h-1.5 w-1.5 rounded-[1px] ${
+                        className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-[1px] ${
                           lit
                             ? isRedline
                               ? 'bg-red-500'
@@ -1649,17 +1728,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <button
                     type="button"
                     onClick={onToggleParkBrake}
-                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-semibold cursor-pointer ${
                       telemetry.isParked
                         ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
                         : 'border-white/15 bg-[#0a0d14]/90 text-slate-300 hover:bg-slate-800'
                     }`}
                   >
-                    <ParkingSquare className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{telemetry.isParked ? 'Park Aktif (P)' : 'Handbrake Park (P)'}</span>
+                    <ParkingSquare className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-amber-400" />
+                    <span>{telemetry.isParked ? 'Park (P)' : 'Park (P)'}</span>
                   </button>
                   {telemetry.isParked && (
-                    <div className="rounded-lg border border-amber-400/40 bg-[#0a0d14]/90 px-2.5 py-1 text-[10px] font-medium text-amber-200">
+                    <div className="hidden sm:block rounded-lg border border-amber-400/40 bg-[#0a0d14]/90 px-2.5 py-1 text-[10px] font-medium text-amber-200">
                       Seret skrin gerak kamera · Tatal/Cubit untuk zum
                     </div>
                   )}
@@ -1866,7 +1945,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between"
         >
           {/* Top Cinema Bar */}
-          <div className="pointer-events-auto flex h-12 sm:h-16 items-center justify-between border-b border-white/10 bg-[#04060b] px-4 sm:px-6">
+          <div className="pointer-events-auto flex min-h-10 sm:h-16 items-center justify-between border-b border-white/10 bg-[#04060b] pt-[max(0.375rem,var(--safe-top))] pb-1.5 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))] sm:pl-[max(1.5rem,var(--safe-left))] sm:pr-[max(1.5rem,var(--safe-right))]">
             <div className="flex items-center gap-2.5 text-xs">
               <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 font-display font-bold text-amber-300">
                 <Film className="h-3.5 w-3.5" />
@@ -1905,7 +1984,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           {/* Bottom Cinema Bar with Subtitle & Progress */}
-          <div className="pointer-events-auto flex min-h-[68px] sm:min-h-[82px] flex-col items-center justify-center gap-2 border-t border-white/10 bg-[#04060b] px-4 py-2.5 text-center">
+          <div className="pointer-events-auto flex min-h-[68px] sm:min-h-[82px] flex-col items-center justify-center gap-2 border-t border-white/10 bg-[#04060b] pt-2.5 pb-[max(0.625rem,var(--safe-bottom))] pl-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] text-center">
             <p className="font-display text-sm sm:text-base font-semibold tracking-wide text-slate-100">
               {telemetry.tribute.captionText ||
                 'Sebuah perjalanan dari jalan sehala hingga persimpangan berasingan...'}
@@ -1994,15 +2073,21 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Center Start Prompt Banner */}
       {!isPlaying && !editingLayout && !isReplay && !isPhoto && (
-        <div className="pointer-events-none relative z-20 min-h-0 flex-1 flex flex-col items-center justify-end overflow-y-auto px-2 py-1">
-          <div className="pointer-events-auto my-auto flex w-[min(780px,96cqw)] max-w-full flex-col items-center gap-1.5 sm:gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-3 py-2 sm:px-4 sm:py-2.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
+        <div className="pointer-events-none relative z-20 min-h-0 flex-1 flex flex-col items-center justify-end overflow-y-auto px-1.5 sm:px-2 py-1">
+          <div
+            className={`pointer-events-auto my-auto flex w-[min(780px,98cqw)] max-w-full flex-col items-center rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)] ${
+              isShortLandscape
+                ? 'gap-1 px-2.5 py-1.5'
+                : 'gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-4 sm:py-2.5'
+            }`}
+          >
             {/* Mode + Map Selector Row */}
-            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-              <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
+            <div className="flex w-full flex-wrap items-center justify-center gap-1 sm:gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-0.5 sm:p-1">
                 <button
                   type="button"
                   onClick={() => onSelectGameMode('solo')}
-                  className={`rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                  className={`rounded-md px-2 sm:px-2.5 py-1 font-display text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                     gameMode === 'solo'
                       ? 'bg-emerald-400 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -2013,30 +2098,30 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectGameMode('race')}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1 rounded-md px-2 sm:px-2.5 py-1 font-display text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                     gameMode === 'race'
                       ? 'bg-amber-400 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
-                  <Swords className="h-3.5 w-3.5" />
+                  <Swords className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                   <span>Lumba vs Bot</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onSelectGameMode('tribute')}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1 rounded-md px-2 sm:px-2.5 py-1 font-display text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                     gameMode === 'tribute'
                       ? 'bg-sky-300 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
-                  <GitFork className="h-3.5 w-3.5" />
-                  <span>1→2 Hala (F&F)</span>
+                  <GitFork className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                  <span>1→2 Hala</span>
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
+              <div className="flex max-w-full flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-slate-900/90 p-0.5 sm:p-1">
                 {TRACK_MAPS.map((m) => {
                   const active = m.id === selectedMap;
                   return (
@@ -2051,19 +2136,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                       }`}
                     >
                       {m.id === 'mountain' ? (
-                        <Mountain className="h-3.5 w-3.5" />
+                        <Mountain className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       ) : m.id === 'city' ? (
-                        <Building2 className="h-3.5 w-3.5" />
+                        <Building2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       ) : m.id === 'f1' ? (
-                        <Flag className="h-3.5 w-3.5" />
+                        <Flag className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       ) : m.id === 'practice' ? (
-                        <Gauge className="h-3.5 w-3.5" />
+                        <Gauge className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       ) : m.id === 'highway' ? (
-                        <CarFront className="h-3.5 w-3.5" />
+                        <CarFront className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       ) : m.id === 'crossroads' ? (
-                        <GitFork className="h-3.5 w-3.5" />
+                        <GitFork className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       ) : (
-                        <Route className="h-3.5 w-3.5" />
+                        <Route className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       )}
                       <span>{m.shortLabel}</span>
                     </button>
@@ -2072,9 +2157,36 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
 
+            {/* Compact Car Selector Row (always accessible even when bottom dock is collapsed on phones) */}
+            <div className="flex max-w-full flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-slate-900/80 px-1.5 py-0.5 sm:py-1">
+              {JAPANESE_CARS.map((car) => {
+                const active = car.id === selectedCar;
+                return (
+                  <button
+                    key={car.id}
+                    type="button"
+                    onClick={() => onSelectCar(car.id)}
+                    className={`rounded-md px-2 sm:px-2.5 py-0.5 sm:py-1 font-display text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-slate-100 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    {car.id === 'ae86'
+                      ? 'AE86'
+                      : car.id === 's15'
+                        ? 'Silvia S15'
+                        : car.id === 'fd3s'
+                          ? 'RX-7'
+                          : 'GT-R R34'}
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Bot Level Difficulty Picker / Tribute Banner / Map Description */}
             {gameMode === 'race' ? (
-              <div className="flex w-full flex-col items-center gap-1.5 rounded-lg border border-amber-400/25 bg-slate-900/80 px-3 py-2">
+              <div className="flex w-full flex-col items-center gap-1 rounded-lg border border-amber-400/25 bg-slate-900/80 px-2.5 py-1.5">
                 <div className="flex flex-wrap items-center justify-center gap-1">
                   {BOT_TIERS.map((tier) => {
                     const active = tier.level === botLevel;
@@ -2084,7 +2196,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                         key={tier.level}
                         type="button"
                         onClick={() => onSelectBotLevel(tier.level)}
-                        className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-[11px] font-bold transition-colors cursor-pointer ${
+                        className={`flex items-center gap-1 rounded-md px-2 py-0.5 sm:px-2.5 sm:py-1 font-display text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer ${
                           active
                             ? 'bg-amber-400 text-slate-950'
                             : 'border border-white/10 bg-slate-950/70 text-slate-200 hover:bg-slate-800'
@@ -2097,39 +2209,44 @@ export const GameHud: React.FC<GameHudProps> = ({
                     );
                   })}
                 </div>
-                <div className="text-[11px] text-slate-300">
+                <div className="text-[10px] sm:text-[11px] text-slate-300">
                   Lawan:{' '}
                   <strong className="text-amber-300">
                     {telemetry.race.botName} ({telemetry.race.botTitle})
                   </strong>{' '}
-                  · {telemetry.race.botCarName} ·{' '}
-                  {(BOT_TIERS.find((b) => b.level === botLevel) ?? BOT_TIERS[0]).description}
+                  · {telemetry.race.botCarName}
+                  {!isShortLandscape && (
+                    <> · {(BOT_TIERS.find((b) => b.level === botLevel) ?? BOT_TIERS[0]).description}</>
+                  )}
                 </div>
               </div>
             ) : gameMode === 'tribute' ? (
-              <div className="flex w-full flex-col items-center gap-1 rounded-lg border border-sky-400/30 bg-slate-900/85 px-3 py-2 text-[11px] text-slate-300">
+              <div className="flex w-full flex-col items-center gap-0.5 rounded-lg border border-sky-400/30 bg-slate-900/85 px-2.5 py-1.5 text-[10px] sm:text-[11px] text-slate-300">
                 <div className="flex items-center gap-1.5 font-display font-bold text-amber-300">
                   <GitFork className="h-3.5 w-3.5" />
                   <span>Mod Sinematik 1→2 Hala · Sokong MP3 Sendiri</span>
                 </div>
-                <p>
-                  Memandu bersama <strong className="text-white">Brian · Supra Putih</strong> dari
-                  jalan 1-Hala, berhenti sekejap di persimpangan untuk saling berpandang ala Fast
-                  &amp; Furious, sebelum berpisah ke laluan berasingan. Muat naik fail MP3 anda
-                  sendiri di bar atas bila sedia.
-                </p>
+                {!isShortLandscape && (
+                  <p>
+                    Memandu bersama <strong className="text-white">Brian · Supra Putih</strong> dari
+                    jalan 1-Hala, berhenti sekejap di persimpangan untuk saling berpandang ala Fast
+                    &amp; Furious, sebelum berpisah ke laluan berasingan.
+                  </p>
+                )}
               </div>
             ) : (
-              <p className="text-xs font-medium text-slate-300">
-                {activeMap.description} · {activeMap.jpName}
-              </p>
+              !isShortLandscape && (
+                <p className="text-[11px] sm:text-xs font-medium text-slate-300">
+                  {activeMap.description} · {activeMap.jpName}
+                </p>
+              )
             )}
 
-            <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={onStartGame}
-                className="rounded-lg bg-red-600 px-6 py-2 font-display text-sm font-bold tracking-wide text-white transition-colors hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400 whitespace-nowrap shrink-0 cursor-pointer"
+                className="rounded-lg bg-red-600 px-5 sm:px-6 py-1.5 sm:py-2 font-display text-xs sm:text-sm font-bold tracking-wide text-white transition-colors hover:bg-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {gameMode === 'race'
                   ? `Mula Lumba vs Bot Lv.${botLevel}`
@@ -2302,9 +2419,9 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* Steering Wheel */}
           <div
             style={{
-              left: `clamp(52px, ${touchLayout.steering.x}%, calc(100% - 52px))`,
-              top: `${touchLayout.steering.y}%`,
-              transform: `translate(-50%, -50%) scale(${touchLayout.steering.scale * compactTouchScale})`,
+              left: `clamp(calc(var(--safe-left) + 56px), ${effectiveTouchLayout.steering.x}%, calc(100% - var(--safe-right) - 56px))`,
+              top: `clamp(calc(var(--safe-top) + 64px), ${effectiveTouchLayout.steering.y}%, calc(100% - var(--safe-bottom) - 58px))`,
+              transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.steering.scale * compactTouchScale})`,
             }}
             className="pointer-events-auto fixed"
           >
@@ -2322,6 +2439,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* Gas Pedal */}
           <button
             type="button"
+            onContextMenu={(e) => e.preventDefault()}
             onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -2338,11 +2456,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             onPointerCancel={(e) => releasePedal('throttle', e)}
             onLostPointerCapture={(e) => releasePedal('throttle', e)}
             style={{
-              left: `clamp(34px, ${touchLayout.throttle.x}%, calc(100% - 34px))`,
-              top: `${touchLayout.throttle.y}%`,
-              transform: `translate(-50%, -50%) scale(${touchLayout.throttle.scale * compactTouchScale})`,
+              left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.throttle.x}%, calc(100% - var(--safe-right) - 34px))`,
+              top: `clamp(calc(var(--safe-top) + 52px), ${effectiveTouchLayout.throttle.y}%, calc(100% - var(--safe-bottom) - 48px))`,
+              transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.throttle.scale * compactTouchScale})`,
             }}
-            className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-24 w-16 shadow-lg cursor-pointer transition-colors ${
+            className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-24 w-16 shadow-lg cursor-pointer transition-colors ${
               activeGas
                 ? 'border-emerald-300 bg-emerald-600/55 text-white ring-2 ring-emerald-400/70'
                 : 'border-emerald-400/55 bg-[#091912]/92 text-emerald-200'
@@ -2359,6 +2477,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* Brake Pedal */}
           <button
             type="button"
+            onContextMenu={(e) => e.preventDefault()}
             onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -2375,11 +2494,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             onPointerCancel={(e) => releasePedal('brake', e)}
             onLostPointerCapture={(e) => releasePedal('brake', e)}
             style={{
-              left: `clamp(34px, ${touchLayout.brake.x}%, calc(100% - 34px))`,
-              top: `${touchLayout.brake.y}%`,
-              transform: `translate(-50%, -50%) scale(${touchLayout.brake.scale * compactTouchScale})`,
+              left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.brake.x}%, calc(100% - var(--safe-right) - 34px))`,
+              top: `clamp(calc(var(--safe-top) + 46px), ${effectiveTouchLayout.brake.y}%, calc(100% - var(--safe-bottom) - 42px))`,
+              transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.brake.scale * compactTouchScale})`,
             }}
-            className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-18 w-16 shadow-lg cursor-pointer transition-colors ${
+            className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-between rounded-xl border-2 py-2.5 px-3 font-display text-xs font-bold h-18 w-16 shadow-lg cursor-pointer transition-colors ${
               activeBrake
                 ? 'border-red-300 bg-red-600/55 text-white ring-2 ring-red-400/70'
                 : 'border-red-400/55 bg-[#1a0a0d]/92 text-red-200'
@@ -2396,17 +2515,18 @@ export const GameHud: React.FC<GameHudProps> = ({
           {canShowParkButton ? (
             <button
               type="button"
+              onContextMenu={(e) => e.preventDefault()}
               onClick={() => {
                 setActiveDrift(false);
                 onTouchInput({ handbrake: false });
                 onToggleParkBrake();
               }}
               style={{
-                left: `clamp(48px, ${touchLayout.handbrake.x}%, calc(100% - 48px))`,
-                top: `${touchLayout.handbrake.y}%`,
-                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale * compactTouchScale})`,
+                left: `clamp(calc(var(--safe-left) + 48px), ${effectiveTouchLayout.handbrake.x}%, calc(100% - var(--safe-right) - 48px))`,
+                top: `clamp(calc(var(--safe-top) + 44px), ${effectiveTouchLayout.handbrake.y}%, calc(100% - var(--safe-bottom) - 40px))`,
+                transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.handbrake.scale * compactTouchScale})`,
               }}
-              className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-3.5 py-2 font-display shadow-lg cursor-pointer transition-colors ${
+              className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-3.5 py-2 font-display shadow-lg cursor-pointer transition-colors ${
                 telemetry.isParked
                   ? 'border-amber-300 bg-amber-500/40 text-white ring-2 ring-amber-400/60'
                   : 'border-amber-400/60 bg-[#191408]/92 text-amber-300 active:bg-amber-900/60'
@@ -2423,6 +2543,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           ) : (
             <button
               type="button"
+              onContextMenu={(e) => e.preventDefault()}
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -2439,11 +2560,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               onPointerCancel={(e) => releasePedal('handbrake', e)}
               onLostPointerCapture={(e) => releasePedal('handbrake', e)}
               style={{
-                left: `clamp(46px, ${touchLayout.handbrake.x}%, calc(100% - 46px))`,
-                top: `${touchLayout.handbrake.y}%`,
-                transform: `translate(-50%, -50%) scale(${touchLayout.handbrake.scale * compactTouchScale})`,
+                left: `clamp(calc(var(--safe-left) + 46px), ${effectiveTouchLayout.handbrake.x}%, calc(100% - var(--safe-right) - 46px))`,
+                top: `clamp(calc(var(--safe-top) + 44px), ${effectiveTouchLayout.handbrake.y}%, calc(100% - var(--safe-bottom) - 40px))`,
+                transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.handbrake.scale * compactTouchScale})`,
               }}
-              className={`pointer-events-auto fixed touch-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-3 sm:px-4 py-2 font-display shadow-lg cursor-pointer transition-colors ${
+              className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-3 sm:px-4 py-2 font-display shadow-lg cursor-pointer transition-colors ${
                 activeDrift
                   ? 'border-amber-200 bg-amber-500/60 text-white ring-2 ring-amber-300/80'
                   : 'border-amber-400/70 bg-[#1a1306]/92 text-amber-300'
@@ -3374,9 +3495,25 @@ export const GameHud: React.FC<GameHudProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
-                        <span>Sentiasa Orientation Landskap: Aktif</span>
-                        <PWAInstallButton />
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
+                        <span>Paparan Skrin Penuh & Landskap</span>
+                        <div className="flex items-center gap-1.5">
+                          {canFullscreen && (
+                            <button
+                              type="button"
+                              onClick={onToggleFullscreen}
+                              className="flex items-center gap-1 rounded-md border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                            >
+                              {isFullscreen ? (
+                                <Minimize2 className="h-3 w-3" />
+                              ) : (
+                                <Maximize2 className="h-3 w-3" />
+                              )}
+                              <span>{isFullscreen ? 'Keluar Skrin Penuh' : 'Skrin Penuh'}</span>
+                            </button>
+                          )}
+                          <PWAInstallButton />
+                        </div>
                       </div>
                   </div>
                 </div>
@@ -4826,17 +4963,13 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Collapsible Unified Bottom Control Dock */}
       {!editingLayout && !isReplay && !isPhoto && !isTributeCinematic && (
-        <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-1 sm:pb-2 px-1.5 sm:px-2">
-          <div
-            className={`pointer-events-auto flex flex-col items-center transition-transform duration-200 ease-out ${
-              dockCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
-            }`}
-          >
+        <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-0.5 sm:pb-2 px-1 sm:px-2">
+          <div className="pointer-events-auto flex flex-col items-center">
             {/* Collapse/Expand Drawer Handle */}
             <button
               type="button"
               onClick={onToggleDock}
-              className="flex items-center gap-1.5 rounded-t-lg border border-b-0 border-white/12 bg-[#0a0d14]/92 px-3.5 py-1 text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-t-lg border border-b-0 border-white/12 bg-[#0a0d14]/92 px-3 sm:px-3.5 py-0.5 sm:py-1 text-[10px] sm:text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer whitespace-nowrap"
             >
               {dockCollapsed ? (
                 <>
@@ -4851,8 +4984,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
             </button>
 
-            {/* Main Dock Bar */}
-            <div className="flex max-h-[46cqh] max-w-[min(1240px,98cqw)] flex-wrap items-center justify-center gap-1 sm:gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2 py-1.5 sm:px-2.5 sm:py-2">
+            {/* Main Dock Bar (only occupies space when expanded so mobile controls & start screen have full room) */}
+            {!dockCollapsed && (
+              <div className="flex max-h-[44cqh] max-w-[min(1240px,98cqw)] flex-wrap items-center justify-center gap-1 sm:gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/92 px-1.5 py-1.5 sm:px-2.5 sm:py-2">
               {/* Mode & Bot Difficulty Switcher */}
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 <button
@@ -5226,6 +5360,26 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </span>
                 </button>
 
+                {canFullscreen && (
+                  <button
+                    type="button"
+                    onClick={onToggleFullscreen}
+                    className={`flex items-center justify-center rounded-lg border p-1.5 cursor-pointer ${
+                      isFullscreen
+                        ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                        : 'border-white/10 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                    aria-label={isFullscreen ? 'Keluar Skrin Penuh' : 'Skrin Penuh'}
+                    title={isFullscreen ? 'Keluar Skrin Penuh' : 'Skrin Penuh'}
+                  >
+                    {isFullscreen ? (
+                      <Minimize2 className="h-4 w-4" />
+                    ) : (
+                      <Maximize2 className="h-4 w-4" />
+                    )}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={onResetCar}
@@ -5236,7 +5390,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <span>Reset</span>
                 </button>
               </div>
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}

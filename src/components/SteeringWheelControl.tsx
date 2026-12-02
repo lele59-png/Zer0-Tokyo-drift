@@ -129,10 +129,11 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onLostPointerCapture={handlePointerUp}
-      className="relative flex h-28 w-28 sm:h-40 sm:w-40 md:h-48 md:w-48 touch-none select-none items-center justify-center rounded-full cursor-grab active:cursor-grabbing"
+      onContextMenu={(e) => e.preventDefault()}
+      className="relative flex h-28 w-28 lg:h-36 lg:w-36 touch-none select-none items-center justify-center rounded-full cursor-grab active:cursor-grabbing"
     >
       {/* Extended invisible outer touch ring so thumb grabs outside rim still rotate smoothly */}
-      <div className="absolute -inset-5 rounded-full" />
+      <div className="absolute -inset-4 rounded-full" />
 
       {/* Subtle dark backing ring for crisp contrast over asphalt */}
       <div

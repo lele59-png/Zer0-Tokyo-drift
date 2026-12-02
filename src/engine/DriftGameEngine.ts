@@ -250,7 +250,7 @@ const _replaySample: ReplayFrame = {
 function detectSoftwareWebGL(): boolean {
   try {
     const probeCanvas = document.createElement('canvas');
-    const gl = probeCanvas.getContext('webgl2');
+    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
@@ -525,10 +525,17 @@ export class DriftGameEngine {
     this.beginFreshCareerSession();
 
     this.isSoftwareGl = detectSoftwareWebGL();
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: !this.isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        powerPreference: 'default',
+      });
+    }
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -1212,6 +1219,14 @@ export class DriftGameEngine {
 
   public setTouchInputs(inputs: Partial<ControlInputs>): void {
     this.touchInputs = { ...this.touchInputs, ...inputs };
+    if (
+      inputs.throttle ||
+      inputs.brake ||
+      inputs.handbrake ||
+      (inputs.steerAnalog !== undefined && Math.abs(inputs.steerAnalog) > 0.02)
+    ) {
+      this.audio.unlock();
+    }
   }
 
   public enterPhotoMode(): void {
@@ -1473,7 +1488,7 @@ export class DriftGameEngine {
       this.camLook.copy(this.pos).addScaledVector(_vFwd, 4.5).setY(this.pos.y + 0.95);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
-      this.camera.fov = 62;
+      this.camera.fov = this.getResponsiveFov(62);
       this.camera.updateProjectionMatrix();
     }
     this.audio.setEngineActive(
@@ -3286,7 +3301,7 @@ export class DriftGameEngine {
       this.camera.up.set(0, 1, 0);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
-      const nextFov = THREE.MathUtils.damp(this.camera.fov, 56, 8, dt);
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(56), 8, dt);
       if (Math.abs(nextFov - this.camera.fov) > 0.02) {
         this.camera.fov = nextFov;
         this.camera.updateProjectionMatrix();
@@ -3322,7 +3337,7 @@ export class DriftGameEngine {
       this.camera.up.set(0, 1, 0);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
-      const nextFov = THREE.MathUtils.damp(this.camera.fov, 54, 5, dt);
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(54), 5, dt);
       if (Math.abs(nextFov - this.camera.fov) > 0.02) {
         this.camera.fov = nextFov;
         this.camera.updateProjectionMatrix();
@@ -3346,7 +3361,7 @@ export class DriftGameEngine {
       this.camera.position.copy(_vCamTarget);
       this.camera.lookAt(_vLookTarget);
       this.applyCameraShake(dt, speedKmh, slipAngleDeg, 0.38);
-      const targetFov = 66 + Math.min(14, speedKmh * 0.08);
+      const targetFov = this.getResponsiveFov(66 + Math.min(14, speedKmh * 0.08));
       const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
       if (Math.abs(nextFov - this.camera.fov) > 0.02) {
         this.camera.fov = nextFov;
@@ -3403,7 +3418,7 @@ export class DriftGameEngine {
       this.cameraMode === 'drift' ? 1.15 : 0.95,
     );
 
-    const targetFov = 60 + Math.min(15, speedKmh * 0.085);
+    const targetFov = this.getResponsiveFov(60 + Math.min(15, speedKmh * 0.085));
     const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
     if (Math.abs(nextFov - this.camera.fov) > 0.02) {
       this.camera.fov = nextFov;
@@ -3756,15 +3771,29 @@ export class DriftGameEngine {
       targetFov = 64;
     }
 
-    const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 8, dt);
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(targetFov), 8, dt);
     if (Math.abs(nextFov - this.camera.fov) > 0.02) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
     }
   }
 
+  private getResponsiveFov(baseVerticalFov: number): number {
+    const aspect = this.camera.aspect || 1.77;
+    if (aspect >= 1.25) return baseVerticalFov;
+    const clampedAspect = Math.max(0.45, aspect);
+    const halfBaseRad = THREE.MathUtils.degToRad(baseVerticalFov * 0.5);
+    const boost = Math.pow(1.25 / clampedAspect, 0.62);
+    const adaptedRad = 2 * Math.atan(Math.tan(halfBaseRad) * boost);
+    return THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(adaptedRad), baseVerticalFov, 94);
+  }
+
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (typeof gl.fenceSync !== 'function') {
+      this.frameId = requestAnimationFrame(cb);
+      return;
+    }
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     const poll = () => {
@@ -4831,7 +4860,7 @@ export class DriftGameEngine {
     }
 
     this.camera.up.set(0, 1, 0);
-    this.camera.fov = 62;
+    this.camera.fov = this.getResponsiveFov(62);
     this.camera.updateProjectionMatrix();
     this.triggerEvent('JALAN BERPECAH · TERUSKAN MEMANDU', 'amber');
   }
@@ -5020,7 +5049,7 @@ export class DriftGameEngine {
       this.camera.up.set(0, 1, 0);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 52, 6, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(52), 6, dt);
       this.camera.updateProjectionMatrix();
     } else if (t < 8.2) {
       // Beat 2: Both cars paused at z = 20; drivers turn heads & share a quiet look before parting ways
@@ -5060,7 +5089,7 @@ export class DriftGameEngine {
           THREE.MathUtils.lerp(20.95, 20.75, uA),
         );
         this.camera.lookAt(2.51, 0.92, 20.02);
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 34, 16, dt);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(34), 16, dt);
       } else if (beatT < 4.0) {
         // Shot B: Clean front-gap 3/4 close-up into Friend's window & windshield (unobstructed)
         const uB = (beatT - 2.0) / 2.0;
@@ -5070,13 +5099,13 @@ export class DriftGameEngine {
           THREE.MathUtils.lerp(21.55, 21.35, uB),
         );
         this.camera.lookAt(-3.19, 0.92, 20.02);
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 33, 16, dt);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(33), 16, dt);
       } else {
         // Shot C: Iconic front two-shot under the Two-Way split gantry
         const uC = smooth01((beatT - 4.0) / 1.4);
         this.camera.position.set(0, THREE.MathUtils.lerp(1.22, 1.46, uC), THREE.MathUtils.lerp(25.8, 27.6, uC));
         this.camera.lookAt(0, 1.05, 20.0);
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 48, 12, dt);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(48), 12, dt);
       }
       this.camera.updateProjectionMatrix();
     } else if (t < this.tributeCinematicDuration) {
@@ -5182,7 +5211,7 @@ export class DriftGameEngine {
       this.camera.up.set(0, 1, 0);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 58, 5, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(58), 5, dt);
       this.camera.updateProjectionMatrix();
     } else {
       this.finishTributeCinematic();
@@ -5348,7 +5377,7 @@ export class DriftGameEngine {
     this.camera.up.set(0, 1, 0).applyAxisAngle(_vFwd, THREE.MathUtils.degToRad(this.photoRollDeg));
     this.camera.lookAt(_vLookTarget);
 
-    const nextFov = THREE.MathUtils.damp(this.camera.fov, this.photoZoomFov, 14, dt);
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(this.photoZoomFov), 14, dt);
     if (Math.abs(nextFov - this.camera.fov) > 0.02) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
@@ -5456,6 +5485,7 @@ export class DriftGameEngine {
 
   private handleContextRestored = (): void => {
     this.onContextStatus(false);
+    this.handleResize();
   };
 
   public dispose(): void {

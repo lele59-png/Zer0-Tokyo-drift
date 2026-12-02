@@ -96,7 +96,7 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="pointer-events-none fixed top-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400/50 bg-[#171207]/95 px-3 py-1 text-[11px] font-semibold text-amber-200 shadow-lg">
+    <div className="pointer-events-none fixed top-[max(0.75rem,var(--safe-top))] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400/50 bg-[#171207]/95 px-3 py-1 text-[11px] font-semibold text-amber-200 shadow-lg">
       <WifiOff className="h-3.5 w-3.5 text-amber-400" />
       <span>Mod Luar Talian · Aset cache digunakan</span>
     </div>

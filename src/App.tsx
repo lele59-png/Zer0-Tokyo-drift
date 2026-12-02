@@ -239,7 +239,15 @@ export default function App() {
   const [atmosphere, setAtmosphere] = useState<AtmosphereMode>('night');
   const [weather, setWeather] = useState<WeatherMode>('clear');
   const [muted, setMuted] = useState(false);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight < 520 : false,
+  );
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [canFullscreen] = useState(() =>
+    typeof document !== 'undefined' &&
+    typeof document.documentElement?.requestFullscreen === 'function' &&
+    window.location.protocol !== 'capacitor:',
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingLayout, setEditingLayout] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(loadSavedSettings);
@@ -323,21 +331,54 @@ export default function App() {
     };
   }, [lockLandscapeOrientation]);
 
-  // Track device orientation and keep renderer sized to true landscape orientation
+  const shouldAutoCollapseDock = useCallback(() => {
+    if (typeof window === 'undefined') return false;
+    const isCoarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    return isCoarse || window.innerWidth < 1024 || window.innerHeight < 580;
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    try {
+      if (!document.fullscreenElement) {
+        const req = document.documentElement.requestFullscreen?.();
+        if (req) {
+          void req
+            .then(() => {
+              lockLandscapeOrientation();
+            })
+            .catch(() => {
+              // Ignore if blocked by iframe or browser policy
+            });
+        }
+      } else {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    } catch {
+      // Ignore unsupported fullscreen API
+    }
+  }, [lockLandscapeOrientation]);
+
+  // Track device orientation, fullscreen state, and keep renderer sized to visual viewport
   useEffect(() => {
     const updateOrientation = () => {
       requestAnimationFrame(() => {
         window.dispatchEvent(new Event('resize'));
       });
     };
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      updateOrientation();
+    };
 
     window.addEventListener('orientationchange', updateOrientation);
     window.addEventListener('resize', updateOrientation);
     window.visualViewport?.addEventListener('resize', updateOrientation);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       window.removeEventListener('orientationchange', updateOrientation);
       window.removeEventListener('resize', updateOrientation);
       window.visualViewport?.removeEventListener('resize', updateOrientation);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
   }, []);
 
@@ -419,12 +460,15 @@ export default function App() {
     setIsPlaying(true);
     setSettingsOpen(false);
     setEditingLayout(false);
+    if (shouldAutoCollapseDock()) {
+      setDockCollapsed(true);
+    }
     if (gameMode === 'race') {
       engineRef.current?.startRace();
     } else {
       engineRef.current?.setPlaying(true);
     }
-  }, [gameMode, lockLandscapeOrientation]);
+  }, [gameMode, lockLandscapeOrientation, shouldAutoCollapseDock]);
 
   const handleSelectGameMode = useCallback((mode: GameMode) => {
     setGameMode(mode);
@@ -444,15 +488,21 @@ export default function App() {
     setBotLevel(nextLevel);
     setGameMode('race');
     setIsPlaying(true);
+    if (shouldAutoCollapseDock()) {
+      setDockCollapsed(true);
+    }
     engineRef.current?.setBotLevel(nextLevel);
     engineRef.current?.startRace();
-  }, [botLevel]);
+  }, [botLevel, shouldAutoCollapseDock]);
 
   const handleRestartRace = useCallback(() => {
     setGameMode('race');
     setIsPlaying(true);
+    if (shouldAutoCollapseDock()) {
+      setDockCollapsed(true);
+    }
     engineRef.current?.startRace();
-  }, []);
+  }, [shouldAutoCollapseDock]);
 
   const handleSelectCar = useCallback((id: CarId) => {
     setSelectedCar(id);
@@ -656,8 +706,11 @@ export default function App() {
     setIsPlaying(true);
     setSettingsOpen(false);
     setEditingLayout(false);
+    if (shouldAutoCollapseDock()) {
+      setDockCollapsed(true);
+    }
     engineRef.current?.restartTributeScene();
-  }, [lockLandscapeOrientation]);
+  }, [lockLandscapeOrientation, shouldAutoCollapseDock]);
 
   const handleTriggerTributeCinematic = useCallback(() => {
     lockLandscapeOrientation();
@@ -666,8 +719,11 @@ export default function App() {
     setIsPlaying(true);
     setSettingsOpen(false);
     setEditingLayout(false);
+    if (shouldAutoCollapseDock()) {
+      setDockCollapsed(true);
+    }
     engineRef.current?.triggerTributeCinematicNow();
-  }, [lockLandscapeOrientation]);
+  }, [lockLandscapeOrientation, shouldAutoCollapseDock]);
 
   const handleSkipTributeCinematic = useCallback(() => {
     engineRef.current?.skipTributeCinematic();
@@ -1036,6 +1092,9 @@ export default function App() {
           readyReplayVideo={readyReplayVideo}
           storagePermission={storagePermission}
           gallerySaveFeedback={gallerySaveFeedback}
+          isFullscreen={isFullscreen}
+          canFullscreen={canFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
           onStartGame={handleStartGame}
           onSelectGameMode={handleSelectGameMode}
           onSelectBotLevel={handleSelectBotLevel}
