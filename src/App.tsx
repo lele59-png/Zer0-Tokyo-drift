@@ -221,9 +221,6 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(loadSavedSettings);
   const [touchLayout, setTouchLayout] = useState<TouchLayoutMap>(loadSavedTouchLayout);
   const [showTouchControls, setShowTouchControls] = useState(true);
-  const [isPortraitViewport, setIsPortraitViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
-  );
   const [contextLost, setContextLost] = useState(false);
   const [telemetry, setTelemetry] = useState<HudTelemetry>(INITIAL_TELEMETRY);
   const [photoHudHidden, setPhotoHudHidden] = useState(false);
@@ -276,7 +273,6 @@ export default function App() {
   // Track device orientation and keep renderer sized to true landscape orientation
   useEffect(() => {
     const updateOrientation = () => {
-      setIsPortraitViewport(window.innerHeight > window.innerWidth);
       requestAnimationFrame(() => {
         window.dispatchEvent(new Event('resize'));
       });
@@ -667,7 +663,6 @@ export default function App() {
           settingsOpen={settingsOpen}
           editingLayout={editingLayout}
           showTouchControls={showTouchControls}
-          isPortraitViewport={isPortraitViewport}
           contextLost={contextLost}
           settings={settings}
           touchLayout={touchLayout}
@@ -709,7 +704,6 @@ export default function App() {
           onUpdatePhotoSettings={handleUpdatePhotoSettings}
           onResetPhotoCamera={handleResetPhotoCamera}
           onCapturePhoto={handleCapturePhoto}
-          onRequestLandscapeLock={lockLandscapeOrientation}
           onSavePhotoToGallery={handleSavePhotoToGallery}
           onDeleteAlbumPhoto={handleDeleteAlbumPhoto}
           onClearPhotoAlbum={handleClearPhotoAlbum}

@@ -34,7 +34,6 @@ import {
   Route,
   Share2,
   SlidersHorizontal,
-  Smartphone,
   Snowflake,
   Sparkles,
   Sun,
@@ -101,7 +100,6 @@ interface GameHudProps {
   settingsOpen: boolean;
   editingLayout: boolean;
   showTouchControls: boolean;
-  isPortraitViewport: boolean;
   contextLost: boolean;
   settings: GameSettings;
   touchLayout: TouchLayoutMap;
@@ -143,7 +141,6 @@ interface GameHudProps {
   onUpdatePhotoSettings: (patch: Partial<Omit<PhotoModeState, 'active'>>) => void;
   onResetPhotoCamera: () => void;
   onCapturePhoto: () => void;
-  onRequestLandscapeLock: () => void;
   onSavePhotoToGallery: (entry: PhotoAlbumEntry, preferShareSheet?: boolean) => void;
   onDeleteAlbumPhoto: (id: string) => void;
   onClearPhotoAlbum: () => void;
@@ -210,7 +207,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   settingsOpen,
   editingLayout,
   showTouchControls,
-  isPortraitViewport,
   contextLost,
   settings,
   touchLayout,
@@ -252,7 +248,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   onUpdatePhotoSettings,
   onResetPhotoCamera,
   onCapturePhoto,
-  onRequestLandscapeLock,
   onSavePhotoToGallery,
   onDeleteAlbumPhoto,
   onClearPhotoAlbum,
@@ -1806,16 +1801,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {photoAlbum.length > 0 ? ` (${photoAlbum.length})` : ''}
                 </span>
               </button>
-              {isPortraitViewport && (
-                <button
-                  type="button"
-                  onClick={onRequestLandscapeLock}
-                  className="flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 px-3 py-2 font-display text-xs font-semibold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Smartphone className="h-3.5 w-3.5 text-amber-300" />
-                  <span>Kunci Orientation Landskap</span>
-                </button>
-              )}
               {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
                 <button
                   type="button"
@@ -2890,26 +2875,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-2 text-[11px] text-slate-300">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Smartphone className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                          <span className="font-semibold text-slate-200">
-                            Sentiasa Orientation Landskap
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={onRequestLandscapeLock}
-                            className="rounded-md border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-                          >
-                            {isPortraitViewport
-                              ? 'Kunci Orientation Landskap'
-                              : 'Orientation: Landskap ✓'}
-                          </button>
-                          <PWAInstallButton />
-                        </div>
-                    </div>
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-300">
+                        <span>Sentiasa Orientation Landskap: Aktif</span>
+                        <PWAInstallButton />
+                      </div>
                   </div>
                 </div>
               </div>
