@@ -67,6 +67,8 @@ import {
   CAR_SKINS,
   CarId,
   CarSkinId,
+  ClutchMode,
+  ClutchShapeId,
   ControlInputs,
   CUSTOM_LIVERIES,
   FpsLimit,
@@ -361,6 +363,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [activeBrake, setActiveBrake] = useState(false);
   const [activeDrift, setActiveDrift] = useState(false);
   const [activeClutch, setActiveClutch] = useState(false);
+  const [clutchSliderLevel, setClutchSliderLevel] = useState(0);
   const [clutchTutorialOpen, setClutchTutorialOpen] = useState(false);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.visualViewport?.width ?? window.innerWidth : 1280,
@@ -511,7 +514,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   useEffect(() => {
     if (!activeSpec.hasClutch) return;
     try {
-      const seenKey = 'touge_drift_clutch_tutorial_seen_v1';
+      const seenKey = 'touge_drift_clutch_tutorial_seen_v2';
       if (!localStorage.getItem(seenKey)) {
         localStorage.setItem(seenKey, '1');
         setClutchTutorialOpen(true);
@@ -559,12 +562,13 @@ export const GameHud: React.FC<GameHudProps> = ({
       if (shouldResetClutch) {
         pedalPointerRef.current.clutch = null;
         setActiveClutch(false);
+        setClutchSliderLevel(0);
       }
       onTouchInput({
         throttle: false,
         brake: false,
         handbrake: false,
-        ...(shouldResetClutch ? { clutch: false } : {}),
+        ...(shouldResetClutch ? { clutch: false, clutchAnalog: 0 } : {}),
         steerAnalog: undefined,
       });
     }
@@ -580,12 +584,22 @@ export const GameHud: React.FC<GameHudProps> = ({
   ]);
 
   useEffect(() => {
-    if (!activeSpec.hasClutch && activeClutch) {
+    if (!activeSpec.hasClutch && (activeClutch || clutchSliderLevel > 0)) {
       pedalPointerRef.current.clutch = null;
       setActiveClutch(false);
-      onTouchInput({ clutch: false });
+      setClutchSliderLevel(0);
+      onTouchInput({ clutch: false, clutchAnalog: 0 });
     }
-  }, [activeSpec.hasClutch, activeClutch, onTouchInput]);
+  }, [activeSpec.hasClutch, activeClutch, clutchSliderLevel, onTouchInput]);
+
+  useEffect(() => {
+    if (telemetry.isParked && (activeClutch || clutchSliderLevel > 0)) {
+      pedalPointerRef.current.clutch = null;
+      setActiveClutch(false);
+      setClutchSliderLevel(0);
+      onTouchInput({ clutch: false, clutchAnalog: 0 });
+    }
+  }, [telemetry.isParked, activeClutch, clutchSliderLevel, onTouchInput]);
 
   const speedLinesOpacity =
     !editingLayout && !isPhoto && !telemetry.isParked && (isPlaying || isReplay)
@@ -657,6 +671,26 @@ export const GameHud: React.FC<GameHudProps> = ({
     }
   };
 
+  const computeClutchFromPointer = (
+    el: HTMLElement,
+    clientY: number,
+  ): number => {
+    const rect = el.getBoundingClientRect();
+    const pad = Math.min(14, rect.height * 0.12);
+    const usableH = Math.max(12, rect.height - pad * 2);
+    const raw = 1 - (clientY - (rect.top + pad)) / usableH;
+    return Math.round(Math.min(1, Math.max(0, raw)) * 100) / 100;
+  };
+
+  const applyClutchSliderValue = (nextVal: number) => {
+    setClutchSliderLevel(nextVal);
+    setActiveClutch(nextVal > 0.05);
+    onTouchInput({
+      clutchAnalog: nextVal,
+      clutch: nextVal > 0.06,
+    });
+  };
+
   const releasePedal = (
     pedal: 'throttle' | 'brake' | 'handbrake' | 'clutch',
     e: React.PointerEvent<HTMLElement>,
@@ -677,8 +711,9 @@ export const GameHud: React.FC<GameHudProps> = ({
       setActiveBrake(false);
       onTouchInput({ brake: false });
     } else if (pedal === 'clutch') {
-      setActiveClutch(false);
-      onTouchInput({ clutch: false });
+      if (settings.clutchMode === 'spring' || clutchSliderLevel <= 0.08) {
+        applyClutchSliderValue(0);
+      }
     } else {
       setActiveDrift(false);
       onTouchInput({ handbrake: false });
@@ -767,6 +802,36 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
               </label>
 
+              {selectedEditButton === 'clutch' && (
+                <div className="flex items-center gap-1 rounded-lg border border-cyan-400/35 bg-slate-900 p-0.5">
+                  <span className="px-1.5 text-[10px] font-semibold text-cyan-200">
+                    Bentuk:
+                  </span>
+                  {(
+                    [
+                      { id: 'slider', label: 'Gelangsar' },
+                      { id: 'pedal', label: 'Pedal' },
+                      { id: 'compact', label: 'Padat' },
+                    ] as Array<{ id: ClutchShapeId; label: string }>
+                  ).map((shape) => (
+                    <button
+                      key={shape.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ ...settings, clutchShape: shape.id })
+                      }
+                      className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                        settings.clutchShape === shape.id
+                          ? 'bg-cyan-400 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {shape.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() =>
@@ -805,11 +870,19 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          {/* Draggable Touch Controls (Stereng, Gas, Brek & Handbrake Park) */}
+          {/* Draggable Touch Controls (Stereng, Klac, Gas, Brek, Handbrake & Kunci) */}
           {(Object.keys(TOUCH_BUTTON_META) as TouchButtonId[]).map((btnId) => {
             const pos = touchLayout[btnId];
             const meta = TOUCH_BUTTON_META[btnId];
             const selected = selectedEditButton === btnId;
+            const dynamicWidthClass =
+              btnId === 'clutch'
+                ? settings.clutchShape === 'pedal'
+                  ? 'h-24 w-24 rounded-xl'
+                  : settings.clutchShape === 'compact'
+                    ? 'h-22 w-14 rounded-xl'
+                    : 'h-28 w-16 rounded-xl'
+                : meta.widthClass;
             return (
               <div
                 key={btnId}
@@ -827,7 +900,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 className={`pointer-events-auto fixed touch-none flex items-center justify-center font-display text-xs font-bold cursor-grab active:cursor-grabbing ${
                   btnId === 'steering'
                     ? 'rounded-full p-1'
-                    : `border-2 ${meta.widthClass} ${meta.colorClass}`
+                    : `border-2 ${dynamicWidthClass} ${meta.colorClass}`
                 } ${
                   selected
                     ? 'ring-2 ring-amber-400 border-dashed border-amber-300'
@@ -1423,10 +1496,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                         setClutchTutorialOpen(true);
                       }}
                       className="inline-flex items-center gap-1 rounded border border-cyan-400/45 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
-                      title="Buka Tutorial Klac & Kunci"
+                      title="Buka Panduan Klac & Kunci"
                     >
                       <HelpCircle className="h-2.5 w-2.5 text-cyan-300" />
-                      <span>Tutorial Klac</span>
+                      <span>Panduan Klac</span>
                     </button>
                   </>
                 )}
@@ -1740,55 +1813,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               activeSpec.hasClutch &&
               !telemetry.engineRunning &&
               !showTouchControls && (
-                <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border-2 border-red-400/75 bg-[#0c0d16]/95 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-[0_6px_22px_rgba(0,0,0,0.75)]">
+                <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border-2 border-amber-400/75 bg-[#0c0d16]/95 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-[0_6px_22px_rgba(0,0,0,0.75)]">
                   <div className="flex flex-col text-left leading-tight">
                     <span className="font-display text-[10px] sm:text-[11px] font-black tracking-wide text-red-300">
                       {telemetry.engineStalled ? 'ENJIN MATI!' : 'ENJIN BELUM HIDUP'}
                     </span>
                     <span className="text-[9px] sm:text-[10px] font-medium text-slate-300">
-                      Tahan KLAC + tekan KUNCI
+                      Tekan KUNCI (E) terus · Tak perlu klac
                     </span>
                   </div>
-
-                  {(() => {
-                    const quickClutchPressed = activeClutch || telemetry.clutchPressed;
-                    const quickClutchPct = Math.round(
-                      Math.min(1, Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure)) * 100,
-                    );
-                    return (
-                      <button
-                        type="button"
-                        onContextMenu={(e) => e.preventDefault()}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          pedalPointerRef.current.clutch = e.pointerId;
-                          try {
-                            e.currentTarget.setPointerCapture(e.pointerId);
-                          } catch {
-                            // ignore
-                          }
-                          setActiveClutch(true);
-                          onTouchInput({ clutch: true });
-                        }}
-                        onPointerUp={(e) => releasePedal('clutch', e)}
-                        onPointerCancel={(e) => releasePedal('clutch', e)}
-                        onLostPointerCapture={(e) => releasePedal('clutch', e)}
-                        className={`relative overflow-hidden touch-none select-none rounded-lg border-2 px-2.5 py-1.5 font-display text-[11px] font-black transition-all duration-100 ease-out cursor-pointer ${
-                          quickClutchPressed
-                            ? 'translate-y-[2px] scale-95 border-cyan-200 bg-cyan-600/80 text-white ring-2 ring-cyan-300 shadow-[0_0_14px_rgba(34,211,238,0.65)]'
-                            : 'border-cyan-400/70 bg-[#071822] text-cyan-200'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          style={{ width: `${quickClutchPct}%` }}
-                          className="pointer-events-none absolute inset-y-0 left-0 bg-cyan-400/35 transition-[width] duration-100 ease-out"
-                        />
-                        <span className="relative z-10">TAHAN KLAC (Q)</span>
-                      </button>
-                    );
-                  })()}
 
                   <button
                     type="button"
@@ -1803,14 +1836,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                         onTurnIgnition();
                       }
                     }}
-                    className={`flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-display text-xs font-black tracking-wide transition-all cursor-pointer ${
-                      activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed
-                        ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.75)] animate-pulse'
-                        : 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
-                    }`}
+                    className="flex items-center gap-1.5 rounded-lg border-2 border-amber-200 bg-amber-400 px-3 py-1.5 font-display text-xs font-black tracking-wide text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.75)] animate-pulse cursor-pointer"
                   >
                     <KeyRound className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                    <span>KUNCI (E)</span>
+                    <span>KUNCI (E) ON</span>
                   </button>
 
                   <button
@@ -1819,7 +1848,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     className="flex items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2 py-1.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
                   >
                     <HelpCircle className="h-3.5 w-3.5" />
-                    <span>Tutorial</span>
+                    <span>Panduan</span>
                   </button>
                 </div>
               )}
@@ -1941,12 +1970,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
                 {telemetry.hasClutch && !telemetry.engineRunning && (
                   <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-red-300">
-                    ENJIN MATI · TEKAN KLAC + KUNCI
+                    ENJIN MATI · TEKAN KUNCI (E)
                   </div>
                 )}
                 {telemetry.hasClutch && telemetry.engineRunning && telemetry.lowRpmWarning && (
                   <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-amber-300 animate-pulse">
-                    RPM RENDAH · TEKAN KLAC!
+                    RPM RENDAH · NAIKKAN KLAC!
                   </div>
                 )}
                 {(() => {
@@ -1954,7 +1983,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     Math.min(1, Math.max(activeGas ? 1 : 0, telemetry.throttlePressure)) * 100,
                   );
                   const hudClutchPct = Math.round(
-                    Math.min(1, Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure)) * 100,
+                    Math.min(1, Math.max(clutchSliderLevel, telemetry.clutchPressure)) * 100,
                   );
                   return (
                     <div className="mt-1.5 flex items-center justify-end gap-2 border-t border-white/10 pt-1">
@@ -2511,55 +2540,25 @@ export const GameHud: React.FC<GameHudProps> = ({
               )
             )}
 
-            {/* Manual Clutch Ignition Bar (Pre-Game: Key is present before engine starts, disappears once running) */}
+            {/* Manual Clutch Ignition Bar (Pre-Game: Key can turn ON directly without Clutch!) */}
             {activeSpec.hasClutch && (
               telemetry.engineRunning ? (
-                <div className="flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-3 py-1 font-display text-[11px] font-bold text-emerald-200">
-                  <Check className="h-3.5 w-3.5 text-emerald-300" />
-                  <span>Enjin Hidup · Sedia Memandu (Q Klac)</span>
+                <div className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-3 py-1 font-display text-[11px] font-bold text-emerald-200">
+                  <span className="flex items-center gap-1.5">
+                    <Check className="h-3.5 w-3.5 text-emerald-300" />
+                    <span>Enjin Hidup · Naikkan Klac Sedikit + Gas &amp; Lepas Pelan² ke Bawah</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setClutchTutorialOpen(true)}
+                    className="flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                  >
+                    <HelpCircle className="h-3 w-3 text-cyan-300" />
+                    <span>Panduan</span>
+                  </button>
                 </div>
               ) : (
                 <div className="flex w-full flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-amber-400/45 bg-amber-950/35 px-2.5 py-1.5">
-                  {(() => {
-                    const preClutchPressed = activeClutch || telemetry.clutchPressed;
-                    const preClutchPct = Math.round(
-                      Math.min(1, Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure)) * 100,
-                    );
-                    return (
-                      <button
-                        type="button"
-                        onContextMenu={(e) => e.preventDefault()}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          pedalPointerRef.current.clutch = e.pointerId;
-                          try {
-                            e.currentTarget.setPointerCapture(e.pointerId);
-                          } catch {
-                            // ignore
-                          }
-                          setActiveClutch(true);
-                          onTouchInput({ clutch: true });
-                        }}
-                        onPointerUp={(e) => releasePedal('clutch', e)}
-                        onPointerCancel={(e) => releasePedal('clutch', e)}
-                        onLostPointerCapture={(e) => releasePedal('clutch', e)}
-                        className={`relative overflow-hidden touch-none select-none flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-display text-xs font-black tracking-wide transition-all duration-100 ease-out cursor-pointer ${
-                          preClutchPressed
-                            ? 'translate-y-[2px] scale-95 border-cyan-200 bg-cyan-600/80 text-white ring-2 ring-cyan-300/70 shadow-[0_0_14px_rgba(34,211,238,0.6)]'
-                            : 'border-cyan-400/70 bg-[#071822]/95 text-cyan-200 hover:bg-cyan-900/40'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          style={{ width: `${preClutchPct}%` }}
-                          className="pointer-events-none absolute inset-y-0 left-0 bg-cyan-400/35 transition-[width] duration-100 ease-out"
-                        />
-                        <span className="relative z-10">TAHAN KLAC (Q)</span>
-                      </button>
-                    );
-                  })()}
-
                   <button
                     type="button"
                     onPointerDown={(e) => {
@@ -2573,19 +2572,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                         onTurnIgnition();
                       }
                     }}
-                    className={`flex items-center gap-1.5 rounded-lg border-2 px-3.5 py-1.5 font-display text-xs font-black tracking-wide transition-all cursor-pointer ${
-                      activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed
-                        ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.6)] animate-pulse'
-                        : 'border-amber-400/75 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
-                    }`}
+                    className="flex items-center gap-1.5 rounded-lg border-2 border-amber-200 bg-amber-400 px-3.5 py-1.5 font-display text-xs font-black tracking-wide text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.6)] animate-pulse cursor-pointer"
                   >
-                    <KeyRound
-                      className={`h-4 w-4 transition-transform duration-200 ${
-                        activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed
-                          ? 'rotate-45'
-                          : ''
-                      }`}
-                    />
+                    <KeyRound className="h-4 w-4 rotate-45" />
                     <span>KUNCI (E) · HIDUPKAN ENJIN</span>
                   </button>
 
@@ -2595,12 +2584,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                     className="flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1.5 font-display text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
                   >
                     <HelpCircle className="h-3.5 w-3.5 text-cyan-300" />
-                    <span>Tutorial Klac</span>
+                    <span>Panduan Klac</span>
                   </button>
 
                   {!isShortLandscape && (
                     <span className="text-[10px] font-medium text-amber-200/90">
-                      Tahan/Tekan Klac dahulu, kemudian tekan Kunci
+                      Kunci boleh ON terus tanpa klac
                     </span>
                   )}
                 </div>
@@ -2901,117 +2890,186 @@ export const GameHud: React.FC<GameHudProps> = ({
             );
           })()}
 
-          {/* Clutch Pedal (shown for cars with Manual Clutch) with Real-Time Pressure Animation */}
+          {/* Variable & Shape-Adjustable Clutch Slider/Pedal (for Manual Clutch cars) */}
           {activeSpec.hasClutch && (() => {
-            const clutchPressed = activeClutch || telemetry.clutchPressed;
-            const clutchPressure = Math.min(
+            const displayLevel = Math.min(
               1,
-              Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure),
+              Math.max(clutchSliderLevel, telemetry.clutchPressure),
             );
-            const clutchFillPct = Math.round(clutchPressure * 100);
+            const clutchFillPct = Math.round(displayLevel * 100);
+            const inBiteZone = clutchFillPct >= 14 && clutchFillPct <= 60;
             const kickChargePct = Math.round(
               Math.min(1, Math.max(0, telemetry.clutchKickCharge)) * 100,
             );
-            const isKickCharged = clutchPressed && kickChargePct >= 25;
-            const litClutchBars = Math.round((clutchFillPct / 100) * 3);
+            const isKickCharged = displayLevel > 0.08 && kickChargePct >= 25;
+            const shapeDims =
+              settings.clutchShape === 'pedal'
+                ? 'h-28 w-24'
+                : settings.clutchShape === 'compact'
+                  ? 'h-24 w-14'
+                  : 'h-32 w-18';
 
             return (
-              <button
-                type="button"
-                aria-label="Pedal Klac"
-                onContextMenu={(e) => e.preventDefault()}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  pedalPointerRef.current.clutch = e.pointerId;
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // ignore capture failure
-                  }
-                  setActiveClutch(true);
-                  onTouchInput({ clutch: true });
-                }}
-                onPointerUp={(e) => releasePedal('clutch', e)}
-                onPointerCancel={(e) => releasePedal('clutch', e)}
-                onLostPointerCapture={(e) => releasePedal('clutch', e)}
+              <div
                 style={{
-                  left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.clutch.x}%, calc(100% - var(--safe-right) - 34px))`,
-                  top: `clamp(calc(var(--safe-top) + 46px), ${effectiveTouchLayout.clutch.y}%, calc(100% - var(--safe-bottom) - 42px))`,
+                  left: `clamp(calc(var(--safe-left) + 38px), ${effectiveTouchLayout.clutch.x}%, calc(100% - var(--safe-right) - 38px))`,
+                  top: `clamp(calc(var(--safe-top) + 56px), ${effectiveTouchLayout.clutch.y}%, calc(100% - var(--safe-bottom) - 56px))`,
                   transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.clutch.scale * compactTouchScale})`,
                 }}
-                className="pointer-events-auto fixed touch-none select-none h-18 w-16 bg-transparent p-0 cursor-pointer"
+                className="pointer-events-auto fixed touch-none select-none"
               >
-                <div
-                  className={`relative flex h-full w-full flex-col items-center justify-between overflow-hidden rounded-xl border-2 py-1.5 px-2 font-display text-xs font-bold transition-all duration-100 ease-out ${
-                    clutchPressed
-                      ? isKickCharged
-                        ? 'translate-y-[3px] scale-[0.93] border-amber-200 bg-cyan-950/95 text-white ring-2 ring-amber-300/85 shadow-[0_0_22px_rgba(34,211,238,0.8)]'
-                        : 'translate-y-[3px] scale-[0.93] border-cyan-200 bg-cyan-950/90 text-white ring-2 ring-cyan-300/85 shadow-[0_0_18px_rgba(34,211,238,0.65)]'
-                      : !telemetry.engineRunning
-                        ? 'border-cyan-300 bg-[#082433]/95 text-cyan-100 ring-2 ring-cyan-400/75 animate-pulse shadow-lg'
-                        : 'border-cyan-400/60 bg-[#071822]/92 text-cyan-200 shadow-lg'
-                  }`}
-                >
-                  {/* Rising real-time hydraulic clutch pressure fill */}
+                <div className="relative">
                   <div
-                    aria-hidden="true"
-                    style={{ height: `${clutchFillPct}%` }}
-                    className={`pointer-events-none absolute inset-x-0 bottom-0 transition-[height,opacity] duration-100 ease-out ${
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Gelangsar Klac Boleh Ubah (0% bawah = Lepas, 100% atas = Tekan Penuh)"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={clutchFillPct}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      pedalPointerRef.current.clutch = e.pointerId;
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore capture failure
+                      }
+                      const nextVal = computeClutchFromPointer(e.currentTarget, e.clientY);
+                      applyClutchSliderValue(nextVal);
+                    }}
+                    onPointerMove={(e) => {
+                      if (pedalPointerRef.current.clutch !== e.pointerId) return;
+                      e.preventDefault();
+                      const nextVal = computeClutchFromPointer(e.currentTarget, e.clientY);
+                      applyClutchSliderValue(nextVal);
+                    }}
+                    onPointerUp={(e) => releasePedal('clutch', e)}
+                    onPointerCancel={(e) => releasePedal('clutch', e)}
+                    onLostPointerCapture={(e) => releasePedal('clutch', e)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        applyClutchSliderValue(Math.min(1, clutchSliderLevel + 0.1));
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        applyClutchSliderValue(Math.max(0, clutchSliderLevel - 0.1));
+                      }
+                    }}
+                    className={`relative flex ${shapeDims} flex-col items-center justify-between overflow-hidden rounded-xl border-2 py-1.5 px-1.5 font-display text-xs font-bold transition-colors duration-100 cursor-ns-resize shadow-xl ${
                       isKickCharged
-                        ? 'bg-gradient-to-t from-cyan-500/85 via-sky-400/50 to-amber-300/30 border-t-2 border-amber-200/90'
-                        : `bg-gradient-to-t from-cyan-500/80 via-cyan-400/45 to-cyan-300/15 ${
-                            clutchFillPct > 4 ? 'border-t-2 border-cyan-200/90' : ''
-                          }`
+                        ? 'border-amber-200 bg-cyan-950/95 text-white ring-2 ring-amber-300/80 shadow-[0_0_20px_rgba(251,191,36,0.65)]'
+                        : inBiteZone
+                          ? 'border-emerald-300 bg-[#06221c]/95 text-emerald-100 ring-2 ring-emerald-400/75 shadow-[0_0_18px_rgba(16,185,129,0.6)]'
+                          : displayLevel > 0.06
+                            ? 'border-cyan-200 bg-cyan-950/92 text-white ring-2 ring-cyan-300/75 shadow-[0_0_18px_rgba(34,211,238,0.6)]'
+                            : telemetry.engineRunning && telemetry.speedKmh < 5
+                              ? 'border-cyan-300/90 bg-[#071822]/95 text-cyan-100 ring-2 ring-cyan-400/55'
+                              : 'border-cyan-400/60 bg-[#071822]/92 text-cyan-200'
                     }`}
-                  />
-
-                  {/* Segmented clutch travel bars */}
-                  <div className="relative z-10 flex w-full flex-col-reverse gap-1">
-                    {[0, 1, 2].map((barIdx) => (
-                      <span
-                        key={barIdx}
-                        className={`h-0.5 w-full rounded-full transition-all duration-100 ${
-                          barIdx < litClutchBars
-                            ? isKickCharged
-                              ? 'bg-amber-200 shadow-[0_0_7px_rgba(253,224,71,0.9)]'
-                              : 'bg-cyan-200 shadow-[0_0_7px_rgba(165,243,252,0.9)]'
-                            : 'bg-cyan-300/40'
-                        }`}
-                      />
-                    ))}
-                  </div>
-
-                  {/* Clutch label + real-time bite/kick pressure status */}
-                  <div className="relative z-10 flex flex-col items-center leading-tight">
-                    <span className="tracking-wider">KLAC</span>
-                    <span
-                      className={`font-mono-tabular text-[8px] font-bold transition-colors ${
-                        isKickCharged
-                          ? 'text-amber-200'
-                          : clutchPressed
-                            ? 'text-cyan-100'
-                            : 'text-cyan-300/80'
-                      }`}
-                    >
-                      {isKickCharged
-                        ? `KICK ${kickChargePct}%`
-                        : clutchPressed
-                          ? `${clutchFillPct}%`
-                          : 'KICK (Q)'}
-                    </span>
-                  </div>
-
-                  {/* Subtle bottom clutch-kick charge strip */}
-                  {kickChargePct > 0 && (
+                  >
+                    {/* Highlighted Bite Zone Band (18% .. 58% from bottom) */}
                     <div
                       aria-hidden="true"
-                      style={{ width: `${kickChargePct}%` }}
-                      className="pointer-events-none absolute bottom-0 left-0 h-1 bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.9)] transition-[width] duration-75"
+                      style={{ bottom: '18%', height: '40%' }}
+                      className="pointer-events-none absolute inset-x-0 border-y border-dashed border-emerald-300/55 bg-emerald-400/15"
                     />
-                  )}
+
+                    {/* Rising real-time hydraulic clutch level fill */}
+                    <div
+                      aria-hidden="true"
+                      style={{ height: `${clutchFillPct}%` }}
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 transition-[height] duration-75 ease-out ${
+                        isKickCharged
+                          ? 'bg-gradient-to-t from-cyan-500/80 via-sky-400/50 to-amber-300/35 border-t-2 border-amber-200'
+                          : inBiteZone
+                            ? 'bg-gradient-to-t from-emerald-500/80 via-cyan-400/45 to-emerald-200/30 border-t-2 border-emerald-200'
+                            : `bg-gradient-to-t from-cyan-500/80 via-cyan-400/45 to-cyan-300/20 ${
+                                clutchFillPct > 4 ? 'border-t-2 border-cyan-200' : ''
+                              }`
+                      }`}
+                    />
+
+                    {/* Top Marker */}
+                    <div className="relative z-10 flex w-full items-center justify-between px-0.5 text-[8px] font-bold tracking-wider text-cyan-200/90">
+                      <span>KLAC</span>
+                      <span className="font-mono-tabular">{clutchFillPct}%</span>
+                    </div>
+
+                    {/* Center Bite Zone Guide */}
+                    <div className="relative z-10 flex flex-col items-center text-center leading-tight pointer-events-none">
+                      <span
+                        className={`rounded px-1 py-0.5 text-[8px] font-black tracking-wide ${
+                          inBiteZone
+                            ? 'bg-emerald-400 text-slate-950'
+                            : isKickCharged
+                              ? 'bg-amber-300 text-slate-950'
+                              : 'bg-slate-950/65 text-emerald-300/90'
+                        }`}
+                      >
+                        {isKickCharged
+                          ? `KICK ${kickChargePct}%`
+                          : inBiteZone
+                            ? 'ZON GIGIT'
+                            : 'GIGIT'}
+                      </span>
+                    </div>
+
+                    {/* Bottom 0% Release Marker */}
+                    <div className="relative z-10 flex w-full items-center justify-center rounded bg-slate-950/70 px-1 py-0.5 text-[8px] font-black tracking-wider text-slate-200">
+                      {clutchFillPct <= 5 ? 'LEPAS (0%)' : '▼ KE BAWAH'}
+                    </div>
+
+                    {/* Draggable Thumb Indicator Bar */}
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        bottom: `calc(${Math.min(92, Math.max(8, clutchFillPct))}% - 5px)`,
+                      }}
+                      className={`pointer-events-none absolute inset-x-1 h-2.5 rounded-full border shadow-md transition-[bottom] duration-75 ${
+                        inBiteZone
+                          ? 'border-white bg-emerald-300'
+                          : displayLevel > 0.06
+                            ? 'border-white bg-cyan-300'
+                            : 'border-cyan-200/70 bg-slate-200/85'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Direct Drag Handle to reposition Clutch widget freely */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Seret untuk alih widget Klac"
+                    title="Seret untuk gerakkan widget Klac"
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => handleEditPointerDown('clutch', e)}
+                    onPointerMove={(e) => handleEditPointerMove('clutch', e)}
+                    onPointerUp={(e) => handleEditPointerUp('clutch', e)}
+                    onPointerCancel={(e) => handleEditPointerUp('clutch', e)}
+                    className="absolute -top-2.5 -right-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-cyan-300/75 bg-[#0d1320] text-cyan-300 shadow-md cursor-grab active:cursor-grabbing hover:bg-slate-800"
+                  >
+                    <Move className="h-3 w-3" />
+                  </div>
+
+                  {/* Cycle Clutch Shape quick button */}
+                  <button
+                    type="button"
+                    aria-label="Ubah bentuk Klac"
+                    title="Tukar bentuk Klac (Gelangsar / Pedal / Padat)"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      const order: ClutchShapeId[] = ['slider', 'pedal', 'compact'];
+                      const nextIdx = (order.indexOf(settings.clutchShape) + 1) % order.length;
+                      onUpdateSettings({ ...settings, clutchShape: order[nextIdx] });
+                    }}
+                    className="absolute -top-2.5 -left-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-emerald-300/75 bg-[#061d17] text-emerald-200 shadow-md hover:bg-emerald-900 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                  </button>
                 </div>
-              </button>
+              </div>
             );
           })()}
 
@@ -3121,10 +3179,8 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           )}
 
-          {/* Movable & Resizable Ignition Key Widget (for Manual Clutch cars) */}
+          {/* Movable & Resizable Ignition Key Widget (for Manual Clutch cars — works without clutch!) */}
           {activeSpec.hasClutch && (() => {
-            const clutchReady =
-              activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed;
             const engineOn = telemetry.engineRunning;
             return (
               <div
@@ -3154,9 +3210,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     className={`flex h-16 w-26 flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-2.5 py-1.5 font-display shadow-xl transition-all duration-150 cursor-pointer ${
                       engineOn
                         ? 'border-emerald-400/70 bg-[#081a14]/92 text-emerald-200 hover:border-emerald-300'
-                        : clutchReady
-                          ? 'border-amber-200 bg-amber-400 text-slate-950 ring-2 ring-amber-300/85 shadow-[0_0_22px_rgba(251,191,36,0.75)] animate-pulse'
-                          : 'border-red-400/80 bg-[#1c0b0e]/95 text-amber-100 ring-2 ring-red-500/45 shadow-[0_0_16px_rgba(239,68,68,0.4)]'
+                        : 'border-amber-200 bg-amber-400 text-slate-950 ring-2 ring-amber-300/85 shadow-[0_0_22px_rgba(251,191,36,0.75)] animate-pulse'
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
@@ -3164,35 +3218,23 @@ export const GameHud: React.FC<GameHudProps> = ({
                         className={`h-4 w-4 transition-transform duration-200 ${
                           engineOn
                             ? 'rotate-90 text-emerald-300'
-                            : clutchReady
-                              ? 'rotate-45 text-slate-950'
-                              : 'text-amber-300'
+                            : 'rotate-45 text-slate-950'
                         }`}
                       />
                       <span className="text-[11px] font-black tracking-wide">
-                        {engineOn
-                          ? 'ENJIN ON'
-                          : clutchReady
-                            ? 'PUTAR!'
-                            : 'KUNCI (E)'}
+                        {engineOn ? 'ENJIN ON' : 'KUNCI (E)'}
                       </span>
                     </div>
                     <span
                       className={`text-[9px] font-bold tracking-wide ${
-                        engineOn
-                          ? 'text-emerald-300/85'
-                          : clutchReady
-                            ? 'text-slate-900'
-                            : 'text-red-300'
+                        engineOn ? 'text-emerald-300/85' : 'text-slate-900'
                       }`}
                     >
                       {engineOn
                         ? telemetry.speedKmh < 4
                           ? 'TEKAN MATI'
                           : 'HIDUP ✓'
-                        : clutchReady
-                          ? 'KLAC SIAP · TEKAN'
-                          : 'KLAC + KUNCI'}
+                        : 'TEKAN ON'}
                     </span>
                   </button>
 
@@ -3216,8 +3258,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {!engineOn && (
                     <button
                       type="button"
-                      aria-label="Buka Tutorial Klac"
-                      title="Tutorial Klac"
+                      aria-label="Buka Panduan Klac"
+                      title="Panduan Klac"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => setClutchTutorialOpen(true)}
                       className="absolute -top-2.5 -left-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-cyan-300/75 bg-[#071822] text-cyan-200 shadow-md hover:bg-cyan-900 cursor-pointer"
@@ -3823,10 +3865,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
+                    onClick={() => {
                     onUpdateSettings({
                       steerSensitivityLeft: 1.0,
                       steerSensitivityRight: 1.0,
+                      clutchSensitivity: 1.0,
+                      clutchShape: 'slider',
+                      clutchMode: 'sticky',
                       graphicsQuality: 'medium',
                       fpsLimit: 60,
                       tireSmokeEnabled: true,
@@ -3843,7 +3888,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
             <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {/* Column 1: Steering Left & Right Sensitivity + Touch Layout Customizer */}
+                  {/* Column 1: Steering & Clutch Sensitivity + Touch Layout Customizer */}
                   <div className="flex flex-col gap-3">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-slate-200">
@@ -3925,6 +3970,103 @@ export const GameHud: React.FC<GameHudProps> = ({
                       />
                     </label>
 
+                    {/* Clutch Sensitivity, Shape & Mode */}
+                    <div className="border-t border-white/10 pt-2.5 flex flex-col gap-2">
+                      <label className="flex flex-col gap-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="font-semibold text-cyan-200">
+                            Sensitiviti Klac (Q / Gelangsar)
+                          </span>
+                          <span className="font-mono-tabular text-slate-100">
+                            {settings.clutchSensitivity.toFixed(2)}x ·{' '}
+                            {settings.clutchSensitivity < 0.8
+                              ? 'Lembut'
+                              : settings.clutchSensitivity > 1.3
+                                ? 'Agresif'
+                                : 'Seimbang'}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.4}
+                          max={2.0}
+                          step={0.05}
+                          value={settings.clutchSensitivity}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              ...settings,
+                              clutchSensitivity: parseFloat(e.target.value),
+                            })
+                          }
+                          className="h-1.5 w-full cursor-pointer accent-cyan-400"
+                        />
+                        <span className="text-[10px] text-slate-400">
+                          Rendah = lebih pemaaf ketika lepas pelan² · Tinggi = cepat lompat/respon lumba.
+                        </span>
+                      </label>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <div className="mb-1 text-[10px] font-semibold text-slate-400">
+                            Bentuk Klac
+                          </div>
+                          <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-900 p-0.5">
+                            {(
+                              [
+                                { id: 'slider', label: 'Gelangsar' },
+                                { id: 'pedal', label: 'Pedal' },
+                                { id: 'compact', label: 'Padat' },
+                              ] as Array<{ id: ClutchShapeId; label: string }>
+                            ).map((shape) => (
+                              <button
+                                key={shape.id}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSettings({ ...settings, clutchShape: shape.id })
+                                }
+                                className={`rounded-md py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                                  settings.clutchShape === shape.id
+                                    ? 'bg-cyan-400 text-slate-950'
+                                    : 'text-slate-300 hover:bg-slate-800'
+                                }`}
+                              >
+                                {shape.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 text-[10px] font-semibold text-slate-400">
+                            Mod Kawalan Klac
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-0.5">
+                            {(
+                              [
+                                { id: 'sticky', label: 'Kekal' },
+                                { id: 'spring', label: 'Pegas' },
+                              ] as Array<{ id: ClutchMode; label: string }>
+                            ).map((mode) => (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSettings({ ...settings, clutchMode: mode.id })
+                                }
+                                className={`rounded-md py-1 text-[10px] font-bold transition-colors cursor-pointer ${
+                                  settings.clutchMode === mode.id
+                                    ? 'bg-emerald-400 text-slate-950'
+                                    : 'text-slate-300 hover:bg-slate-800'
+                                }`}
+                              >
+                                {mode.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Touch Button Layout Controls */}
                     <div className="border-t border-white/10 pt-2.5">
                       <div className="flex items-center justify-between gap-2">
@@ -3984,7 +4126,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                           className="flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
                         >
                           <BookOpen className="h-3.5 w-3.5 text-cyan-300" />
-                          <span>Tutorial Klac</span>
+                          <span>Panduan Klac</span>
                         </button>
                       </div>
                     </div>
@@ -4246,17 +4388,17 @@ export const GameHud: React.FC<GameHudProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-full w-[min(700px,96cqw)] flex-col overflow-hidden rounded-xl border border-cyan-400/45 bg-[#080d16]/98 text-xs text-slate-200 shadow-2xl"
+            className="flex max-h-full w-[min(720px,96cqw)] flex-col overflow-hidden rounded-xl border border-cyan-400/45 bg-[#080d16]/98 text-xs text-slate-200 shadow-2xl"
           >
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <BookOpen className="h-4 w-4 text-cyan-300 shrink-0" />
                 <div className="min-w-0">
                   <h2 className="font-display text-sm font-bold text-slate-100 truncate">
-                    Tutorial Klac Manual & Kunci Enjin
+                    Panduan Klac Boleh Ubah &amp; Kunci Enjin
                   </h2>
                   <p className="text-[11px] text-slate-400 truncate">
-                    Panduan lengkap Supra RZ &amp; 180SX (Transmisi Manual)
+                    Supra RZ &amp; 180SX · Cara hidupkan enjin, mula jalan &amp; kawal klac
                   </p>
                 </div>
               </div>
@@ -4277,21 +4419,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <span className="text-[11px] font-semibold text-cyan-200">
                     Status Semasa:
                   </span>
-                  <span
-                    className={`rounded px-2 py-0.5 font-display text-[10px] font-black ${
-                      activeClutch || telemetry.clutchPressed
-                        ? 'bg-cyan-400 text-slate-950'
-                        : telemetry.clutchPrimed
-                          ? 'bg-cyan-500/35 text-cyan-100 border border-cyan-300/60'
-                          : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    KLAC:{' '}
-                    {activeClutch || telemetry.clutchPressed
-                      ? 'DITEKAN'
-                      : telemetry.clutchPrimed
-                        ? 'SIAP (2.5s)'
-                        : 'LEPAS'}
+                  <span className="rounded border border-cyan-400/40 bg-slate-900 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-cyan-200">
+                    KLAC: {Math.round(Math.max(clutchSliderLevel, telemetry.clutchPressure) * 100)}%
                   </span>
                   <span
                     className={`rounded px-2 py-0.5 font-display text-[10px] font-black ${
@@ -4304,53 +4433,55 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </span>
                 </div>
                 <span className="text-[10px] text-slate-300">
-                  Seret ikon <Move className="inline h-3 w-3 text-amber-300" /> pada widget Kunci untuk alih posisi.
+                  Sensitiviti Klac:{' '}
+                  <strong className="text-cyan-300">{settings.clutchSensitivity.toFixed(2)}x</strong>
                 </span>
               </div>
 
-              {/* 4 Tutorial Steps */}
+              {/* 4 Tutorial Steps matching exact mechanics */}
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div className="rounded-lg border border-amber-400/35 bg-slate-900/80 p-3">
                   <div className="flex items-center gap-2 font-display text-xs font-bold text-amber-300">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[11px] font-black text-slate-950">
                       1
                     </span>
-                    <span>Hidupkan Enjin (Klac + Kunci)</span>
+                    <span>Kunci Boleh ON Tanpa Klac</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    Tekan atau tahan butang <strong className="text-cyan-300">KLAC (Q)</strong>{' '}
-                    dahulu, kemudian terus tekan widget <strong className="text-amber-300">KUNCI (E)</strong>.
-                    Mod 1-jari disokong: selepas tekan KLAC, kunci kekal sedia selama{' '}
-                    <strong className="text-white">2.5 saat</strong>!
+                    Tekan widget <strong className="text-amber-300">KUNCI (E)</strong> terus untuk
+                    menghidupkan enjin — <strong className="text-white">tidak perlu tahan klac</strong>.
+                    Seret ikon <Move className="inline h-3 w-3 text-amber-300" /> untuk alih posisi Kunci.
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-red-400/35 bg-slate-900/80 p-3">
-                  <div className="flex items-center gap-2 font-display text-xs font-bold text-red-300">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-400 text-[11px] font-black text-slate-950">
-                      2
-                    </span>
-                    <span>Elak Enjin Mati (Stall)</span>
-                  </div>
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    Apabila membrek hampir berhenti (<strong className="text-white">&lt; 12 km/j</strong>),
-                    tekan <strong className="text-cyan-300">KLAC (Q)</strong> supaya enjin tidak mati.
-                    Jika amaran <em>RPM RENDAH</em> muncul, tekan KLAC segera!
-                  </p>
-                </div>
-
-                <div className="rounded-lg border border-emerald-400/35 bg-slate-900/80 p-3">
+                <div className="rounded-lg border border-emerald-400/40 bg-slate-900/80 p-3">
                   <div className="flex items-center gap-2 font-display text-xs font-bold text-emerald-300">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-400 text-[11px] font-black text-slate-950">
-                      3
+                      2
                     </span>
-                    <span>Tukar Gear Lancar</span>
+                    <span>Cara Mula Jalan (Klac Sedikit + Gas)</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    Semasa memecut dengan <strong className="text-emerald-300">GAS (W)</strong>,
-                    tekan <strong className="text-cyan-300">KLAC</strong> seketika dan lepaskan untuk
-                    menukar gear dengan lancar (<strong className="text-cyan-200">KLAC LANCAR</strong>)
-                    dan elak sentakan enjin.
+                    Naikkan gelangsar <strong className="text-cyan-300">KLAC</strong> sedikit ke{' '}
+                    <strong className="text-emerald-300">ZON GIGIT (~25%–55%)</strong>, kemudian tekan{' '}
+                    <strong className="text-emerald-300">GAS</strong>, lalu{' '}
+                    <strong className="text-white">lepaskan KLAC pelan² ke bawah (0%)</strong> untuk
+                    bergerak lancar!
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-red-400/40 bg-slate-900/80 p-3">
+                  <div className="flex items-center gap-2 font-display text-xs font-bold text-red-300">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-400 text-[11px] font-black text-slate-950">
+                      3
+                    </span>
+                    <span>Jika Klac Dilepaskan Secara Tiba²</span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    • <strong className="text-amber-300">Jika GAS ditekan:</strong> kereta akan{' '}
+                    <strong className="text-white">melompat sedikit secara mengejut</strong> ke hadapan!<br />
+                    • <strong className="text-red-300">Jika GAS tidak ditekan:</strong> enjin kereta akan{' '}
+                    <strong className="text-white">terus mati (stall)</strong> serta-merta!
                   </p>
                 </div>
 
@@ -4359,25 +4490,35 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-400 text-[11px] font-black text-slate-950">
                       4
                     </span>
-                    <span>Teknik Clutch Kick (Drift)</span>
+                    <span>Bentuk Boleh Ubah &amp; Sensitiviti</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    Di selekoh (<strong className="text-white">&gt; 24 km/j</strong>), tahan{' '}
-                    <strong className="text-cyan-300">KLAC + GAS</strong> hingga bar{' '}
-                    <strong className="text-amber-300">KICK %</strong> naik, kemudian{' '}
-                    <strong className="text-white">lepaskan KLAC</strong> sambil membelok untuk
-                    memulakan drift tajam!
+                    Tekan ikon <SlidersHorizontal className="inline h-3 w-3 text-emerald-300" /> pada
+                    widget Klac untuk ubah bentuk (<strong className="text-white">Gelangsar / Pedal / Padat</strong>),
+                    seret untuk alih posisi, dan atur{' '}
+                    <strong className="text-cyan-200">Sensitiviti Klac</strong> dalam{' '}
+                    <strong className="text-white">Tetapan</strong>.
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
                 <span>
-                  Tip: Anda boleh alih posisi &amp; saiz widget{' '}
-                  <strong className="text-amber-300">Kunci (E)</strong> serta{' '}
-                  <strong className="text-cyan-300">Klac (Q)</strong> seperti widget lain.
+                  Tip: Semasa drift laju (&gt; 20 km/j), naikkan Klac + Gas dan lepas cepat untuk{' '}
+                  <strong className="text-cyan-300">Clutch Kick!</strong>
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClutchTutorialOpen(false);
+                      onToggleSettings();
+                    }}
+                    className="flex items-center gap-1 rounded-lg border border-cyan-400/55 bg-cyan-500/15 px-3 py-1.5 font-display text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>Tetapan Sensitiviti Klac</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -4387,7 +4528,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     className="flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 font-display text-xs font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
                   >
                     <Move className="h-3.5 w-3.5" />
-                    <span>Susun Widget Kunci &amp; Klac</span>
+                    <span>Susun &amp; Ubah Bentuk</span>
                   </button>
                   <button
                     type="button"

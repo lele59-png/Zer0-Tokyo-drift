@@ -166,6 +166,8 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   clutchPrimed: false,
   clutchPressure: 0,
   clutchKickCharge: 0,
+  clutchBiteEngage: 0,
+  clutchHopActive: false,
   throttlePressed: false,
   throttlePressure: 0,
   engineRunning: true,
@@ -187,6 +189,20 @@ function loadSavedSettings(): GameSettings {
         typeof parsed.steerSensitivityRight === 'number'
           ? parsed.steerSensitivityRight
           : DEFAULT_GAME_SETTINGS.steerSensitivityRight,
+      clutchSensitivity:
+        typeof parsed.clutchSensitivity === 'number' && !Number.isNaN(parsed.clutchSensitivity)
+          ? Math.min(2.0, Math.max(0.4, parsed.clutchSensitivity))
+          : DEFAULT_GAME_SETTINGS.clutchSensitivity,
+      clutchShape:
+        parsed.clutchShape === 'slider' ||
+        parsed.clutchShape === 'pedal' ||
+        parsed.clutchShape === 'compact'
+          ? parsed.clutchShape
+          : DEFAULT_GAME_SETTINGS.clutchShape,
+      clutchMode:
+        parsed.clutchMode === 'sticky' || parsed.clutchMode === 'spring'
+          ? parsed.clutchMode
+          : DEFAULT_GAME_SETTINGS.clutchMode,
       graphicsQuality:
         parsed.graphicsQuality === 'low' ||
         parsed.graphicsQuality === 'medium' ||

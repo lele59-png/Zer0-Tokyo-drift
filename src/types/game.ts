@@ -286,9 +286,16 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type FpsLimit = 30 | 60 | 120 | 0; // 0 = unlimited / native vsync
 
+export type ClutchShapeId = 'slider' | 'pedal' | 'compact';
+
+export type ClutchMode = 'sticky' | 'spring';
+
 export interface GameSettings {
   steerSensitivityLeft: number;  // 0.5 .. 2.5
   steerSensitivityRight: number; // 0.5 .. 2.5
+  clutchSensitivity: number;     // 0.4 .. 2.0
+  clutchShape: ClutchShapeId;
+  clutchMode: ClutchMode;
   graphicsQuality: GraphicsQuality;
   fpsLimit: FpsLimit;
   tireSmokeEnabled: boolean;
@@ -298,6 +305,9 @@ export interface GameSettings {
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
   steerSensitivityLeft: 1.0,
   steerSensitivityRight: 1.0,
+  clutchSensitivity: 1.0,
+  clutchShape: 'slider',
+  clutchMode: 'sticky',
   graphicsQuality: 'medium',
   fpsLimit: 60,
   tireSmokeEnabled: true,
@@ -1232,6 +1242,8 @@ export interface HudTelemetry {
   clutchPrimed: boolean;
   clutchPressure: number;   // 0..1
   clutchKickCharge: number; // 0..1
+  clutchBiteEngage: number; // 0..1 progressive bite engagement
+  clutchHopActive: boolean; // true briefly on sudden clutch drop jump
   throttlePressed: boolean;
   throttlePressure: number; // 0..1
   engineRunning: boolean;
@@ -1252,25 +1264,25 @@ export type TouchLayoutMap = Record<TouchButtonId, TouchButtonPosition>;
 export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded', TouchLayoutMap> = {
   classic: {
     steering: { x: 15, y: 69, scale: 1.08 },
-    clutch: { x: 64, y: 55, scale: 0.94 },
-    handbrake: { x: 64, y: 74, scale: 0.96 },
-    brake: { x: 77, y: 73, scale: 1.0 },
+    clutch: { x: 64, y: 48, scale: 0.96 },
+    handbrake: { x: 64, y: 76, scale: 0.96 },
+    brake: { x: 77, y: 74, scale: 1.0 },
     throttle: { x: 90, y: 70, scale: 1.08 },
     ignition: { x: 50, y: 26, scale: 1.0 },
   },
   ergonomic: {
     steering: { x: 16, y: 67, scale: 1.15 },
-    clutch: { x: 78, y: 53, scale: 0.94 },
-    handbrake: { x: 66, y: 64, scale: 0.96 },
-    brake: { x: 78, y: 74, scale: 1.0 },
+    clutch: { x: 78, y: 46, scale: 0.96 },
+    handbrake: { x: 66, y: 66, scale: 0.96 },
+    brake: { x: 78, y: 76, scale: 1.0 },
     throttle: { x: 91, y: 69, scale: 1.12 },
-    ignition: { x: 64, y: 45, scale: 1.0 },
+    ignition: { x: 64, y: 38, scale: 1.0 },
   },
   lefthanded: {
     throttle: { x: 10, y: 70, scale: 1.08 },
-    brake: { x: 23, y: 73, scale: 1.0 },
-    handbrake: { x: 36, y: 74, scale: 0.96 },
-    clutch: { x: 36, y: 55, scale: 0.94 },
+    brake: { x: 23, y: 74, scale: 1.0 },
+    handbrake: { x: 36, y: 76, scale: 0.96 },
+    clutch: { x: 36, y: 48, scale: 0.96 },
     steering: { x: 85, y: 69, scale: 1.08 },
     ignition: { x: 50, y: 26, scale: 1.0 },
   },
@@ -1283,5 +1295,6 @@ export interface ControlInputs {
   right: boolean;
   handbrake: boolean;
   clutch?: boolean;
-  steerAnalog?: number; // -1 (full right) .. +1 (full left)
+  clutchAnalog?: number; // 0 (fully released / engaged) .. 1 (fully pressed / disengaged)
+  steerAnalog?: number;  // -1 (full right) .. +1 (full left)
 }

@@ -317,7 +317,14 @@ export class DriftGameEngine {
   private parkedRevRpm = 0.16;
   private parkThrottleHintTimer = 0;
   private clutchPressed = false;
-  private prevClutchPressed = false;
+  private clutchLevel = 0; // 0 (released/engaged at bottom) .. 1 (pressed/disengaged at top)
+  private prevClutchLevel = 0;
+  private clutchDropRate = 0;
+  private clutchLaunchPrimed = false;
+  private clutchBiteZonePeak = 0;
+  private clutchHopTimer = 0;
+  private readonly clutchHopDuration = 0.36;
+  private standstillGasWarnCooldown = 0;
   private clutchRevCharge = 0;
   private clutchKickTimer = 0;
   private clutchLaunchTimer = 0;
@@ -511,6 +518,7 @@ export class DriftGameEngine {
     right: false,
     handbrake: false,
     clutch: false,
+    clutchAnalog: undefined,
     steerAnalog: undefined,
   };
 
@@ -1153,7 +1161,13 @@ export class DriftGameEngine {
     this.carRig.exhaustFlame.visible = false;
     this.exhaustFlameTimer = 0;
     this.clutchPressed = false;
-    this.prevClutchPressed = false;
+    this.clutchLevel = 0;
+    this.prevClutchLevel = 0;
+    this.clutchDropRate = 0;
+    this.clutchLaunchPrimed = false;
+    this.clutchBiteZonePeak = 0;
+    this.clutchHopTimer = 0;
+    this.standstillGasWarnCooldown = 0;
     this.lastClutchHeldAtMs = 0;
     this.clutchRevCharge = 0;
     this.clutchKickTimer = 0;
@@ -1169,6 +1183,7 @@ export class DriftGameEngine {
     this.gearShiftBoostTimer = 0;
     this.shiftBogTimer = 0;
     this.lastShiftGearNum = 1;
+    this.carRig.chassisGroup.position.y = 0;
     this.carRig.root.position.copy(this.pos);
     this.carRig.root.rotation.set(this.carSlopePitch, this.yaw, this.carSlopeRoll);
     this.scene.add(this.carRig.root);
@@ -1283,7 +1298,10 @@ export class DriftGameEngine {
 
   public setTouchInputs(inputs: Partial<ControlInputs>): void {
     this.touchInputs = { ...this.touchInputs, ...inputs };
-    if (inputs.clutch && this.carSpec.hasClutch) {
+    if (
+      this.carSpec.hasClutch &&
+      (inputs.clutch || (inputs.clutchAnalog !== undefined && inputs.clutchAnalog > 0.05))
+    ) {
       this.lastClutchHeldAtMs = performance.now();
     }
     if (
@@ -1291,19 +1309,26 @@ export class DriftGameEngine {
       inputs.brake ||
       inputs.handbrake ||
       inputs.clutch ||
+      (inputs.clutchAnalog !== undefined && inputs.clutchAnalog > 0.05) ||
       (inputs.steerAnalog !== undefined && Math.abs(inputs.steerAnalog) > 0.02)
     ) {
       this.audio.unlock();
     }
   }
 
+  private getRequestedClutchLevel(): number {
+    if (!this.carSpec.hasClutch) return 0;
+    if (this.keysDown.has('KeyQ') || this.keysDown.has('KeyK')) {
+      return 1;
+    }
+    if (this.touchInputs.clutchAnalog !== undefined) {
+      return THREE.MathUtils.clamp(this.touchInputs.clutchAnalog, 0, 1);
+    }
+    return this.touchInputs.clutch ? 1 : 0;
+  }
+
   private isClutchHeldNow(): boolean {
-    return Boolean(
-      this.carSpec.hasClutch &&
-        (this.keysDown.has('KeyQ') ||
-          this.keysDown.has('KeyK') ||
-          Boolean(this.touchInputs.clutch)),
-    );
+    return this.getRequestedClutchLevel() > 0.06;
   }
 
   private isClutchPrimedForIgnition(): boolean {
@@ -1328,7 +1353,7 @@ export class DriftGameEngine {
         this.parkedRevRpm = 0;
         this.exhaustFlameTimer = 0;
         this.audio.playEngineStall();
-        this.triggerEvent('ENJIN DIMATIKAN · TEKAN KLAC + KUNCI HIDUPKAN', 'amber');
+        this.triggerEvent('ENJIN DIMATIKAN · TEKAN KUNCI UNTUK HIDUPKAN', 'amber');
         this.hudEmitTimer = 1;
         return false;
       }
@@ -1336,25 +1361,22 @@ export class DriftGameEngine {
       this.hudEmitTimer = 1;
       return true;
     }
-    if (!this.isClutchPrimedForIgnition()) {
-      this.audio.playIgnitionFail();
-      this.triggerEvent('TEKAN KLAC (Q) DAHULU, BARU TEKAN KUNCI (E)!', 'red');
-      this.hudEmitTimer = 1;
-      return false;
-    }
 
+    // Kunci kini boleh ON terus tanpa perlu tekan klac!
     this.engineRunning = true;
     this.engineStalled = false;
     this.lastClutchHeldAtMs = 0;
     this.lowRpmStallTimer = 0;
     this.lowRpmWarning = false;
     this.wasCruisingInGear = false;
+    this.clutchLaunchPrimed = false;
+    this.clutchBiteZonePeak = 0;
     this.postIgnitionGraceTimer = 1.65;
     this.clutchFreeRevRpm = 0.44;
     this.exhaustFlameTimer = 0.14;
     this.audio.setEngineActive(!document.hidden && !this.photoModeActive && !this.replayActive);
     this.audio.playStarterStart();
-    this.triggerEvent('ENJIN HIDUP! LEPAS KLAC & TEKAN GAS', 'cyan');
+    this.triggerEvent('ENJIN HIDUP! NAIKKAN KLAC SEDIKIT + GAS UNTUK JALAN', 'cyan');
     this.hudEmitTimer = 1;
     return true;
   }
@@ -1366,6 +1388,9 @@ export class DriftGameEngine {
     this.lowRpmStallTimer = 0;
     this.lowRpmWarning = false;
     this.wasCruisingInGear = false;
+    this.clutchLaunchPrimed = false;
+    this.clutchBiteZonePeak = 0;
+    this.clutchHopTimer = 0;
     this.clutchRevCharge = 0;
     this.clutchKickTimer = 0;
     this.clutchLaunchTimer = 0;
@@ -2217,7 +2242,13 @@ export class DriftGameEngine {
     this.bodyPitch = 0;
     this.isParked = false;
     this.clutchPressed = false;
-    this.prevClutchPressed = false;
+    this.clutchLevel = 0;
+    this.prevClutchLevel = 0;
+    this.clutchDropRate = 0;
+    this.clutchLaunchPrimed = false;
+    this.clutchBiteZonePeak = 0;
+    this.clutchHopTimer = 0;
+    this.standstillGasWarnCooldown = 0;
     this.clutchRevCharge = 0;
     this.clutchKickTimer = 0;
     this.clutchLaunchTimer = 0;
@@ -2230,6 +2261,7 @@ export class DriftGameEngine {
     this.gearShiftBoostTimer = 0;
     this.shiftBogTimer = 0;
     this.lastShiftGearNum = 1;
+    this.carRig.chassisGroup.position.y = 0;
     if (!this.isPlaying) {
       this.engineRunning = !this.carSpec.hasClutch;
       this.engineStalled = false;
@@ -2428,11 +2460,8 @@ export class DriftGameEngine {
         this.keysDown.has('ShiftLeft') ||
         this.keysDown.has('ShiftRight') ||
         this.touchInputs.handbrake,
-      clutch:
-        Boolean(this.carSpec.hasClutch) &&
-        (this.keysDown.has('KeyQ') ||
-          this.keysDown.has('KeyK') ||
-          Boolean(this.touchInputs.clutch)),
+      clutch: this.isClutchHeldNow(),
+      clutchAnalog: this.getRequestedClutchLevel(),
       steerAnalog: this.touchInputs.steerAnalog,
     };
   }
@@ -2454,6 +2483,7 @@ export class DriftGameEngine {
           right: false,
           handbrake: false,
           clutch: false,
+          clutchAnalog: 0,
           steerAnalog: 0,
         };
 
@@ -2536,17 +2566,68 @@ export class DriftGameEngine {
     // Weather grip & surface traction modifiers
     const wSpec = WEATHER_SPECS[this.weather];
 
-    // Manual Clutch, Gear Shift Assist & Engine Stall logic (for cars with hasClutch)
+    // Manual Variable Clutch, Progressive Bite Zone, Sudden Drop Jump/Stall & Gear Shift logic
+    const clutchSens = THREE.MathUtils.clamp(this.settings.clutchSensitivity ?? 1.0, 0.4, 2.0);
     this.clutchKickTimer = Math.max(0, this.clutchKickTimer - dt);
     this.clutchLaunchTimer = Math.max(0, this.clutchLaunchTimer - dt);
     this.postIgnitionGraceTimer = Math.max(0, this.postIgnitionGraceTimer - dt);
     this.gearShiftBoostTimer = Math.max(0, this.gearShiftBoostTimer - dt);
     this.shiftBogTimer = Math.max(0, this.shiftBogTimer - dt);
+    this.clutchHopTimer = Math.max(0, this.clutchHopTimer - dt);
+    this.standstillGasWarnCooldown = Math.max(0, this.standstillGasWarnCooldown - dt);
 
-    const clutchHeld = Boolean(
-      this.carSpec.hasClutch && inputs.clutch && !this.isParked && !isCountingDown,
+    const isKeyClutch =
+      Boolean(this.carSpec.hasClutch) &&
+      (this.keysDown.has('KeyQ') || this.keysDown.has('KeyK')) &&
+      this.isPlaying &&
+      !this.isParked &&
+      !isCountingDown;
+
+    const requestedClutch =
+      this.carSpec.hasClutch && !this.isParked && !isCountingDown
+        ? this.isPlaying
+          ? (inputs.clutchAnalog ?? (inputs.clutch ? 1 : 0))
+          : this.getRequestedClutchLevel()
+        : 0;
+
+    const prevLevel = this.clutchLevel;
+    const clutchDampLambda = isKeyClutch
+      ? 8.5 * clutchSens
+      : this.touchInputs.clutchAnalog !== undefined
+        ? 20 * Math.max(0.75, clutchSens)
+        : 4.0 * clutchSens;
+
+    this.clutchLevel = THREE.MathUtils.damp(
+      this.clutchLevel,
+      requestedClutch,
+      clutchDampLambda,
+      dt,
     );
-    this.clutchPressed = clutchHeld;
+    if (requestedClutch <= 0.005 && this.clutchLevel < 0.01) {
+      this.clutchLevel = 0;
+    }
+
+    const instDropRate = dt > 0.0001 ? Math.max(0, (prevLevel - this.clutchLevel) / dt) : 0;
+    this.clutchDropRate = Math.max(
+      instDropRate,
+      THREE.MathUtils.damp(this.clutchDropRate, instDropRate, 10, dt),
+    );
+
+    const clutchFullyDisengaged = Boolean(
+      this.carSpec.hasClutch && this.clutchLevel >= 0.72 && !this.isParked && !isCountingDown,
+    );
+    const clutchHeld = Boolean(
+      this.carSpec.hasClutch && this.clutchLevel > 0.06 && !this.isParked && !isCountingDown,
+    );
+    const biteCoupling = !this.carSpec.hasClutch
+      ? 1.0
+      : this.clutchLevel >= 0.72
+        ? 0.0
+        : this.clutchLevel <= 0.08
+          ? 1.0
+          : THREE.MathUtils.clamp((0.72 - this.clutchLevel) / 0.64, 0, 1);
+
+    this.clutchPressed = clutchHeld || (!this.isPlaying && this.isClutchHeldNow());
     if (this.isClutchHeldNow()) {
       this.lastClutchHeldAtMs = performance.now();
     }
@@ -2557,14 +2638,13 @@ export class DriftGameEngine {
       inputs.throttle ? 18 : 12,
       dt,
     );
-    const clutchTarget =
-      clutchHeld || (!this.isPlaying && this.isClutchHeldNow()) ? 1 : 0;
-    this.clutchPressure = THREE.MathUtils.damp(
-      this.clutchPressure,
-      clutchTarget,
-      clutchTarget > 0 ? 18 : 13,
-      dt,
-    );
+    this.clutchPressure = this.clutchLevel;
+
+    // Reset standstill takeoff priming whenever the car stops with clutch down at 0%
+    if (speedKmh < 1.8 && !inputs.throttle && this.clutchLevel <= 0.06 && this.clutchBiteZonePeak <= 0.08) {
+      this.wasCruisingInGear = false;
+      this.clutchLaunchPrimed = false;
+    }
 
     const currentGearBandNum = Math.min(
       6,
@@ -2572,17 +2652,19 @@ export class DriftGameEngine {
     );
     if (this.carSpec.hasClutch && this.engineRunning && !clutchHeld && this.isPlaying) {
       if (currentGearBandNum > this.lastShiftGearNum && speedKmh > 22) {
-        // Upshift without pressing clutch has slight mechanical shift bog
         this.shiftBogTimer = 0.24;
       }
       this.lastShiftGearNum = currentGearBandNum;
     }
 
-    if (clutchHeld) {
+    // Track partial/full clutch lift and evaluate release behavior
+    if (this.carSpec.hasClutch && this.clutchLevel >= 0.14 && !this.isParked && !isCountingDown) {
+      this.clutchLaunchPrimed = true;
+      this.clutchBiteZonePeak = Math.max(this.clutchBiteZonePeak, this.clutchLevel);
       this.clutchHeldDuration += dt;
       if (this.engineRunning) {
         this.clutchRevCharge = THREE.MathUtils.clamp(
-          this.clutchRevCharge + (inputs.throttle ? dt * 2.2 : -dt * 1.4),
+          this.clutchRevCharge + (inputs.throttle ? dt * 2.1 * Math.max(0.75, clutchSens) : -dt * 1.2),
           0,
           1,
         );
@@ -2591,47 +2673,59 @@ export class DriftGameEngine {
       }
       this.lowRpmStallTimer = 0;
       this.lowRpmWarning = false;
-    } else if (this.prevClutchPressed) {
-      // Clutch released!
-      if (this.carSpec.hasClutch && this.engineRunning && this.isPlaying && !this.isParked && !isCountingDown) {
+    } else if (
+      this.carSpec.hasClutch &&
+      this.clutchLevel <= 0.08 &&
+      this.clutchBiteZonePeak >= 0.16 &&
+      !this.isParked &&
+      !isCountingDown
+    ) {
+      // Clutch was raised ("sedikit" or full) and just released down to 0%
+      if (this.engineRunning && this.isPlaying) {
         const justStartedAtRest =
-          this.postIgnitionGraceTimer > 0 && speedKmh < 4 && !inputs.brake;
+          this.postIgnitionGraceTimer > 0 && speedKmh < 3.5 && !inputs.brake && !inputs.throttle && this.clutchDropRate < 2.2;
+        const suddenThreshold = 2.15 / Math.sqrt(clutchSens);
+        const isSuddenDrop = this.clutchDropRate >= suddenThreshold;
+
         if (!justStartedAtRest) {
-          if (inputs.brake && !inputs.throttle && speedKmh < 26) {
-            this.stallEngine('ENJIN MATI · KLAC DILEPAS SEMASA BREK');
-          } else if (
-            !inputs.throttle &&
-            speedKmh < 18 &&
-            this.clutchHeldDuration >= 0.16 &&
-            this.clutchFreeRevRpm < 0.32
-          ) {
-            this.stallEngine('ENJIN MATI · KLAC DILEPAS TERLALU CEPAT');
-          } else if (
-            inputs.throttle &&
-            speedKmh < 7 &&
-            this.clutchHeldDuration >= 0.24 &&
-            this.clutchRevCharge < 0.14 &&
-            this.clutchFreeRevRpm < 0.28
-          ) {
-            this.stallEngine('ENJIN MATI · RPM TERLALU RENDAH');
-          } else if (inputs.throttle && this.clutchRevCharge >= 0.25) {
-            if (speedKmh > 20 && Math.abs(rawSteerDir) > 0.14) {
-              this.clutchKickTimer = 0.44;
-              this.angularVel += Math.sign(rawSteerDir) * (1.7 + this.clutchRevCharge * 1.35);
-              this.exhaustFlameTimer = 0.2;
-              this.triggerEvent('CLUTCH KICK!!', 'cyan');
-            } else if (speedKmh <= 38) {
-              this.clutchLaunchTimer = 0.48;
-              this.exhaustFlameTimer = 0.22;
-              this.triggerEvent('CLUTCH LAUNCH!!', 'amber');
-            } else if (speedKmh > 38) {
-              this.gearShiftBoostTimer = 0.68;
-              this.shiftBogTimer = 0;
-              this.lastShiftGearNum = currentGearBandNum;
-              this.exhaustFlameTimer = 0.14;
-              this.triggerEvent(`GEAR ${currentGearBandNum} · KLAC LANCAR`, 'cyan');
+          if (speedKmh > 20 && Math.abs(rawSteerDir) > 0.14 && inputs.throttle && this.clutchRevCharge >= 0.22) {
+            // High-speed drift Clutch Kick
+            this.clutchKickTimer = 0.44;
+            this.angularVel += Math.sign(rawSteerDir) * (1.7 + this.clutchRevCharge * 1.35);
+            this.exhaustFlameTimer = 0.2;
+            this.triggerEvent('CLUTCH KICK!!', 'cyan');
+          } else if (speedKmh < 30) {
+            if (!inputs.throttle) {
+              // Released clutch without pressing GAS -> immediate engine stall
+              this.stallEngine(
+                isSuddenDrop
+                  ? 'ENJIN MATI · KLAC LEPAS TIBA² TANPA GAS!'
+                  : 'ENJIN MATI · TEKAN GAS BILA LEPAS KLAC!',
+              );
+            } else if (isSuddenDrop && this.clutchBiteZonePeak >= 0.22) {
+              // Released clutch suddenly WITH GAS -> car jumps/lurches forward suddenly!
+              const jumpImpulse =
+                (4.3 + this.clutchBiteZonePeak * 3.5) * THREE.MathUtils.clamp(clutchSens, 0.75, 1.35);
+              vForward += jumpImpulse;
+              this.clutchHopTimer = this.clutchHopDuration;
+              this.bodyPitch = -0.068;
+              this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.36);
+              this.exhaustFlameTimer = 0.18;
+              this.clutchLaunchTimer = 0.36;
+              this.wasCruisingInGear = true;
+              this.clutchLaunchPrimed = true;
+              this.audio.playIgnitionFail();
+              this.triggerEvent('KLAC LEPAS TIBA² · KERETA MELOMPAT MENGEJUT!', 'red');
+            } else {
+              // Released clutch slowly downwards WITH GAS -> smooth takeoff!
+              this.wasCruisingInGear = true;
+              this.clutchLaunchPrimed = true;
+              this.clutchLaunchTimer = 0.25;
+              if (speedKmh < 20) {
+                this.triggerEvent('KLAC LANCAR · MULA BERGERAK!', 'cyan');
+              }
             }
-          } else if (inputs.throttle && speedKmh >= 24 && this.clutchHeldDuration >= 0.08) {
+          } else if (inputs.throttle && this.clutchHeldDuration >= 0.08) {
             this.gearShiftBoostTimer = 0.62;
             this.shiftBogTimer = 0;
             this.lastShiftGearNum = currentGearBandNum;
@@ -2639,22 +2733,37 @@ export class DriftGameEngine {
           }
         }
       }
+      this.clutchBiteZonePeak = 0;
       this.clutchRevCharge = 0;
       this.clutchHeldDuration = 0;
-    } else {
+    } else if (this.clutchLevel <= 0.08) {
       this.clutchRevCharge = Math.max(0, this.clutchRevCharge - dt * 2.5);
       this.clutchHeldDuration = 0;
     }
-    this.prevClutchPressed = clutchHeld;
 
-    // Low RPM Engine Stall check when clutch is engaged in gear at very low speed
+    // Also allow gradual driving while holding partial clutch in the Bite Zone with GAS
+    if (
+      this.carSpec.hasClutch &&
+      this.engineRunning &&
+      this.isPlaying &&
+      inputs.throttle &&
+      this.clutchLevel >= 0.08 &&
+      this.clutchLevel < 0.72 &&
+      speedKmh >= 4.5
+    ) {
+      this.wasCruisingInGear = true;
+    }
+
+    this.prevClutchLevel = this.clutchLevel;
+
+    // Low RPM Engine Stall check when clutch is fully engaged in gear at very low speed
     if (
       this.carSpec.hasClutch &&
       this.engineRunning &&
       this.isPlaying &&
       !this.isParked &&
       !isCountingDown &&
-      !clutchHeld &&
+      this.clutchLevel <= 0.08 &&
       this.postIgnitionGraceTimer <= 0
     ) {
       if (speedKmh >= 14) {
@@ -2680,29 +2789,50 @@ export class DriftGameEngine {
       this.lowRpmWarning = false;
     }
 
-    // Acceleration & Braking / Reverse (drivetrain disconnects when clutch is held; no gas power when engine off)
+    // Standstill launch guard: to move off from stop, must raise clutch slightly + gas + lower slowly
+    const needsStandstillClutch =
+      Boolean(this.carSpec.hasClutch) &&
+      speedKmh < 5.0 &&
+      !this.wasCruisingInGear &&
+      !this.clutchLaunchPrimed &&
+      this.clutchLevel < 0.12;
+
+    // Acceleration & Braking / Reverse (biteCoupling scales torque in Bite Zone; standstill requires priming clutch)
     let accelForce = 0;
-    if (this.engineRunning && inputs.throttle && !clutchHeld) {
-      const speedFactor = Math.max(0.25, 1 - Math.abs(vForward) / (this.carSpec.maxSpeed * 1.15));
-      const launchMult =
-        this.clutchLaunchTimer > 0
-          ? 1.48
-          : this.gearShiftBoostTimer > 0
-            ? 1.16
-            : this.shiftBogTimer > 0
-              ? 0.64
-              : 1.0;
-      accelForce = this.carSpec.accel * speedFactor * wSpec.accelMultiplier * launchMult;
+    if (this.engineRunning && inputs.throttle && !clutchFullyDisengaged) {
+      if (needsStandstillClutch) {
+        accelForce = 0;
+        if (this.isPlaying && !this.isParked && !isCountingDown && this.standstillGasWarnCooldown <= 0) {
+          this.standstillGasWarnCooldown = 1.75;
+          this.triggerEvent('NAIKKAN KLAC SEDIKIT (~30%) + GAS, LALU LEPAS PELAN²!', 'amber');
+        }
+      } else {
+        const speedFactor = Math.max(0.25, 1 - Math.abs(vForward) / (this.carSpec.maxSpeed * 1.15));
+        const launchMult =
+          this.clutchLaunchTimer > 0
+            ? 1.38
+            : this.gearShiftBoostTimer > 0
+              ? 1.16
+              : this.shiftBogTimer > 0
+                ? 0.64
+                : 1.0;
+        accelForce =
+          this.carSpec.accel *
+          speedFactor *
+          wSpec.accelMultiplier *
+          launchMult *
+          biteCoupling;
+      }
     } else if (!this.engineRunning && inputs.throttle && !this.prevThrottle && this.isPlaying) {
       this.audio.playIgnitionFail();
-      this.triggerEvent('ENJIN MATI! TEKAN KLAC (Q) + KUNCI (E)', 'red');
+      this.triggerEvent('ENJIN MATI! TEKAN KUNCI (E) UNTUK HIDUPKAN', 'red');
     }
 
     if (inputs.brake) {
       if (vForward > 1.5) {
         accelForce = -38 * wSpec.brakeMultiplier; // longer braking distance in rain/snow
-      } else if (this.engineRunning && !clutchHeld) {
-        accelForce = -16 * wSpec.accelMultiplier; // reverse gear (requires running engine)
+      } else if (this.engineRunning && !clutchFullyDisengaged && !needsStandstillClutch) {
+        accelForce = -16 * wSpec.accelMultiplier * biteCoupling; // reverse gear (requires running engine & bite)
       } else if (vForward > 0.08) {
         accelForce = -22 * wSpec.brakeMultiplier; // bring creeping car to full stop even when stalled
       }
@@ -2716,7 +2846,11 @@ export class DriftGameEngine {
 
     vForward += accelForce * dt;
     // Aerodynamic + rolling drag (free-rolling low engine braking when clutch is pressed)
-    const dragRate = clutchHeld ? 0.14 : inputs.throttle && this.engineRunning ? 0.2 : 0.65;
+    const dragRate = clutchFullyDisengaged
+      ? 0.14
+      : inputs.throttle && this.engineRunning && !needsStandstillClutch
+        ? 0.2
+        : 0.65;
     vForward *= Math.max(0, 1 - dragRate * dt);
     vForward = THREE.MathUtils.clamp(vForward, -16, this.carSpec.maxSpeed);
 
@@ -2724,7 +2858,12 @@ export class DriftGameEngine {
     const slipAngleRad = speed > 2.5 ? Math.atan2(vLateral, Math.abs(vForward) + 0.5) : 0;
     const slipAngleDeg = Math.abs(THREE.MathUtils.radToDeg(slipAngleRad));
     const isPowerOversteer =
-      this.engineRunning && !clutchHeld && inputs.throttle && Math.abs(rawSteerDir) > 0.32 && speedKmh > 28;
+      this.engineRunning &&
+      !clutchFullyDisengaged &&
+      biteCoupling > 0.35 &&
+      inputs.throttle &&
+      Math.abs(rawSteerDir) > 0.32 &&
+      speedKmh > 28;
     const isClutchKicking = this.clutchKickTimer > 0 && speed > 4.0;
 
     // Handbrake / Clutch-kick drops rear lateral grip sharply; rain/snow lowers lateral tire bite
@@ -2740,7 +2879,7 @@ export class DriftGameEngine {
       lateralGrip =
         THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor) *
         wSpec.gripMultiplier *
-        (clutchHeld ? 0.86 : 1.0);
+        (clutchFullyDisengaged ? 0.86 : 1.0);
     }
 
     // Yaw rate: crisp turn-in authority + realistic sensitivity scaling + handbrake/clutch kick
@@ -3231,9 +3370,14 @@ export class DriftGameEngine {
       -0.085,
       0.085,
     );
-    const targetPitch = THREE.MathUtils.clamp(-accelForce * 0.0018, -0.05, 0.05);
+    const hopProgress =
+      this.clutchHopTimer > 0 ? 1 - this.clutchHopTimer / this.clutchHopDuration : 0;
+    const hopOffsetY = this.clutchHopTimer > 0 ? Math.sin(hopProgress * Math.PI) * 0.24 : 0;
+    const hopPitch = this.clutchHopTimer > 0 ? -Math.sin(hopProgress * Math.PI) * 0.075 : 0;
+    const targetPitch = THREE.MathUtils.clamp(-accelForce * 0.0018 + hopPitch, -0.095, 0.06);
     this.bodyRoll = THREE.MathUtils.damp(this.bodyRoll, targetRoll, 10, dt);
-    this.bodyPitch = THREE.MathUtils.damp(this.bodyPitch, targetPitch, 10, dt);
+    this.bodyPitch = THREE.MathUtils.damp(this.bodyPitch, targetPitch, 11, dt);
+    this.carRig.chassisGroup.position.y = hopOffsetY;
     this.carRig.chassisGroup.rotation.z = this.bodyRoll;
     this.carRig.chassisGroup.rotation.x = this.bodyPitch;
 
@@ -3301,7 +3445,8 @@ export class DriftGameEngine {
       inputs.handbrake &&
       speedKmh >= 10 &&
       (slipAngleDeg >= 4.5 || Math.abs(rawSteerDir) > 0.12);
-    const isSmokeDrifting = slipThresholdExceeded || isHandbrakeSlide;
+    const isHopBurnout = this.isPlaying && !this.isParked && this.clutchHopTimer > 0.08;
+    const isSmokeDrifting = slipThresholdExceeded || isHandbrakeSlide || isHopBurnout;
 
     let smokeIntensity = 0;
     if (isSmokeDrifting) {
@@ -3318,11 +3463,13 @@ export class DriftGameEngine {
       );
       const handbrakeBoost = inputs.handbrake ? 0.2 : 0;
       const throttleBoost = inputs.throttle ? 0.12 : 0;
-      smokeIntensity = THREE.MathUtils.clamp(
-        0.14 + angleNorm * 0.54 + speedNorm * 0.24 + handbrakeBoost + throttleBoost,
-        0.16,
-        1.0,
-      );
+      smokeIntensity = isHopBurnout && !slipThresholdExceeded && !isHandbrakeSlide
+        ? 0.55
+        : THREE.MathUtils.clamp(
+            0.14 + angleNorm * 0.54 + speedNorm * 0.24 + handbrakeBoost + throttleBoost,
+            0.16,
+            1.0,
+          );
     }
 
     const sprayIntensity =
@@ -3343,8 +3490,9 @@ export class DriftGameEngine {
       this.engineRunning &&
       !this.isParked &&
       inputs.throttle &&
-      !clutchHeld &&
+      !clutchFullyDisengaged &&
       ((this.clutchLaunchTimer > 0 && speedKmh < 60) ||
+        isHopBurnout ||
         (speedKmh >= 6 &&
           speedKmh < 38 &&
           (Math.abs(rawSteerDir) > 0.36 || (this.weather !== 'clear' && vForward > 2))));
@@ -3504,11 +3652,25 @@ export class DriftGameEngine {
         dt,
       );
       rpmRatio = this.parkedRevRpm;
-    } else if (clutchHeld) {
-      gear = speedKmh < 3 ? 'N' : String(Math.min(6, Math.max(1, Math.floor(ratio * 5.6) + 1)));
+    } else if (needsStandstillClutch) {
+      gear = 'N';
       this.clutchFreeRevRpm = THREE.MathUtils.damp(
         this.clutchFreeRevRpm,
-        inputs.throttle ? 0.95 : 0.2,
+        inputs.throttle ? 0.34 : 0.16,
+        inputs.throttle ? 7 : 5,
+        dt,
+      );
+      rpmRatio = this.clutchFreeRevRpm;
+    } else if (clutchHeld) {
+      gear = speedKmh < 3 && this.clutchLevel > 0.65
+        ? 'N'
+        : String(Math.min(6, Math.max(1, Math.floor(ratio * 5.6) + 1)));
+      const clutchFreeTarget = inputs.throttle
+        ? 0.42 + (1 - biteCoupling) * 0.52
+        : 0.18;
+      this.clutchFreeRevRpm = THREE.MathUtils.damp(
+        this.clutchFreeRevRpm,
+        clutchFreeTarget,
         inputs.throttle ? 10.5 : 5.5,
         dt,
       );
@@ -4441,9 +4603,14 @@ export class DriftGameEngine {
         clutchPrimed: this.isClutchPrimedForIgnition(),
         clutchPressure: Math.max(
           this.clutchPressure,
-          !this.isPlaying && this.isClutchHeldNow() ? 1 : 0,
+          !this.isPlaying ? this.getRequestedClutchLevel() : 0,
         ),
         clutchKickCharge: this.clutchRevCharge,
+        clutchBiteEngage:
+          this.carSpec.hasClutch && this.clutchLevel > 0.06 && this.clutchLevel < 0.72
+            ? THREE.MathUtils.clamp((0.72 - this.clutchLevel) / 0.64, 0, 1)
+            : 0,
+        clutchHopActive: this.clutchHopTimer > 0,
         throttlePressed: this.throttlePressed,
         throttlePressure: this.throttlePressure,
         engineRunning: this.engineRunning,
@@ -5695,7 +5862,13 @@ export class DriftGameEngine {
   private clearAllInputs = (): void => {
     this.keysDown.clear();
     this.clutchPressed = false;
-    this.prevClutchPressed = false;
+    this.clutchLevel = 0;
+    this.prevClutchLevel = 0;
+    this.clutchDropRate = 0;
+    this.clutchLaunchPrimed = false;
+    this.clutchBiteZonePeak = 0;
+    this.clutchHopTimer = 0;
+    this.standstillGasWarnCooldown = 0;
     this.lastClutchHeldAtMs = 0;
     this.clutchRevCharge = 0;
     this.throttlePressed = false;
@@ -5708,6 +5881,7 @@ export class DriftGameEngine {
       right: false,
       handbrake: false,
       clutch: false,
+      clutchAnalog: undefined,
       steerAnalog: undefined,
     };
   };
