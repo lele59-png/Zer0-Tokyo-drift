@@ -1229,6 +1229,7 @@ export interface HudTelemetry {
   playerSkinId: PlayerSkinId;
   hasClutch: boolean;
   clutchPressed: boolean;
+  clutchPrimed: boolean;
   clutchPressure: number;   // 0..1
   clutchKickCharge: number; // 0..1
   throttlePressed: boolean;
@@ -1238,7 +1239,7 @@ export interface HudTelemetry {
   lowRpmWarning: boolean;
 }
 
-export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle';
+export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle' | 'ignition';
 
 export interface TouchButtonPosition {
   x: number;     // percentage of viewport width (5..95)
@@ -1255,6 +1256,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
     handbrake: { x: 64, y: 74, scale: 0.96 },
     brake: { x: 77, y: 73, scale: 1.0 },
     throttle: { x: 90, y: 70, scale: 1.08 },
+    ignition: { x: 50, y: 26, scale: 1.0 },
   },
   ergonomic: {
     steering: { x: 16, y: 67, scale: 1.15 },
@@ -1262,6 +1264,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
     handbrake: { x: 66, y: 64, scale: 0.96 },
     brake: { x: 78, y: 74, scale: 1.0 },
     throttle: { x: 91, y: 69, scale: 1.12 },
+    ignition: { x: 64, y: 45, scale: 1.0 },
   },
   lefthanded: {
     throttle: { x: 10, y: 70, scale: 1.08 },
@@ -1269,6 +1272,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
     handbrake: { x: 36, y: 74, scale: 0.96 },
     clutch: { x: 36, y: 55, scale: 0.94 },
     steering: { x: 85, y: 69, scale: 1.08 },
+    ignition: { x: 50, y: 26, scale: 1.0 },
   },
 };
 

@@ -163,6 +163,7 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   playerSkinId: 'takumi_hoodie',
   hasClutch: false,
   clutchPressed: false,
+  clutchPrimed: false,
   clutchPressure: 0,
   clutchKickCharge: 0,
   throttlePressed: false,

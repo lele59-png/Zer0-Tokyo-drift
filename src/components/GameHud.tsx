@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Award,
   BookmarkPlus,
+  BookOpen,
   Building2,
   Camera,
   CarFront,
@@ -24,6 +25,7 @@ import {
   Gamepad2,
   Gauge,
   GitFork,
+  HelpCircle,
   Images,
   KeyRound,
   Lock,
@@ -225,6 +227,11 @@ const TOUCH_BUTTON_META: Record<
     widthClass: 'h-20 w-16 rounded-xl',
     colorClass: 'border-emerald-400/50 bg-[#091912]/92 text-emerald-300 active:bg-emerald-900/60',
   },
+  ignition: {
+    label: 'Kunci (E)',
+    widthClass: 'h-16 w-24 rounded-xl',
+    colorClass: 'border-amber-400/65 bg-[#1b1407]/92 text-amber-200',
+  },
 };
 
 function formatLapTime(seconds: number): string {
@@ -354,6 +361,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [activeBrake, setActiveBrake] = useState(false);
   const [activeDrift, setActiveDrift] = useState(false);
   const [activeClutch, setActiveClutch] = useState(false);
+  const [clutchTutorialOpen, setClutchTutorialOpen] = useState(false);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.visualViewport?.width ?? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.visualViewport?.height ?? window.innerHeight : 720,
@@ -404,6 +412,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         brake: { x: 39, y: 82, scale: touchLayout.brake.scale },
         throttle: { x: 14, y: 77, scale: touchLayout.throttle.scale },
         handbrake: { x: 17, y: 58, scale: touchLayout.handbrake.scale },
+        ignition: { x: 25, y: 44, scale: touchLayout.ignition.scale },
       };
     }
     return {
@@ -412,6 +421,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       brake: { x: 61, y: 82, scale: touchLayout.brake.scale },
       throttle: { x: 86, y: 77, scale: touchLayout.throttle.scale },
       handbrake: { x: 83, y: 58, scale: touchLayout.handbrake.scale },
+      ignition: { x: 75, y: 44, scale: touchLayout.ignition.scale },
     };
   }, [isPortrait, touchLayout, viewport.w]);
 
@@ -493,7 +503,23 @@ export const GameHud: React.FC<GameHudProps> = ({
       setSelectedAlbumReplay(null);
       setConfirmClearAlbum(false);
     }
+    if (editingLayout || isReplay || isPhoto || isTributeCinematic) {
+      setClutchTutorialOpen(false);
+    }
   }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto, isTributeCinematic]);
+
+  useEffect(() => {
+    if (!activeSpec.hasClutch) return;
+    try {
+      const seenKey = 'touge_drift_clutch_tutorial_seen_v1';
+      if (!localStorage.getItem(seenKey)) {
+        localStorage.setItem(seenKey, '1');
+        setClutchTutorialOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeSpec.hasClutch]);
 
   useEffect(() => {
     if (!careerOpen) {
@@ -519,20 +545,39 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   useEffect(() => {
     if (!isPlaying || !showTouchControls || editingLayout || isReplay || isPhoto || isTributeCinematic) {
-      pedalPointerRef.current = { throttle: null, brake: null, handbrake: null, clutch: null };
+      pedalPointerRef.current = {
+        ...pedalPointerRef.current,
+        throttle: null,
+        brake: null,
+        handbrake: null,
+      };
       setActiveGas(false);
       setActiveBrake(false);
       setActiveDrift(false);
-      setActiveClutch(false);
+      const shouldResetClutch =
+        editingLayout || isReplay || isPhoto || isTributeCinematic || !activeSpec.hasClutch;
+      if (shouldResetClutch) {
+        pedalPointerRef.current.clutch = null;
+        setActiveClutch(false);
+      }
       onTouchInput({
         throttle: false,
         brake: false,
         handbrake: false,
-        clutch: false,
+        ...(shouldResetClutch ? { clutch: false } : {}),
         steerAnalog: undefined,
       });
     }
-  }, [isPlaying, showTouchControls, editingLayout, isReplay, isPhoto, isTributeCinematic, onTouchInput]);
+  }, [
+    activeSpec.hasClutch,
+    editingLayout,
+    isPhoto,
+    isPlaying,
+    isReplay,
+    isTributeCinematic,
+    onTouchInput,
+    showTouchControls,
+  ]);
 
   useEffect(() => {
     if (!activeSpec.hasClutch && activeClutch) {
@@ -1363,6 +1408,28 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </span>
                   </>
                 )}
+                {activeSpec.hasClutch && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (settingsOpen) onToggleSettings();
+                        setAtmosphereOpen(false);
+                        setCareerOpen(false);
+                        setDailyOpen(false);
+                        setSkinOpen(false);
+                        setAlbumOpen(false);
+                        setClutchTutorialOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-cyan-400/45 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                      title="Buka Tutorial Klac & Kunci"
+                    >
+                      <HelpCircle className="h-2.5 w-2.5 text-cyan-300" />
+                      <span>Tutorial Klac</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -1667,11 +1734,12 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             )}
 
-            {/* In-Game Ignition Key (KUNCI): Hidden when engine is running, reappears immediately when engine stalls or is off */}
+            {/* In-Game Ignition Key Alert Banner when Touch Widgets are hidden (Keyboard mode) */}
             {isPlaying &&
               !isTributeCinematic &&
               activeSpec.hasClutch &&
-              !telemetry.engineRunning && (
+              !telemetry.engineRunning &&
+              !showTouchControls && (
                 <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border-2 border-red-400/75 bg-[#0c0d16]/95 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-[0_6px_22px_rgba(0,0,0,0.75)]">
                   <div className="flex flex-col text-left leading-tight">
                     <span className="font-display text-[10px] sm:text-[11px] font-black tracking-wide text-red-300">
@@ -1682,7 +1750,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </span>
                   </div>
 
-                  {!showTouchControls && (() => {
+                  {(() => {
                     const quickClutchPressed = activeClutch || telemetry.clutchPressed;
                     const quickClutchPct = Math.round(
                       Math.min(1, Math.max(activeClutch ? 1 : 0, telemetry.clutchPressure)) * 100,
@@ -1724,16 +1792,34 @@ export const GameHud: React.FC<GameHudProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={onTurnIgnition}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onTurnIgnition();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onTurnIgnition();
+                      }
+                    }}
                     className={`flex items-center gap-1.5 rounded-lg border-2 px-3 py-1.5 font-display text-xs font-black tracking-wide transition-all cursor-pointer ${
-                      activeClutch || telemetry.clutchPressed
+                      activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed
                         ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.75)] animate-pulse'
                         : 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
                     }`}
                   >
                     <KeyRound className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                     <span>KUNCI (E)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setClutchTutorialOpen(true)}
+                    className="flex items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2 py-1.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                    <span>Tutorial</span>
                   </button>
                 </div>
               )}
@@ -2476,21 +2562,45 @@ export const GameHud: React.FC<GameHudProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={onTurnIgnition}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onTurnIgnition();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onTurnIgnition();
+                      }
+                    }}
                     className={`flex items-center gap-1.5 rounded-lg border-2 px-3.5 py-1.5 font-display text-xs font-black tracking-wide transition-all cursor-pointer ${
-                      activeClutch || telemetry.clutchPressed
+                      activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed
                         ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.6)] animate-pulse'
                         : 'border-amber-400/75 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
                     }`}
                   >
-                    <KeyRound className="h-4 w-4" />
+                    <KeyRound
+                      className={`h-4 w-4 transition-transform duration-200 ${
+                        activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed
+                          ? 'rotate-45'
+                          : ''
+                      }`}
+                    />
                     <span>KUNCI (E) · HIDUPKAN ENJIN</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setClutchTutorialOpen(true)}
+                    className="flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1.5 font-display text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 text-cyan-300" />
+                    <span>Tutorial Klac</span>
                   </button>
 
                   {!isShortLandscape && (
                     <span className="text-[10px] font-medium text-amber-200/90">
-                      Tahan Klac dahulu, kemudian tekan Kunci
+                      Tahan/Tekan Klac dahulu, kemudian tekan Kunci
                     </span>
                   )}
                 </div>
@@ -3010,6 +3120,115 @@ export const GameHud: React.FC<GameHudProps> = ({
               </span>
             </button>
           )}
+
+          {/* Movable & Resizable Ignition Key Widget (for Manual Clutch cars) */}
+          {activeSpec.hasClutch && (() => {
+            const clutchReady =
+              activeClutch || telemetry.clutchPressed || telemetry.clutchPrimed;
+            const engineOn = telemetry.engineRunning;
+            return (
+              <div
+                style={{
+                  left: `clamp(calc(var(--safe-left) + 52px), ${effectiveTouchLayout.ignition.x}%, calc(100% - var(--safe-right) - 52px))`,
+                  top: `clamp(calc(var(--safe-top) + 42px), ${effectiveTouchLayout.ignition.y}%, calc(100% - var(--safe-bottom) - 42px))`,
+                  transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.ignition.scale * compactTouchScale})`,
+                }}
+                className="pointer-events-auto fixed touch-none select-none flex flex-col items-center gap-1"
+              >
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label="Widget Kunci Enjin (E)"
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onTurnIgnition();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onTurnIgnition();
+                      }
+                    }}
+                    className={`flex h-16 w-26 flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-2.5 py-1.5 font-display shadow-xl transition-all duration-150 cursor-pointer ${
+                      engineOn
+                        ? 'border-emerald-400/70 bg-[#081a14]/92 text-emerald-200 hover:border-emerald-300'
+                        : clutchReady
+                          ? 'border-amber-200 bg-amber-400 text-slate-950 ring-2 ring-amber-300/85 shadow-[0_0_22px_rgba(251,191,36,0.75)] animate-pulse'
+                          : 'border-red-400/80 bg-[#1c0b0e]/95 text-amber-100 ring-2 ring-red-500/45 shadow-[0_0_16px_rgba(239,68,68,0.4)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <KeyRound
+                        className={`h-4 w-4 transition-transform duration-200 ${
+                          engineOn
+                            ? 'rotate-90 text-emerald-300'
+                            : clutchReady
+                              ? 'rotate-45 text-slate-950'
+                              : 'text-amber-300'
+                        }`}
+                      />
+                      <span className="text-[11px] font-black tracking-wide">
+                        {engineOn
+                          ? 'ENJIN ON'
+                          : clutchReady
+                            ? 'PUTAR!'
+                            : 'KUNCI (E)'}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[9px] font-bold tracking-wide ${
+                        engineOn
+                          ? 'text-emerald-300/85'
+                          : clutchReady
+                            ? 'text-slate-900'
+                            : 'text-red-300'
+                      }`}
+                    >
+                      {engineOn
+                        ? telemetry.speedKmh < 4
+                          ? 'TEKAN MATI'
+                          : 'HIDUP ✓'
+                        : clutchReady
+                          ? 'KLAC SIAP · TEKAN'
+                          : 'KLAC + KUNCI'}
+                    </span>
+                  </button>
+
+                  {/* Direct Drag Handle so Kunci widget can be moved freely on screen anytime */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Seret untuk alih widget Kunci"
+                    title="Seret untuk gerakkan widget Kunci"
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => handleEditPointerDown('ignition', e)}
+                    onPointerMove={(e) => handleEditPointerMove('ignition', e)}
+                    onPointerUp={(e) => handleEditPointerUp('ignition', e)}
+                    onPointerCancel={(e) => handleEditPointerUp('ignition', e)}
+                    className="absolute -top-2.5 -right-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-amber-300/70 bg-[#0d1320] text-amber-300 shadow-md cursor-grab active:cursor-grabbing hover:bg-slate-800"
+                  >
+                    <Move className="h-3 w-3" />
+                  </div>
+
+                  {/* Quick Clutch Tutorial trigger when engine is off */}
+                  {!engineOn && (
+                    <button
+                      type="button"
+                      aria-label="Buka Tutorial Klac"
+                      title="Tutorial Klac"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => setClutchTutorialOpen(true)}
+                      className="absolute -top-2.5 -left-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-cyan-300/75 bg-[#071822] text-cyan-200 shadow-md hover:bg-cyan-900 cursor-pointer"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -3756,6 +3975,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                         >
                           Kidal
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onToggleSettings();
+                            setClutchTutorialOpen(true);
+                          }}
+                          className="flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-cyan-300" />
+                          <span>Tutorial Klac</span>
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -4001,6 +4231,171 @@ export const GameHud: React.FC<GameHudProps> = ({
                         </div>
                       </div>
                   </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clutch Manual Tutorial Modal Overlay */}
+      {!editingLayout && !isReplay && !isPhoto && clutchTutorialOpen && (
+        <div
+          onClick={() => setClutchTutorialOpen(false)}
+          className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/65 p-2 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-full w-[min(700px,96cqw)] flex-col overflow-hidden rounded-xl border border-cyan-400/45 bg-[#080d16]/98 text-xs text-slate-200 shadow-2xl"
+          >
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <BookOpen className="h-4 w-4 text-cyan-300 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-sm font-bold text-slate-100 truncate">
+                    Tutorial Klac Manual & Kunci Enjin
+                  </h2>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    Panduan lengkap Supra RZ &amp; 180SX (Transmisi Manual)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClutchTutorialOpen(false)}
+                className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1.5 font-display text-xs font-bold text-slate-200 hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Tutup</span>
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3">
+              {/* Live Interactive Status Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-400/35 bg-cyan-950/30 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-cyan-200">
+                    Status Semasa:
+                  </span>
+                  <span
+                    className={`rounded px-2 py-0.5 font-display text-[10px] font-black ${
+                      activeClutch || telemetry.clutchPressed
+                        ? 'bg-cyan-400 text-slate-950'
+                        : telemetry.clutchPrimed
+                          ? 'bg-cyan-500/35 text-cyan-100 border border-cyan-300/60'
+                          : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    KLAC:{' '}
+                    {activeClutch || telemetry.clutchPressed
+                      ? 'DITEKAN'
+                      : telemetry.clutchPrimed
+                        ? 'SIAP (2.5s)'
+                        : 'LEPAS'}
+                  </span>
+                  <span
+                    className={`rounded px-2 py-0.5 font-display text-[10px] font-black ${
+                      telemetry.engineRunning
+                        ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50'
+                        : 'bg-red-500/25 text-red-200 border border-red-400/50'
+                    }`}
+                  >
+                    ENJIN: {telemetry.engineRunning ? 'HIDUP ✓' : 'MATI'}
+                  </span>
+                </div>
+                <span className="text-[10px] text-slate-300">
+                  Seret ikon <Move className="inline h-3 w-3 text-amber-300" /> pada widget Kunci untuk alih posisi.
+                </span>
+              </div>
+
+              {/* 4 Tutorial Steps */}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="rounded-lg border border-amber-400/35 bg-slate-900/80 p-3">
+                  <div className="flex items-center gap-2 font-display text-xs font-bold text-amber-300">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[11px] font-black text-slate-950">
+                      1
+                    </span>
+                    <span>Hidupkan Enjin (Klac + Kunci)</span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    Tekan atau tahan butang <strong className="text-cyan-300">KLAC (Q)</strong>{' '}
+                    dahulu, kemudian terus tekan widget <strong className="text-amber-300">KUNCI (E)</strong>.
+                    Mod 1-jari disokong: selepas tekan KLAC, kunci kekal sedia selama{' '}
+                    <strong className="text-white">2.5 saat</strong>!
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-red-400/35 bg-slate-900/80 p-3">
+                  <div className="flex items-center gap-2 font-display text-xs font-bold text-red-300">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-400 text-[11px] font-black text-slate-950">
+                      2
+                    </span>
+                    <span>Elak Enjin Mati (Stall)</span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    Apabila membrek hampir berhenti (<strong className="text-white">&lt; 12 km/j</strong>),
+                    tekan <strong className="text-cyan-300">KLAC (Q)</strong> supaya enjin tidak mati.
+                    Jika amaran <em>RPM RENDAH</em> muncul, tekan KLAC segera!
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-emerald-400/35 bg-slate-900/80 p-3">
+                  <div className="flex items-center gap-2 font-display text-xs font-bold text-emerald-300">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-400 text-[11px] font-black text-slate-950">
+                      3
+                    </span>
+                    <span>Tukar Gear Lancar</span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    Semasa memecut dengan <strong className="text-emerald-300">GAS (W)</strong>,
+                    tekan <strong className="text-cyan-300">KLAC</strong> seketika dan lepaskan untuk
+                    menukar gear dengan lancar (<strong className="text-cyan-200">KLAC LANCAR</strong>)
+                    dan elak sentakan enjin.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-cyan-400/40 bg-slate-900/80 p-3">
+                  <div className="flex items-center gap-2 font-display text-xs font-bold text-cyan-300">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-400 text-[11px] font-black text-slate-950">
+                      4
+                    </span>
+                    <span>Teknik Clutch Kick (Drift)</span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    Di selekoh (<strong className="text-white">&gt; 24 km/j</strong>), tahan{' '}
+                    <strong className="text-cyan-300">KLAC + GAS</strong> hingga bar{' '}
+                    <strong className="text-amber-300">KICK %</strong> naik, kemudian{' '}
+                    <strong className="text-white">lepaskan KLAC</strong> sambil membelok untuk
+                    memulakan drift tajam!
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
+                <span>
+                  Tip: Anda boleh alih posisi &amp; saiz widget{' '}
+                  <strong className="text-amber-300">Kunci (E)</strong> serta{' '}
+                  <strong className="text-cyan-300">Klac (Q)</strong> seperti widget lain.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClutchTutorialOpen(false);
+                      onEnterLayoutEditor();
+                    }}
+                    className="flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 font-display text-xs font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+                  >
+                    <Move className="h-3.5 w-3.5" />
+                    <span>Susun Widget Kunci &amp; Klac</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClutchTutorialOpen(false)}
+                    className="rounded-lg bg-cyan-400 px-3.5 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-cyan-300 cursor-pointer"
+                  >
+                    Faham, Teruskan!
+                  </button>
                 </div>
               </div>
             </div>

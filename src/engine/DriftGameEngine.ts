@@ -335,6 +335,7 @@ export class DriftGameEngine {
   private throttlePressed = false;
   private throttlePressure = 0;
   private clutchPressure = 0;
+  private lastClutchHeldAtMs = 0;
 
   // Replay recording & playback state
   private readonly replayRecorder = new ReplayRecorder();
@@ -1153,6 +1154,7 @@ export class DriftGameEngine {
     this.exhaustFlameTimer = 0;
     this.clutchPressed = false;
     this.prevClutchPressed = false;
+    this.lastClutchHeldAtMs = 0;
     this.clutchRevCharge = 0;
     this.clutchKickTimer = 0;
     this.clutchLaunchTimer = 0;
@@ -1281,6 +1283,9 @@ export class DriftGameEngine {
 
   public setTouchInputs(inputs: Partial<ControlInputs>): void {
     this.touchInputs = { ...this.touchInputs, ...inputs };
+    if (inputs.clutch && this.carSpec.hasClutch) {
+      this.lastClutchHeldAtMs = performance.now();
+    }
     if (
       inputs.throttle ||
       inputs.brake ||
@@ -1301,23 +1306,46 @@ export class DriftGameEngine {
     );
   }
 
+  private isClutchPrimedForIgnition(): boolean {
+    if (!this.carSpec.hasClutch) return false;
+    if (this.isClutchHeldNow()) return true;
+    return this.lastClutchHeldAtMs > 0 && performance.now() - this.lastClutchHeldAtMs <= 2500;
+  }
+
   public turnIgnition(): boolean {
     if (!this.carSpec.hasClutch || this.replayActive || this.photoModeActive) {
       return false;
     }
     this.audio.unlock();
     if (this.engineRunning) {
+      const speedKmh = this.vel.length() * 3.6;
+      if (speedKmh < 4) {
+        this.engineRunning = false;
+        this.engineStalled = false;
+        this.lowRpmWarning = false;
+        this.lowRpmStallTimer = 0;
+        this.clutchFreeRevRpm = 0;
+        this.parkedRevRpm = 0;
+        this.exhaustFlameTimer = 0;
+        this.audio.playEngineStall();
+        this.triggerEvent('ENJIN DIMATIKAN · TEKAN KLAC + KUNCI HIDUPKAN', 'amber');
+        this.hudEmitTimer = 1;
+        return false;
+      }
+      this.triggerEvent('PERLAHANKAN KERETA (<4 KM/J) UNTUK MATIKAN ENJIN', 'amber');
+      this.hudEmitTimer = 1;
       return true;
     }
-    if (!this.isClutchHeldNow()) {
+    if (!this.isClutchPrimedForIgnition()) {
       this.audio.playIgnitionFail();
-      this.triggerEvent('TEKAN KLAC (Q) SEMASA PUSING KUNCI!', 'red');
+      this.triggerEvent('TEKAN KLAC (Q) DAHULU, BARU TEKAN KUNCI (E)!', 'red');
       this.hudEmitTimer = 1;
       return false;
     }
 
     this.engineRunning = true;
     this.engineStalled = false;
+    this.lastClutchHeldAtMs = 0;
     this.lowRpmStallTimer = 0;
     this.lowRpmWarning = false;
     this.wasCruisingInGear = false;
@@ -2519,6 +2547,9 @@ export class DriftGameEngine {
       this.carSpec.hasClutch && inputs.clutch && !this.isParked && !isCountingDown,
     );
     this.clutchPressed = clutchHeld;
+    if (this.isClutchHeldNow()) {
+      this.lastClutchHeldAtMs = performance.now();
+    }
     this.throttlePressed = inputs.throttle;
     this.throttlePressure = THREE.MathUtils.damp(
       this.throttlePressure,
@@ -4407,6 +4438,7 @@ export class DriftGameEngine {
         playerSkinId: this.playerSkinId,
         hasClutch: Boolean(this.carSpec.hasClutch),
         clutchPressed: this.clutchPressed || (!this.isPlaying && this.isClutchHeldNow()),
+        clutchPrimed: this.isClutchPrimedForIgnition(),
         clutchPressure: Math.max(
           this.clutchPressure,
           !this.isPlaying && this.isClutchHeldNow() ? 1 : 0,
@@ -5664,6 +5696,7 @@ export class DriftGameEngine {
     this.keysDown.clear();
     this.clutchPressed = false;
     this.prevClutchPressed = false;
+    this.lastClutchHeldAtMs = 0;
     this.clutchRevCharge = 0;
     this.throttlePressed = false;
     this.throttlePressure = 0;
@@ -5711,6 +5744,9 @@ export class DriftGameEngine {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.keysDown.add(e.code);
+    if ((e.code === 'KeyQ' || e.code === 'KeyK') && this.carSpec.hasClutch) {
+      this.lastClutchHeldAtMs = performance.now();
+    }
     if (
       (e.code === 'Space' ||
         e.code === 'ArrowUp' ||
