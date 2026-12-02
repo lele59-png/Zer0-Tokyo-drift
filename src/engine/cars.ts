@@ -170,7 +170,7 @@ export function buildJapaneseCar(
   // Sculpted silhouettes per iconic JDM model (raised slightly above wheel center so tires never clip body)
   let bodyProfile: Array<[number, number]>;
   let cabinProfile: Array<[number, number]>;
-  const bodyWidth = spec.id === 'r34' ? 1.72 : 1.66;
+  const bodyWidth = spec.id === 'r34' || spec.id === 'supra' ? 1.72 : 1.66;
 
   if (spec.id === 'ae86') {
     bodyProfile = [
@@ -188,6 +188,42 @@ export function buildJapaneseCar(
       [-1.74, 0.75],
       [-0.95, 1.24],
       [0.26, 1.25],
+      [0.84, 0.78],
+    ];
+  } else if (spec.id === '180sx') {
+    bodyProfile = [
+      [-2.09, 0.30],
+      [-2.12, 0.74],
+      [-1.42, 0.80],
+      [-0.30, 0.80],
+      [0.84, 0.76],
+      [2.06, 0.54],
+      [2.12, 0.34],
+      [1.98, 0.26],
+      [-1.96, 0.26],
+    ];
+    cabinProfile = [
+      [-1.70, 0.76],
+      [-0.86, 1.19],
+      [0.24, 1.19],
+      [0.84, 0.75],
+    ];
+  } else if (spec.id === 'supra') {
+    bodyProfile = [
+      [-2.16, 0.31],
+      [-2.18, 0.82],
+      [-1.45, 0.86],
+      [-0.30, 0.83],
+      [0.88, 0.79],
+      [2.12, 0.59],
+      [2.20, 0.36],
+      [2.04, 0.26],
+      [-2.02, 0.26],
+    ];
+    cabinProfile = [
+      [-1.58, 0.81],
+      [-0.78, 1.22],
+      [0.20, 1.22],
       [0.84, 0.78],
     ];
   } else if (spec.id === 'fd3s') {
@@ -323,7 +359,17 @@ export function buildJapaneseCar(
 
   const roofCapGeo = track(new THREE.BoxGeometry(bodyWidth - 0.38, 0.05, 0.98));
   const roofCap = new THREE.Mesh(roofCapGeo, spec.id === 'ae86' ? paintMat : carbonMat);
-  roofCap.position.set(0, spec.id === 'r34' ? 1.31 : spec.id === 'fd3s' ? 1.20 : 1.25, -0.26);
+  roofCap.position.set(
+    0,
+    spec.id === 'r34'
+      ? 1.31
+      : spec.id === 'supra'
+        ? 1.24
+        : spec.id === 'fd3s' || spec.id === '180sx'
+          ? 1.20
+          : 1.25,
+    -0.26,
+  );
   attachAnimeOutline(roofCap, 0.014, disposables);
   chassisGroup.add(roofCap);
 
@@ -334,7 +380,7 @@ export function buildJapaneseCar(
   chassisGroup.add(bPillar);
 
   // Part 5: Carbon Hood / Hood Vents + Optional Custom Livery Racing Stripes
-  if (spec.id === 'ae86') {
+  if (spec.id === 'ae86' || spec.id === '180sx') {
     const hoodGeo = track(new THREE.BoxGeometry(bodyWidth - 0.26, 0.035, 1.0));
     const hood = new THREE.Mesh(hoodGeo, carbonMat);
     hood.position.set(0, 0.77, 1.38);
@@ -365,7 +411,17 @@ export function buildJapaneseCar(
     chassisGroup.add(hoodStripe);
 
     const roofStripe = new THREE.Mesh(roofStripeGeo, stripeMat);
-    roofStripe.position.set(0, spec.id === 'r34' ? 1.34 : spec.id === 'fd3s' ? 1.23 : 1.28, -0.26);
+    roofStripe.position.set(
+      0,
+      spec.id === 'r34'
+        ? 1.34
+        : spec.id === 'supra'
+          ? 1.27
+          : spec.id === 'fd3s' || spec.id === '180sx'
+            ? 1.23
+            : 1.28,
+      -0.26,
+    );
     chassisGroup.add(roofStripe);
 
     const sideStripe = new THREE.Mesh(sideStripeGeo, stripeMat);
@@ -381,8 +437,28 @@ export function buildJapaneseCar(
     duck.rotation.x = -0.35;
     attachAnimeOutline(duck, 0.014, disposables);
     chassisGroup.add(duck);
+  } else if (spec.id === 'supra') {
+    // Signature JZA80 Supra swept hoop wing
+    const wingY = 1.18;
+    const wingZ = -2.04;
+    const bladeGeo = track(new THREE.BoxGeometry(bodyWidth + 0.06, 0.052, 0.30));
+    const blade = new THREE.Mesh(bladeGeo, paintMat);
+    blade.position.set(0, wingY, wingZ);
+    blade.rotation.x = 0.06;
+    blade.castShadow = !isSoftwareGl;
+    attachAnimeOutline(blade, 0.014, disposables);
+    chassisGroup.add(blade);
+
+    const sidePylonGeo = track(new THREE.BoxGeometry(0.08, 0.38, 0.28));
+    for (const side of [-1, 1]) {
+      const pylon = new THREE.Mesh(sidePylonGeo, paintMat);
+      pylon.position.set(side * (bodyWidth / 2 - 0.04), wingY - 0.19, wingZ + 0.04);
+      pylon.rotation.z = side * 0.18;
+      attachAnimeOutline(pylon, 0.012, disposables);
+      chassisGroup.add(pylon);
+    }
   } else {
-    const wingY = spec.id === 'r34' ? 1.12 : 1.16;
+    const wingY = spec.id === 'r34' ? 1.12 : spec.id === '180sx' ? 1.04 : 1.16;
     const wingZ = -2.04;
     const bladeGeo = track(new THREE.BoxGeometry(bodyWidth + 0.16, 0.042, 0.30));
     const blade = new THREE.Mesh(bladeGeo, spec.id === 'r34' ? paintMat : carbonMat);
@@ -421,7 +497,7 @@ export function buildJapaneseCar(
   intercooler.position.set(0, 0.38, 2.13);
   chassisGroup.add(intercooler);
 
-  if (spec.id === 'ae86' || spec.id === 'fd3s') {
+  if (spec.id === 'ae86' || spec.id === 'fd3s' || spec.id === '180sx') {
     const podGeo = track(new THREE.BoxGeometry(0.32, 0.13, 0.24));
     const lensGeo = track(new THREE.BoxGeometry(0.28, 0.085, 0.04));
     for (const side of [-1, 1]) {
@@ -445,7 +521,7 @@ export function buildJapaneseCar(
   }
 
   // Part 8: Taillights + Amber Turn Indicators
-  if (spec.id === 'r34') {
+  if (spec.id === 'r34' || spec.id === 'supra') {
     const ringGeo = track(new THREE.CylinderGeometry(0.082, 0.082, 0.05, 16));
     ringGeo.rotateX(Math.PI / 2);
     const innerRingGeo = track(new THREE.CylinderGeometry(0.054, 0.054, 0.06, 16));

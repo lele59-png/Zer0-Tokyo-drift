@@ -50,7 +50,7 @@ import {
 } from './engine/photoAlbum';
 
 const SETTINGS_STORAGE_KEY = 'touge_drift_settings_v1';
-const TOUCH_LAYOUT_STORAGE_KEY = 'touge_drift_touch_layout_v3';
+const TOUCH_LAYOUT_STORAGE_KEY = 'touge_drift_touch_layout_v4';
 
 const INITIAL_TELEMETRY: HudTelemetry = {
   speedKmh: 0,
@@ -91,6 +91,7 @@ const INITIAL_TELEMETRY: HudTelemetry = {
     replayThrottle: false,
     replayBrake: false,
     replayHandbrake: false,
+    replayClutch: false,
   },
   race: {
     mode: 'solo',
@@ -160,6 +161,8 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   dailyChallenge: loadDailyChallengeManagerState().state,
   carSkinId: 'default',
   playerSkinId: 'takumi_hoodie',
+  hasClutch: false,
+  clutchPressed: false,
 };
 
 function loadSavedSettings(): GameSettings {
@@ -581,6 +584,7 @@ export default function App() {
       throttle: false,
       brake: false,
       handbrake: false,
+      clutch: false,
       steerAnalog: undefined,
     });
   }, []);

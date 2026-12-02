@@ -138,7 +138,13 @@ function loadCareerRecords(fallbackBestScore: number): CareerRecordsState {
                 ? s.weather
                 : 'clear';
             const carId: CarId =
-              s.carId === 's15' || s.carId === 'fd3s' || s.carId === 'r34' ? s.carId : 'ae86';
+              s.carId === 's15' ||
+              s.carId === 'fd3s' ||
+              s.carId === 'r34' ||
+              s.carId === 'supra' ||
+              s.carId === '180sx'
+                ? s.carId
+                : 'ae86';
             return {
               id: s.id,
               sessionScore: Math.max(0, Math.round(s.sessionScore)),
@@ -244,6 +250,7 @@ const _replaySample: ReplayFrame = {
   throttle: false,
   brake: false,
   handbrake: false,
+  clutch: false,
   steerAnalog: 0,
 };
 
@@ -309,6 +316,12 @@ export class DriftGameEngine {
   private isParked = false;
   private parkedRevRpm = 0.16;
   private parkThrottleHintTimer = 0;
+  private clutchPressed = false;
+  private prevClutchPressed = false;
+  private clutchRevCharge = 0;
+  private clutchKickTimer = 0;
+  private clutchLaunchTimer = 0;
+  private clutchFreeRevRpm = 0.2;
 
   // Replay recording & playback state
   private readonly replayRecorder = new ReplayRecorder();
@@ -483,6 +496,7 @@ export class DriftGameEngine {
     left: false,
     right: false,
     handbrake: false,
+    clutch: false,
     steerAnalog: undefined,
   };
 
@@ -1106,6 +1120,12 @@ export class DriftGameEngine {
     this.carRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
     this.carRig.exhaustFlame.visible = false;
     this.exhaustFlameTimer = 0;
+    this.clutchPressed = false;
+    this.prevClutchPressed = false;
+    this.clutchRevCharge = 0;
+    this.clutchKickTimer = 0;
+    this.clutchLaunchTimer = 0;
+    this.clutchFreeRevRpm = 0.2;
     this.carRig.root.position.copy(this.pos);
     this.carRig.root.rotation.set(this.carSlopePitch, this.yaw, this.carSlopeRoll);
     this.scene.add(this.carRig.root);
@@ -1223,6 +1243,7 @@ export class DriftGameEngine {
       inputs.throttle ||
       inputs.brake ||
       inputs.handbrake ||
+      inputs.clutch ||
       (inputs.steerAnalog !== undefined && Math.abs(inputs.steerAnalog) > 0.02)
     ) {
       this.audio.unlock();
@@ -2256,6 +2277,11 @@ export class DriftGameEngine {
         this.keysDown.has('ShiftLeft') ||
         this.keysDown.has('ShiftRight') ||
         this.touchInputs.handbrake,
+      clutch:
+        Boolean(this.carSpec.hasClutch) &&
+        (this.keysDown.has('KeyQ') ||
+          this.keysDown.has('KeyK') ||
+          Boolean(this.touchInputs.clutch)),
       steerAnalog: this.touchInputs.steerAnalog,
     };
   }
@@ -2276,6 +2302,7 @@ export class DriftGameEngine {
           left: false,
           right: false,
           handbrake: false,
+          clutch: false,
           steerAnalog: 0,
         };
 
@@ -2358,15 +2385,50 @@ export class DriftGameEngine {
     // Weather grip & surface traction modifiers
     const wSpec = WEATHER_SPECS[this.weather];
 
-    // Acceleration & Braking / Reverse (affected dynamically by wet/snow surface grip)
+    // Manual Clutch & Clutch-Kick state (for cars with hasClutch)
+    this.clutchKickTimer = Math.max(0, this.clutchKickTimer - dt);
+    this.clutchLaunchTimer = Math.max(0, this.clutchLaunchTimer - dt);
+    const clutchHeld = Boolean(
+      this.carSpec.hasClutch && inputs.clutch && !this.isParked && !isCountingDown,
+    );
+    this.clutchPressed = clutchHeld;
+
+    if (clutchHeld) {
+      this.clutchRevCharge = THREE.MathUtils.clamp(
+        this.clutchRevCharge + (inputs.throttle ? dt * 2.2 : -dt * 1.4),
+        0,
+        1,
+      );
+    } else if (this.prevClutchPressed) {
+      // Clutch released! Trigger clutch-kick drift or turbo clutch launch if revved
+      if (inputs.throttle && this.clutchRevCharge >= 0.25) {
+        if (speedKmh > 20 && Math.abs(rawSteerDir) > 0.14) {
+          this.clutchKickTimer = 0.44;
+          this.angularVel += Math.sign(rawSteerDir) * (1.7 + this.clutchRevCharge * 1.35);
+          this.exhaustFlameTimer = 0.2;
+          this.triggerEvent('CLUTCH KICK!!', 'cyan');
+        } else if (speedKmh <= 38) {
+          this.clutchLaunchTimer = 0.48;
+          this.exhaustFlameTimer = 0.22;
+          this.triggerEvent('CLUTCH LAUNCH!!', 'amber');
+        }
+      }
+      this.clutchRevCharge = 0;
+    } else {
+      this.clutchRevCharge = Math.max(0, this.clutchRevCharge - dt * 2.5);
+    }
+    this.prevClutchPressed = clutchHeld;
+
+    // Acceleration & Braking / Reverse (drivetrain disconnects when clutch is held)
     let accelForce = 0;
-    if (inputs.throttle) {
+    if (inputs.throttle && !clutchHeld) {
       const speedFactor = Math.max(0.25, 1 - Math.abs(vForward) / (this.carSpec.maxSpeed * 1.15));
-      accelForce = this.carSpec.accel * speedFactor * wSpec.accelMultiplier;
+      const launchMult = this.clutchLaunchTimer > 0 ? 1.48 : 1.0;
+      accelForce = this.carSpec.accel * speedFactor * wSpec.accelMultiplier * launchMult;
     } else if (inputs.brake) {
       if (vForward > 1.5) {
         accelForce = -38 * wSpec.brakeMultiplier; // longer braking distance in rain/snow
-      } else {
+      } else if (!clutchHeld) {
         accelForce = -16 * wSpec.accelMultiplier; // reverse gear
       }
     }
@@ -2378,19 +2440,21 @@ export class DriftGameEngine {
     }
 
     vForward += accelForce * dt;
-    // Aerodynamic + rolling drag
-    vForward *= Math.max(0, 1 - (inputs.throttle ? 0.2 : 0.65) * dt);
+    // Aerodynamic + rolling drag (free-rolling low engine braking when clutch is pressed)
+    const dragRate = clutchHeld ? 0.14 : inputs.throttle ? 0.2 : 0.65;
+    vForward *= Math.max(0, 1 - dragRate * dt);
     vForward = THREE.MathUtils.clamp(vForward, -16, this.carSpec.maxSpeed);
 
     // Drift lateral grip & yaw dynamics
     const slipAngleRad = speed > 2.5 ? Math.atan2(vLateral, Math.abs(vForward) + 0.5) : 0;
     const slipAngleDeg = Math.abs(THREE.MathUtils.radToDeg(slipAngleRad));
     const isPowerOversteer =
-      inputs.throttle && Math.abs(rawSteerDir) > 0.32 && speedKmh > 28;
+      !clutchHeld && inputs.throttle && Math.abs(rawSteerDir) > 0.32 && speedKmh > 28;
+    const isClutchKicking = this.clutchKickTimer > 0 && speed > 4.0;
 
-    // Handbrake drops rear lateral grip sharply; rain/snow lowers lateral tire bite
+    // Handbrake / Clutch-kick drops rear lateral grip sharply; rain/snow lowers lateral tire bite
     let lateralGrip: number;
-    if (inputs.handbrake && speed > 4.0) {
+    if ((inputs.handbrake || isClutchKicking) && speed > 4.0) {
       lateralGrip = this.carSpec.driftGrip * 0.54 * wSpec.gripMultiplier;
     } else {
       const baseSlide = Math.min(1, slipAngleDeg / 22);
@@ -2398,17 +2462,22 @@ export class DriftGameEngine {
       const targetGrip = isPowerOversteer
         ? this.carSpec.driftGrip * 0.88
         : this.carSpec.driftGrip;
-      lateralGrip = THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor) * wSpec.gripMultiplier;
+      lateralGrip =
+        THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor) *
+        wSpec.gripMultiplier *
+        (clutchHeld ? 0.86 : 1.0);
     }
 
-    // Yaw rate: crisp turn-in authority + realistic sensitivity scaling + handbrake kick
+    // Yaw rate: crisp turn-in authority + realistic sensitivity scaling + handbrake/clutch kick
     const dirSign = vForward >= -0.5 ? 1 : -1;
     const speedSteerScale = THREE.MathUtils.clamp(speed / 4.5, 0, 1);
     const driftYawBoost = inputs.handbrake
       ? 1.52
-      : isPowerOversteer || slipAngleDeg > 12
-        ? 1.2
-        : 1.0;
+      : isClutchKicking
+        ? 1.44
+        : isPowerOversteer || slipAngleDeg > 12
+          ? 1.2
+          : 1.0;
     const weatherTurnAuthority = 0.88 + 0.12 * wSpec.gripMultiplier;
     const desiredAngularVel =
       (this.steerAngle / baseMaxLock) *
@@ -2424,11 +2493,11 @@ export class DriftGameEngine {
       -slipAngleRad *
       1.05 *
       (0.65 + 0.35 * wSpec.gripMultiplier) *
-      (inputs.handbrake ? 0.22 : inputs.throttle ? 0.34 : 0.7);
+      (inputs.handbrake || isClutchKicking ? 0.22 : inputs.throttle ? 0.34 : 0.7);
     this.angularVel = THREE.MathUtils.damp(
       this.angularVel,
       desiredAngularVel + selfAlignTorque,
-      inputs.handbrake ? 11.5 : 12.5,
+      inputs.handbrake || isClutchKicking ? 11.5 : 12.5,
       dt,
     );
 
@@ -2997,9 +3066,11 @@ export class DriftGameEngine {
       this.isPlaying &&
       !this.isParked &&
       inputs.throttle &&
-      speedKmh >= 6 &&
-      speedKmh < 38 &&
-      (Math.abs(rawSteerDir) > 0.36 || (this.weather !== 'clear' && vForward > 2));
+      !clutchHeld &&
+      ((this.clutchLaunchTimer > 0 && speedKmh < 60) ||
+        (speedKmh >= 6 &&
+          speedKmh < 38 &&
+          (Math.abs(rawSteerDir) > 0.36 || (this.weather !== 'clear' && vForward > 2))));
     const isHardBrakeLockup =
       this.isPlaying &&
       !this.isParked &&
@@ -3146,6 +3217,15 @@ export class DriftGameEngine {
         dt,
       );
       rpmRatio = this.parkedRevRpm;
+    } else if (clutchHeld) {
+      gear = speedKmh < 3 ? 'N' : String(Math.min(6, Math.max(1, Math.floor(ratio * 5.6) + 1)));
+      this.clutchFreeRevRpm = THREE.MathUtils.damp(
+        this.clutchFreeRevRpm,
+        inputs.throttle ? 0.95 : 0.2,
+        inputs.throttle ? 10.5 : 5.5,
+        dt,
+      );
+      rpmRatio = this.clutchFreeRevRpm;
     } else if (vForward < -0.5) {
       gear = 'R';
       rpmRatio = THREE.MathUtils.clamp(Math.abs(vForward) / 14, 0.25, 0.85);
@@ -3157,10 +3237,11 @@ export class DriftGameEngine {
       gear = String(gearNum);
       const gearBand = (ratio * 5.6) % 1;
       rpmRatio = THREE.MathUtils.clamp(
-        0.32 + gearBand * 0.62 + (isDrifting ? 0.12 : 0),
+        0.32 + gearBand * 0.62 + (isDrifting ? 0.12 : 0) + (this.clutchLaunchTimer > 0 ? 0.14 : 0),
         0.2,
         0.98,
       );
+      this.clutchFreeRevRpm = rpmRatio;
     }
 
     this.audio.update(rpmRatio, inputs.throttle, isSmokeDrifting ? smokeIntensity : 0, this.weather);
@@ -3189,6 +3270,7 @@ export class DriftGameEngine {
           throttle: inputs.throttle,
           brake: inputs.brake,
           handbrake: inputs.handbrake || this.isParked,
+          clutch: clutchHeld,
           steerAnalog: rawSteerDir,
         },
         this.carSpec.id,
@@ -3988,6 +4070,7 @@ export class DriftGameEngine {
           replayThrottle: _replaySample.throttle,
           replayBrake: _replaySample.brake,
           replayHandbrake: _replaySample.handbrake,
+          replayClutch: Boolean(_replaySample.clutch),
         },
         race: {
           mode: this.gameMode,
@@ -4048,6 +4131,8 @@ export class DriftGameEngine {
         dailyChallenge: this.refreshDailyTimerAndRollover(),
         carSkinId: this.carSkinId,
         playerSkinId: this.playerSkinId,
+        hasClutch: Boolean(this.carSpec.hasClutch),
+        clutchPressed: this.clutchPressed,
       });
     }
 
@@ -5287,12 +5372,16 @@ export class DriftGameEngine {
 
   private clearAllInputs = (): void => {
     this.keysDown.clear();
+    this.clutchPressed = false;
+    this.prevClutchPressed = false;
+    this.clutchRevCharge = 0;
     this.touchInputs = {
       throttle: false,
       brake: false,
       left: false,
       right: false,
       handbrake: false,
+      clutch: false,
       steerAnalog: undefined,
     };
   };

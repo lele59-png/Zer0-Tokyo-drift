@@ -1,4 +1,4 @@
-export type CarId = 'ae86' | 's15' | 'fd3s' | 'r34';
+export type CarId = 'ae86' | 's15' | 'fd3s' | 'r34' | 'supra' | '180sx';
 
 export type TrackMapId =
   | 'circuit'
@@ -152,8 +152,10 @@ export const WEATHER_MODES: WeatherSpec[] = [
 export interface CarSpec {
   id: CarId;
   name: string;
+  shortLabel: string;
   jpName: string;
   chassis: string;
+  hasClutch?: boolean;
   primaryColor: number;
   secondaryColor: number;
   rimColor: number;
@@ -171,6 +173,7 @@ export const JAPANESE_CARS: CarSpec[] = [
   {
     id: 'ae86',
     name: 'Sprinter Trueno AE86',
+    shortLabel: 'AE86',
     jpName: 'スプリンタートレノ',
     chassis: 'Panda Two-Tone · 1.6L 4A-GE',
     primaryColor: 0xf4f5f7,
@@ -188,6 +191,7 @@ export const JAPANESE_CARS: CarSpec[] = [
   {
     id: 's15',
     name: 'Silvia Spec-R S15',
+    shortLabel: 'Silvia S15',
     jpName: 'シルビア S15',
     chassis: 'Pearl Blue · 2.0L SR20DET',
     primaryColor: 0x1d6fd8,
@@ -205,6 +209,7 @@ export const JAPANESE_CARS: CarSpec[] = [
   {
     id: 'fd3s',
     name: 'RX-7 Type RS FD3S',
+    shortLabel: 'RX-7 FD3S',
     jpName: 'マツダ RX-7',
     chassis: 'Sunburst Yellow · 13B-REW Rotary',
     primaryColor: 0xfacc15,
@@ -222,6 +227,7 @@ export const JAPANESE_CARS: CarSpec[] = [
   {
     id: 'r34',
     name: 'Skyline GT-R R34',
+    shortLabel: 'GT-R R34',
     jpName: 'スカイライン GT-R',
     chassis: 'Bayside Blue · 2.6L RB26DETT',
     primaryColor: 0x0f4ec9,
@@ -235,6 +241,44 @@ export const JAPANESE_CARS: CarSpec[] = [
     steerResponse: 2.65,
     powerLabel: '380 PS',
     weightLabel: '1,540 kg',
+  },
+  {
+    id: 'supra',
+    name: 'Supra RZ JZA80',
+    shortLabel: 'Supra RZ',
+    jpName: 'トヨタ スープラ RZ',
+    chassis: '6-Speed Manual Clutch · 3.0L 2JZ-GTE',
+    hasClutch: true,
+    primaryColor: 0xf8fafc,
+    secondaryColor: 0x111827,
+    rimColor: 0xe2e8f0,
+    caliperColor: 0xef4444,
+    accentHex: '#22d3ee',
+    maxSpeed: 68,
+    accel: 35,
+    driftGrip: 2.72,
+    steerResponse: 2.8,
+    powerLabel: '420 PS',
+    weightLabel: '1,480 kg',
+  },
+  {
+    id: '180sx',
+    name: '180SX Type-X RPS13',
+    shortLabel: '180SX',
+    jpName: 'ニッサン 180SX',
+    chassis: '5-Speed Manual Clutch · 2.0L SR20DET',
+    hasClutch: true,
+    primaryColor: 0xe11d48,
+    secondaryColor: 0x111827,
+    rimColor: 0xfacc15,
+    caliperColor: 0x38bdf8,
+    accentHex: '#fb7185',
+    maxSpeed: 61,
+    accel: 31,
+    driftGrip: 2.55,
+    steerResponse: 3.02,
+    powerLabel: '305 PS',
+    weightLabel: '1,190 kg',
   },
 ];
 
@@ -283,6 +327,7 @@ export interface ReplayFrame {
   throttle: boolean;
   brake: boolean;
   handbrake: boolean;
+  clutch?: boolean;
   steerAnalog: number;
 }
 
@@ -316,6 +361,7 @@ export interface ReplayPlaybackState {
   replayThrottle: boolean;
   replayBrake: boolean;
   replayHandbrake: boolean;
+  replayClutch?: boolean;
 }
 
 export type PhotoFilterId = 'none' | 'initiald' | 'neon' | 'cold' | 'sakura' | 'mono';
@@ -1179,9 +1225,11 @@ export interface HudTelemetry {
   dailyChallenge: DailyChallengeState;
   carSkinId: CarSkinId;
   playerSkinId: PlayerSkinId;
+  hasClutch: boolean;
+  clutchPressed: boolean;
 }
 
-export type TouchButtonId = 'steering' | 'brake' | 'handbrake' | 'throttle';
+export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle';
 
 export interface TouchButtonPosition {
   x: number;     // percentage of viewport width (5..95)
@@ -1194,20 +1242,23 @@ export type TouchLayoutMap = Record<TouchButtonId, TouchButtonPosition>;
 export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded', TouchLayoutMap> = {
   classic: {
     steering: { x: 15, y: 69, scale: 1.08 },
-    handbrake: { x: 64, y: 72, scale: 0.96 },
+    clutch: { x: 64, y: 55, scale: 0.94 },
+    handbrake: { x: 64, y: 74, scale: 0.96 },
     brake: { x: 77, y: 73, scale: 1.0 },
     throttle: { x: 90, y: 70, scale: 1.08 },
   },
   ergonomic: {
     steering: { x: 16, y: 67, scale: 1.15 },
-    handbrake: { x: 67, y: 63, scale: 0.96 },
+    clutch: { x: 78, y: 53, scale: 0.94 },
+    handbrake: { x: 66, y: 64, scale: 0.96 },
     brake: { x: 78, y: 74, scale: 1.0 },
     throttle: { x: 91, y: 69, scale: 1.12 },
   },
   lefthanded: {
     throttle: { x: 10, y: 70, scale: 1.08 },
     brake: { x: 23, y: 73, scale: 1.0 },
-    handbrake: { x: 36, y: 72, scale: 0.96 },
+    handbrake: { x: 36, y: 74, scale: 0.96 },
+    clutch: { x: 36, y: 55, scale: 0.94 },
     steering: { x: 85, y: 69, scale: 1.08 },
   },
 };
@@ -1218,5 +1269,6 @@ export interface ControlInputs {
   left: boolean;
   right: boolean;
   handbrake: boolean;
+  clutch?: boolean;
   steerAnalog?: number; // -1 (full right) .. +1 (full left)
 }

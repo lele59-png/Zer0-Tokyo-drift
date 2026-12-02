@@ -203,6 +203,11 @@ const TOUCH_BUTTON_META: Record<
     widthClass: 'h-28 w-28 lg:h-36 lg:w-36 rounded-full',
     colorClass: 'border-white/20 bg-[#0a0d14]/85 text-slate-100',
   },
+  clutch: {
+    label: 'Klac (Q)',
+    widthClass: 'h-16 w-16 rounded-xl',
+    colorClass: 'border-cyan-400/55 bg-[#071822]/92 text-cyan-200 active:bg-cyan-900/60',
+  },
   brake: {
     label: 'Brek',
     widthClass: 'h-16 w-16 rounded-xl',
@@ -345,6 +350,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
   const [activeDrift, setActiveDrift] = useState(false);
+  const [activeClutch, setActiveClutch] = useState(false);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.visualViewport?.width ?? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.visualViewport?.height ?? window.innerHeight : 720,
@@ -391,16 +397,18 @@ export const GameHud: React.FC<GameHudProps> = ({
     if (isLeftHanded) {
       return {
         steering: { x: 79, y: 78, scale: touchLayout.steering.scale },
-        brake: { x: 38, y: 81, scale: touchLayout.brake.scale },
+        clutch: { x: 43, y: 63, scale: touchLayout.clutch.scale },
+        brake: { x: 39, y: 82, scale: touchLayout.brake.scale },
         throttle: { x: 14, y: 77, scale: touchLayout.throttle.scale },
-        handbrake: { x: 18, y: 61, scale: touchLayout.handbrake.scale },
+        handbrake: { x: 17, y: 58, scale: touchLayout.handbrake.scale },
       };
     }
     return {
       steering: { x: 21, y: 78, scale: touchLayout.steering.scale },
-      brake: { x: 62, y: 81, scale: touchLayout.brake.scale },
+      clutch: { x: 57, y: 63, scale: touchLayout.clutch.scale },
+      brake: { x: 61, y: 82, scale: touchLayout.brake.scale },
       throttle: { x: 86, y: 77, scale: touchLayout.throttle.scale },
-      handbrake: { x: 82, y: 61, scale: touchLayout.handbrake.scale },
+      handbrake: { x: 83, y: 58, scale: touchLayout.handbrake.scale },
     };
   }, [isPortrait, touchLayout, viewport.w]);
 
@@ -428,7 +436,8 @@ export const GameHud: React.FC<GameHudProps> = ({
     throttle: number | null;
     brake: number | null;
     handbrake: number | null;
-  }>({ throttle: null, brake: null, handbrake: null });
+    clutch: number | null;
+  }>({ throttle: null, brake: null, handbrake: null, clutch: null });
   const dragStateRef = useRef<{
     id: TouchButtonId;
     pointerId: number;
@@ -507,13 +516,28 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   useEffect(() => {
     if (!isPlaying || !showTouchControls || editingLayout || isReplay || isPhoto || isTributeCinematic) {
-      pedalPointerRef.current = { throttle: null, brake: null, handbrake: null };
+      pedalPointerRef.current = { throttle: null, brake: null, handbrake: null, clutch: null };
       setActiveGas(false);
       setActiveBrake(false);
       setActiveDrift(false);
-      onTouchInput({ throttle: false, brake: false, handbrake: false, steerAnalog: undefined });
+      setActiveClutch(false);
+      onTouchInput({
+        throttle: false,
+        brake: false,
+        handbrake: false,
+        clutch: false,
+        steerAnalog: undefined,
+      });
     }
   }, [isPlaying, showTouchControls, editingLayout, isReplay, isPhoto, isTributeCinematic, onTouchInput]);
+
+  useEffect(() => {
+    if (!activeSpec.hasClutch && activeClutch) {
+      pedalPointerRef.current.clutch = null;
+      setActiveClutch(false);
+      onTouchInput({ clutch: false });
+    }
+  }, [activeSpec.hasClutch, activeClutch, onTouchInput]);
 
   const speedLinesOpacity =
     !editingLayout && !isPhoto && !telemetry.isParked && (isPlaying || isReplay)
@@ -586,7 +610,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   };
 
   const releasePedal = (
-    pedal: 'throttle' | 'brake' | 'handbrake',
+    pedal: 'throttle' | 'brake' | 'handbrake' | 'clutch',
     e: React.PointerEvent<HTMLElement>,
   ) => {
     if (pedalPointerRef.current[pedal] !== e.pointerId) return;
@@ -604,6 +628,9 @@ export const GameHud: React.FC<GameHudProps> = ({
     } else if (pedal === 'brake') {
       setActiveBrake(false);
       onTouchInput({ brake: false });
+    } else if (pedal === 'clutch') {
+      setActiveClutch(false);
+      onTouchInput({ clutch: false });
     } else {
       setActiveDrift(false);
       onTouchInput({ handbrake: false });
@@ -1139,6 +1166,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                     HB
                   </span>
                 )}
+                {telemetry.replay.replayClutch && (
+                  <span className="rounded border border-cyan-400/60 bg-cyan-500/20 px-2 py-0.5 text-cyan-300">
+                    KLAC
+                  </span>
+                )}
               </div>
 
               <div className="h-6 w-px bg-white/10" />
@@ -1652,8 +1684,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </button>
               )}
               <div className="hidden md:block rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-4 py-3 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
-                <div className="font-display text-sm font-bold text-slate-100">
-                  {activeSpec.name}
+                <div className="flex items-center justify-end gap-2 font-display text-sm font-bold text-slate-100">
+                  {activeSpec.hasClutch && (
+                    <span className="rounded border border-cyan-400/55 bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-black text-cyan-200">
+                      KLAC MANUAL
+                    </span>
+                  )}
+                  <span>{activeSpec.name}</span>
                 </div>
                 <div className="mt-0.5 text-xs text-slate-300">
                   {activeSpec.chassis} · {activeSpec.powerLabel} · {activeSpec.weightLabel}
@@ -1679,7 +1716,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </button>
                 </div>
                 <div className="mt-1 text-[11px] text-slate-400">
-                  WASD / Anak Panah Pandu · Space/Shift Drift · P Park · V Replay · C Kamera
+                  WASD / Anak Panah Pandu · Space Drift{activeSpec.hasClutch ? ' · Q Klac' : ''} · P Park · C Kamera
                 </div>
               </div>
             </div>
@@ -1693,6 +1730,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <span className="font-display text-[10px] sm:text-xs font-semibold text-slate-400">
                     KM/J
                   </span>
+                  {telemetry.hasClutch && (
+                    <span
+                      className={`inline-flex h-5 sm:h-6 items-center justify-center rounded border px-1.5 font-display text-[9px] sm:text-[10px] font-black tracking-wide transition-colors ${
+                        telemetry.clutchPressed
+                          ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                          : 'border-cyan-400/40 bg-cyan-500/10 text-cyan-300'
+                      }`}
+                    >
+                      KLAC
+                    </span>
+                  )}
                   <span
                     className={`ml-0.5 sm:ml-1 inline-flex h-5 w-5 sm:h-7 sm:w-7 items-center justify-center rounded-md border font-display text-[11px] sm:text-sm font-bold ${
                       telemetry.isParked
@@ -2121,7 +2169,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </button>
               </div>
 
-              <div className="flex max-w-full flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-slate-900/90 p-0.5 sm:p-1">
+              <div className="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 {TRACK_MAPS.map((m) => {
                   const active = m.id === selectedMap;
                   return (
@@ -2157,8 +2205,8 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
 
-            {/* Compact Car Selector Row (always accessible even when bottom dock is collapsed on phones) */}
-            <div className="flex max-w-full flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-slate-900/80 px-1.5 py-0.5 sm:py-1">
+            {/* Compact Car Selector Row (always accessible & wrapped cleanly on phones) */}
+            <div className="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/80 px-1.5 py-1">
               {JAPANESE_CARS.map((car) => {
                 const active = car.id === selectedCar;
                 return (
@@ -2166,19 +2214,24 @@ export const GameHud: React.FC<GameHudProps> = ({
                     key={car.id}
                     type="button"
                     onClick={() => onSelectCar(car.id)}
-                    className={`rounded-md px-2 sm:px-2.5 py-0.5 sm:py-1 font-display text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`flex items-center gap-1 rounded-md px-2 sm:px-2.5 py-0.5 sm:py-1 font-display text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       active
                         ? 'bg-slate-100 text-slate-950'
                         : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                     }`}
                   >
-                    {car.id === 'ae86'
-                      ? 'AE86'
-                      : car.id === 's15'
-                        ? 'Silvia S15'
-                        : car.id === 'fd3s'
-                          ? 'RX-7'
-                          : 'GT-R R34'}
+                    <span>{car.shortLabel}</span>
+                    {car.hasClutch && (
+                      <span
+                        className={`rounded px-1 py-0.2 text-[8px] sm:text-[9px] font-black tracking-tight ${
+                          active
+                            ? 'bg-cyan-600 text-white'
+                            : 'bg-cyan-500/20 text-cyan-300'
+                        }`}
+                      >
+                        KLAC
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -2473,6 +2526,48 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
             <span className="tracking-wider">GAS</span>
           </button>
+
+          {/* Clutch Pedal (shown for cars with Manual Clutch) */}
+          {activeSpec.hasClutch && (
+            <button
+              type="button"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                pedalPointerRef.current.clutch = e.pointerId;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore capture failure
+                }
+                setActiveClutch(true);
+                onTouchInput({ clutch: true });
+              }}
+              onPointerUp={(e) => releasePedal('clutch', e)}
+              onPointerCancel={(e) => releasePedal('clutch', e)}
+              onLostPointerCapture={(e) => releasePedal('clutch', e)}
+              style={{
+                left: `clamp(calc(var(--safe-left) + 34px), ${effectiveTouchLayout.clutch.x}%, calc(100% - var(--safe-right) - 34px))`,
+                top: `clamp(calc(var(--safe-top) + 46px), ${effectiveTouchLayout.clutch.y}%, calc(100% - var(--safe-bottom) - 42px))`,
+                transform: `translate(-50%, -50%) scale(${effectiveTouchLayout.clutch.scale * compactTouchScale})`,
+              }}
+              className={`pointer-events-auto fixed touch-none select-none flex flex-col items-center justify-between rounded-xl border-2 py-2 px-2.5 font-display text-xs font-bold h-18 w-16 shadow-lg cursor-pointer transition-colors ${
+                activeClutch || telemetry.clutchPressed
+                  ? 'border-cyan-200 bg-cyan-600/60 text-white ring-2 ring-cyan-300/80'
+                  : 'border-cyan-400/60 bg-[#071822]/92 text-cyan-200'
+              }`}
+            >
+              <div className="flex w-full flex-col gap-1 opacity-70">
+                <span className="h-0.5 w-full rounded bg-cyan-300" />
+                <span className="h-0.5 w-full rounded bg-cyan-300" />
+              </div>
+              <div className="flex flex-col items-center leading-tight">
+                <span className="tracking-wider">KLAC</span>
+                <span className="text-[8px] font-semibold opacity-80">KICK (Q)</span>
+              </div>
+            </button>
+          )}
 
           {/* Brake Pedal */}
           <button
@@ -3628,19 +3723,22 @@ export const GameHud: React.FC<GameHudProps> = ({
                             key={car.id}
                             type="button"
                             onClick={() => onSelectCar(car.id)}
-                            className={`rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
+                            className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors cursor-pointer ${
                               active
                                 ? 'bg-slate-100 text-slate-950'
                                 : 'border border-white/10 bg-slate-950/70 text-slate-300 hover:bg-slate-800'
                             }`}
                           >
-                            {car.id === 'ae86'
-                              ? 'AE86'
-                              : car.id === 's15'
-                                ? 'Silvia S15'
-                                : car.id === 'fd3s'
-                                  ? 'RX-7'
-                                  : 'GT-R R34'}
+                            <span>{car.shortLabel}</span>
+                            {car.hasClutch && (
+                              <span
+                                className={`rounded px-1 text-[9px] font-black ${
+                                  active ? 'bg-cyan-600 text-white' : 'bg-cyan-500/20 text-cyan-300'
+                                }`}
+                              >
+                                KLAC
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -4984,9 +5082,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
             </button>
 
-            {/* Main Dock Bar (only occupies space when expanded so mobile controls & start screen have full room) */}
+            {/* Main Dock Bar (expanded layout shows all maps including Jalan Besar & all cars clearly) */}
             {!dockCollapsed && (
-              <div className="flex max-h-[44cqh] max-w-[min(1240px,98cqw)] flex-wrap items-center justify-center gap-1 sm:gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/92 px-1.5 py-1.5 sm:px-2.5 sm:py-2">
+              <div className="flex max-h-[58cqh] sm:max-h-[50cqh] max-w-[min(1260px,98cqw)] flex-wrap items-center justify-center gap-1 sm:gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/94 px-1.5 py-1.5 sm:px-2.5 sm:py-2">
               {/* Mode & Bot Difficulty Switcher */}
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 <button
@@ -5082,7 +5180,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="hidden h-5 w-px bg-white/10 sm:block" />
 
               {/* Car Selection Segmented Buttons */}
-              <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
+              <div className="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 {JAPANESE_CARS.map((car) => {
                   const active = car.id === selectedCar;
                   return (
@@ -5090,19 +5188,24 @@ export const GameHud: React.FC<GameHudProps> = ({
                       key={car.id}
                       type="button"
                       onClick={() => onSelectCar(car.id)}
-                      className={`rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
                           ? 'bg-slate-100 text-slate-950'
                           : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
                     >
-                      {car.id === 'ae86'
-                        ? 'AE86'
-                        : car.id === 's15'
-                          ? 'Silvia S15'
-                          : car.id === 'fd3s'
-                            ? 'RX-7'
-                            : 'GT-R R34'}
+                      <span>{car.shortLabel}</span>
+                      {car.hasClutch && (
+                        <span
+                          className={`rounded px-1 text-[9px] font-black ${
+                            active
+                              ? 'bg-cyan-600 text-white'
+                              : 'bg-cyan-500/20 text-cyan-300'
+                          }`}
+                        >
+                          KLAC
+                        </span>
+                      )}
                     </button>
                   );
                 })}

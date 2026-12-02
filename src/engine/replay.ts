@@ -272,5 +272,6 @@ export function sampleReplayClip(
   out.throttle = alpha < 0.5 ? a.throttle : b.throttle;
   out.brake = alpha < 0.5 ? a.brake : b.brake;
   out.handbrake = alpha < 0.5 ? a.handbrake : b.handbrake;
+  out.clutch = alpha < 0.5 ? Boolean(a.clutch) : Boolean(b.clutch);
   out.steerAnalog = lerp(a.steerAnalog, b.steerAnalog, alpha);
 }
