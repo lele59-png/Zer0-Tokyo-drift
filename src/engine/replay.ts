@@ -1,39 +1,12 @@
-import { AtmosphereMode, CarId, TrackMapId } from '../types/game';
+import {
+  AtmosphereMode,
+  CarId,
+  ReplayClip,
+  ReplayFrame,
+  TrackMapId,
+} from '../types/game';
 
-export interface ReplayFrame {
-  time: number;
-  posX: number;
-  posY: number;
-  posZ: number;
-  yaw: number;
-  steerAngle: number;
-  bodyRoll: number;
-  bodyPitch: number;
-  wheelSpin: number;
-  speedKmh: number;
-  rpmRatio: number;
-  gear: string;
-  slipAngleDeg: number;
-  isDrifting: boolean;
-  activeDriftPoints: number;
-  comboMultiplier: number;
-  exhaustFlame: boolean;
-  throttle: boolean;
-  brake: boolean;
-  handbrake: boolean;
-  steerAnalog: number;
-}
-
-export interface ReplayClip {
-  carId: CarId;
-  carName: string;
-  atmosphere: AtmosphereMode;
-  mapId: TrackMapId;
-  points: number;
-  peakAngle: number;
-  duration: number;
-  frames: ReplayFrame[];
-}
+export type { ReplayClip, ReplayFrame };
 
 interface PendingBestCapture {
   points: number;

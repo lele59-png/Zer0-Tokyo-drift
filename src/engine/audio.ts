@@ -14,6 +14,7 @@ export class DriftAudioEngine {
   private muted = false;
   private initialized = false;
   private prevThrottle = false;
+  private streamDest: MediaStreamAudioDestinationNode | null = null;
 
   public unlock(): void {
     if (this.initialized) {
@@ -32,6 +33,15 @@ export class DriftAudioEngine {
     const master = ctx.createGain();
     master.gain.value = this.muted ? 0 : 0.35;
     master.connect(ctx.destination);
+    try {
+      if (typeof ctx.createMediaStreamDestination === 'function') {
+        const dest = ctx.createMediaStreamDestination();
+        master.connect(dest);
+        this.streamDest = dest;
+      }
+    } catch {
+      this.streamDest = null;
+    }
     this.masterGain = master;
 
     // Engine harmonic pair
@@ -188,7 +198,14 @@ export class DriftAudioEngine {
     osc.stop(now + 0.18);
   }
 
+  public getAudioStreamTrack(): MediaStreamTrack | null {
+    if (!this.initialized || !this.streamDest || this.muted) return null;
+    const tracks = this.streamDest.stream.getAudioTracks();
+    return tracks.length > 0 ? tracks[0] : null;
+  }
+
   public dispose(): void {
+    this.streamDest = null;
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

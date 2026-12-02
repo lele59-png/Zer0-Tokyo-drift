@@ -245,7 +245,42 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
 
 export type ReplayCameraMode = 'auto' | 'trackside' | 'lowWheel' | 'drone' | 'heli';
 
-export type ReplayClipSource = 'best' | 'recent';
+export type ReplayClipSource = 'best' | 'recent' | 'album';
+
+export interface ReplayFrame {
+  time: number;
+  posX: number;
+  posY: number;
+  posZ: number;
+  yaw: number;
+  steerAngle: number;
+  bodyRoll: number;
+  bodyPitch: number;
+  wheelSpin: number;
+  speedKmh: number;
+  rpmRatio: number;
+  gear: string;
+  slipAngleDeg: number;
+  isDrifting: boolean;
+  activeDriftPoints: number;
+  comboMultiplier: number;
+  exhaustFlame: boolean;
+  throttle: boolean;
+  brake: boolean;
+  handbrake: boolean;
+  steerAnalog: number;
+}
+
+export interface ReplayClip {
+  carId: CarId;
+  carName: string;
+  atmosphere: AtmosphereMode;
+  mapId: TrackMapId;
+  points: number;
+  peakAngle: number;
+  duration: number;
+  frames: ReplayFrame[];
+}
 
 export interface ReplayPlaybackState {
   active: boolean;
@@ -323,6 +358,21 @@ export interface PhotoAlbumEntry {
   carName: string;
   mapName: string;
   filterLabel: string;
+}
+
+export interface ReplayAlbumEntry {
+  id: string;
+  albumName: 'zer0 Tokyo';
+  fileName: string;
+  thumbnailDataUrl: string;
+  createdAt: number;
+  clip: ReplayClip;
+  mapName: string;
+  clipSource: ReplayClipSource;
+  weather?: WeatherMode;
+  carSkinId?: CarSkinId;
+  playerSkinId?: PlayerSkinId;
+  equippedLivery?: LiveryId;
 }
 
 export type GameMode = 'solo' | 'race';

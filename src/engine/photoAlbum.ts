@@ -1,11 +1,14 @@
-import { PhotoAlbumEntry } from '../types/game';
+import { PhotoAlbumEntry, ReplayAlbumEntry } from '../types/game';
 
 const DB_NAME = 'zer0_tokyo_album_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'photos';
+const REPLAY_STORE_NAME = 'replays';
 const FALLBACK_KEY = 'zer0_tokyo_album_fallback_v1';
+const REPLAY_FALLBACK_KEY = 'zer0_tokyo_replay_album_fallback_v1';
 const PERMISSION_KEY = 'zer0_tokyo_storage_perm_v1';
 const MAX_ALBUM_PHOTOS = 60;
+const MAX_ALBUM_REPLAYS = 30;
 
 export type StoragePermissionState = 'prompt' | 'granted' | 'denied';
 
@@ -18,6 +21,11 @@ interface AndroidGalleryBridge {
   hasStoragePermission?: () => boolean;
   requestStoragePermission?: () => void;
   saveImageToGallery?: (
+    base64DataUrl: string,
+    fileName: string,
+    albumName: string,
+  ) => string;
+  saveVideoToGallery?: (
     base64DataUrl: string,
     fileName: string,
     albumName: string,
@@ -54,6 +62,10 @@ function openAlbumDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
         store.createIndex('createdAt', 'createdAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(REPLAY_STORE_NAME)) {
+        const replayStore = db.createObjectStore(REPLAY_STORE_NAME, { keyPath: 'id' });
+        replayStore.createIndex('createdAt', 'createdAt', { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -184,6 +196,133 @@ export async function clearPhotoAlbum(): Promise<PhotoAlbumEntry[]> {
     return [];
   } catch {
     saveFallbackAlbum([]);
+    return [];
+  }
+}
+
+function loadFallbackReplayAlbum(): ReplayAlbumEntry[] {
+  try {
+    const raw = localStorage.getItem(REPLAY_FALLBACK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ReplayAlbumEntry[];
+    return Array.isArray(parsed)
+      ? parsed.sort((a, b) => b.createdAt - a.createdAt)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveFallbackReplayAlbum(entries: ReplayAlbumEntry[]): void {
+  try {
+    localStorage.setItem(REPLAY_FALLBACK_KEY, JSON.stringify(entries.slice(0, 6)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function loadReplayAlbum(): Promise<ReplayAlbumEntry[]> {
+  try {
+    const db = await openAlbumDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(REPLAY_STORE_NAME, 'readonly');
+      const store = tx.objectStore(REPLAY_STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const items = (req.result as ReplayAlbumEntry[]) ?? [];
+        items.sort((a, b) => b.createdAt - a.createdAt);
+        resolve(items);
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    return loadFallbackReplayAlbum();
+  }
+}
+
+export async function saveReplayToAlbum(
+  entry: ReplayAlbumEntry,
+): Promise<ReplayAlbumEntry[]> {
+  try {
+    const db = await openAlbumDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(REPLAY_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(REPLAY_STORE_NAME);
+      store.put(entry);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+
+    const all = await loadReplayAlbum();
+    if (all.length > MAX_ALBUM_REPLAYS) {
+      const toTrim = all.slice(MAX_ALBUM_REPLAYS);
+      for (const old of toTrim) {
+        await deleteReplayFromAlbum(old.id);
+      }
+      return all.slice(0, MAX_ALBUM_REPLAYS);
+    }
+    return all;
+  } catch {
+    const prev = loadFallbackReplayAlbum();
+    const next = [entry, ...prev.filter((r) => r.id !== entry.id)].slice(
+      0,
+      MAX_ALBUM_REPLAYS,
+    );
+    saveFallbackReplayAlbum(next);
+    return next;
+  }
+}
+
+export async function deleteReplayFromAlbum(id: string): Promise<ReplayAlbumEntry[]> {
+  try {
+    const db = await openAlbumDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(REPLAY_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(REPLAY_STORE_NAME);
+      store.delete(id);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+    return await loadReplayAlbum();
+  } catch {
+    const next = loadFallbackReplayAlbum().filter((r) => r.id !== id);
+    saveFallbackReplayAlbum(next);
+    return next;
+  }
+}
+
+export async function clearReplayAlbum(): Promise<ReplayAlbumEntry[]> {
+  try {
+    const db = await openAlbumDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(REPLAY_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(REPLAY_STORE_NAME);
+      store.clear();
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+    return [];
+  } catch {
+    saveFallbackReplayAlbum([]);
     return [];
   }
 }
@@ -446,5 +585,224 @@ export async function savePhotoToDeviceGallery(
       status: 'error',
       message: 'Pelayar menyekat muat turun. Buka dari pelayar Chrome/APK untuk simpan.',
     };
+  }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Gagal tukar fail ke base64'));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Gagal baca blob'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function saveReplayVideoToDevice(
+  blob: Blob,
+  fileName: string,
+  mimeType: string,
+  title: string,
+  subtitle: string,
+  preferShareSheet = true,
+): Promise<GallerySaveResult> {
+  // 1. Optional Native Android APK MediaStore Video bridge
+  if (typeof window !== 'undefined' && window.ZeroTokyoGallery?.saveVideoToGallery) {
+    if (!window.ZeroTokyoGallery.hasStoragePermission?.()) {
+      const perm = await requestStoragePermission();
+      if (perm !== 'granted') {
+        return {
+          status: 'denied',
+          message: 'Kebenaran storan ditolak. Sila benarkan akses storan untuk simpan video.',
+        };
+      }
+    }
+    try {
+      const dataUrl = await blobToDataUrl(blob);
+      const res = window.ZeroTokyoGallery.saveVideoToGallery(
+        dataUrl,
+        fileName,
+        'zer0 Tokyo',
+      );
+      if (res === 'OK') {
+        return {
+          status: 'gallery',
+          message: 'Video replay disimpan ke Galeri Telefon (Album zer0 Tokyo)!',
+        };
+      }
+    } catch {
+      // Fall through to Share / File Picker / Download
+    }
+  }
+
+  // 2. Mobile Web Share API (must run on fresh user tap for share sheet)
+  if (
+    preferShareSheet &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function'
+  ) {
+    try {
+      const file = new File([blob], fileName, { type: mimeType || 'video/webm' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title,
+          text: subtitle,
+        });
+        return {
+          status: 'shared',
+          message: 'Video replay dikongsi / sedia disimpan ke Galeri telefon!',
+        };
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return {
+          status: 'cancelled',
+          message: 'Perkongsian video dibatalkan.',
+        };
+      }
+    }
+  }
+
+  // 3. Direct storage folder save picker
+  if (
+    preferShareSheet &&
+    typeof window !== 'undefined' &&
+    typeof window.showSaveFilePicker === 'function'
+  ) {
+    try {
+      const ext = fileName.endsWith('.mp4') ? '.mp4' : '.webm';
+      const acceptMime = ext === '.mp4' ? 'video/mp4' : 'video/webm';
+      const handle = await window.showSaveFilePicker({
+        suggestedName: fileName,
+        types: [
+          {
+            description: 'Video Replay zer0 Tokyo',
+            accept: { [acceptMime]: [ext] },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return {
+        status: 'gallery',
+        message: 'Video replay berjaya disimpan terus ke folder telefon anda!',
+      };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return {
+          status: 'cancelled',
+          message: 'Simpanan video dibatalkan.',
+        };
+      }
+    }
+  }
+
+  // 4. Reliable Blob Object URL download fallback
+  try {
+    triggerBlobDownload(blob, fileName);
+    return {
+      status: 'downloaded',
+      message: `Video ${fileName} dimuat turun ke storan Muat Turun (Downloads) telefon.`,
+    };
+  } catch {
+    return {
+      status: 'error',
+      message: 'Pelayar menyekat muat turun video. Gunakan butang Kongsi/Simpan.',
+    };
+  }
+}
+
+export async function saveReplayClipJsonToDevice(
+  entry: ReplayAlbumEntry,
+  preferShareSheet = false,
+): Promise<GallerySaveResult> {
+  const jsonName = entry.fileName.replace(/\.(mp4|webm|png|json)$/i, '') + '.z0replay.json';
+  const payload = JSON.stringify(entry, null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+
+  if (
+    preferShareSheet &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function'
+  ) {
+    try {
+      const file = new File([blob], jsonName, { type: 'application/json' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `Klip Replay · ${entry.clip.carName}`,
+          text: `${entry.clip.carName} · ${entry.mapName} (${entry.clip.points.toLocaleString()} mata)`,
+        });
+        return {
+          status: 'shared',
+          message: 'Fail klip replay (.z0replay.json) dikongsi / disimpan!',
+        };
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { status: 'cancelled', message: 'Eksport klip dibatalkan.' };
+      }
+    }
+  }
+
+  try {
+    triggerBlobDownload(blob, jsonName);
+    return {
+      status: 'downloaded',
+      message: `Fail klip ${jsonName} disimpan ke folder Muat Turun telefon.`,
+    };
+  } catch {
+    return {
+      status: 'error',
+      message: 'Gagal memuat turun fail klip replay.',
+    };
+  }
+}
+
+export async function parseImportedReplayFile(
+  file: File,
+): Promise<ReplayAlbumEntry | null> {
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as Partial<ReplayAlbumEntry>;
+    if (
+      !parsed ||
+      !parsed.clip ||
+      !Array.isArray(parsed.clip.frames) ||
+      parsed.clip.frames.length < 10
+    ) {
+      return null;
+    }
+    const now = Date.now();
+    const stamp = new Date(now).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    return {
+      id: `z0r_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      albumName: 'zer0 Tokyo',
+      fileName:
+        typeof parsed.fileName === 'string' && parsed.fileName.length > 0
+          ? parsed.fileName
+          : `zer0-Tokyo-Replay-${stamp}.webm`,
+      thumbnailDataUrl:
+        typeof parsed.thumbnailDataUrl === 'string' ? parsed.thumbnailDataUrl : '',
+      createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : now,
+      clip: parsed.clip,
+      mapName: typeof parsed.mapName === 'string' ? parsed.mapName : 'Touge',
+      clipSource: parsed.clipSource ?? 'album',
+      weather: parsed.weather,
+      carSkinId: parsed.carSkinId,
+      playerSkinId: parsed.playerSkinId,
+      equippedLivery: parsed.equippedLivery,
+    };
+  } catch {
+    return null;
   }
 }

@@ -29,6 +29,7 @@ import {
   PLAYER_TITLES,
   PlayerSkinId,
   RacePhase,
+  ReplayAlbumEntry,
   ReplayCameraMode,
   ReplayClipSource,
   TitleId,
@@ -318,6 +319,10 @@ export class DriftGameEngine {
     mapId: TrackMapId;
     isPlaying: boolean;
   } | null = null;
+  private videoExportActive = false;
+  private videoExportOnProgress: ((progress: number) => void) | null = null;
+  private videoExportFinishFn: (() => void) | null = null;
+  private videoExportCancelFn: (() => void) | null = null;
 
   // Drift & Lap scoring state
   private activeDriftPoints = 0;
@@ -1171,6 +1176,9 @@ export class DriftGameEngine {
   }
 
   public stopReplay(): void {
+    if (this.videoExportActive && this.videoExportCancelFn) {
+      this.videoExportCancelFn();
+    }
     if (!this.replayActive) return;
     this.replayActive = false;
     this.replayPaused = false;
@@ -1223,18 +1231,20 @@ export class DriftGameEngine {
   }
 
   public setReplayPaused(paused: boolean): void {
-    if (this.replayActive) {
+    if (this.replayActive && !this.videoExportActive) {
       this.replayPaused = paused;
       if (paused) this.audio.update(0.16, false, 0);
     }
   }
 
   public setReplaySpeed(speed: 0.5 | 1 | 1.5): void {
-    this.replaySpeed = speed;
+    if (!this.videoExportActive) {
+      this.replaySpeed = speed;
+    }
   }
 
   public seekReplay(timeSec: number): void {
-    if (!this.replayActive || !this.replayClip) return;
+    if (!this.replayActive || !this.replayClip || this.videoExportActive) return;
     this.replayTime = THREE.MathUtils.clamp(timeSec, 0, this.replayClip.duration);
     this.replayAutoCutIndex = -1;
     this.replaySmokeAccum = 0;
@@ -1248,6 +1258,356 @@ export class DriftGameEngine {
     if (mode === 'trackside' && this.replayActive) {
       this.updateTracksideAnchor(this.replayTime);
     }
+  }
+
+  private captureReplayThumbnailDataUrl(): string {
+    const srcCanvas = this.renderer.domElement;
+    this.renderer.render(this.scene, this.camera);
+    const maxW = 640;
+    const scale = srcCanvas.width > maxW ? maxW / srcCanvas.width : 1;
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = Math.max(1, Math.round(srcCanvas.width * scale));
+    outCanvas.height = Math.max(1, Math.round(srcCanvas.height * scale));
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.drawImage(srcCanvas, 0, 0, outCanvas.width, outCanvas.height);
+    return outCanvas.toDataURL('image/jpeg', 0.86);
+  }
+
+  public captureReplaySnapshot(): {
+    clip: ReplayClip;
+    thumbnailDataUrl: string;
+    mapName: string;
+    clipSource: ReplayClipSource;
+    weather: WeatherMode;
+    carSkinId: CarSkinId;
+    playerSkinId: PlayerSkinId;
+    equippedLivery: LiveryId;
+  } | null {
+    let source: ReplayClipSource = this.replayActive ? this.replayClipSource : 'best';
+    let clip: ReplayClip | null = this.replayActive ? this.replayClip : null;
+
+    if (!clip) {
+      clip = this.replayRecorder.getBestClip();
+      if (!clip) {
+        clip = this.replayRecorder.getRecentClip(
+          this.carSpec.id,
+          this.carSpec.name,
+          this.atmosphere,
+          this.mapId,
+        );
+        source = 'recent';
+      }
+    }
+
+    if (!clip || clip.frames.length < 10) {
+      this.triggerEvent('TIADA RAKAMAN REPLAY UNTUK DISIMPAN', 'amber');
+      return null;
+    }
+
+    const clonedClip: ReplayClip = {
+      ...clip,
+      frames: clip.frames.map((f) => ({ ...f })),
+    };
+    const mapName =
+      TRACK_MAPS.find((m) => m.id === clonedClip.mapId)?.shortLabel ?? 'Touge';
+    const thumbnailDataUrl = this.captureReplayThumbnailDataUrl();
+
+    this.triggerEvent('REPLAY DISIMPAN KE ALBUM!', 'cyan');
+    return {
+      clip: clonedClip,
+      thumbnailDataUrl,
+      mapName,
+      clipSource: source,
+      weather: this.weather,
+      carSkinId: this.carSkinId,
+      playerSkinId: this.playerSkinId,
+      equippedLivery: this.dailyManager.state.equippedLivery,
+    };
+  }
+
+  public playSavedReplay(entry: ReplayAlbumEntry): boolean {
+    const clip = entry.clip;
+    if (!clip || !Array.isArray(clip.frames) || clip.frames.length < 10) {
+      this.triggerEvent('KLIP REPLAY ROSAK ATAU KOSONG', 'red');
+      return false;
+    }
+
+    if (!this.replayActive) {
+      this.savedLiveState = {
+        pos: this.pos.clone(),
+        vel: this.vel.clone(),
+        yaw: this.yaw,
+        steerAngle: this.steerAngle,
+        wheelSpin: this.wheelSpin,
+        bodyRoll: this.bodyRoll,
+        bodyPitch: this.bodyPitch,
+        isParked: this.isParked,
+        carSpec: this.carSpec,
+        atmosphere: this.atmosphere,
+        mapId: this.mapId,
+        isPlaying: this.isPlaying,
+      };
+    }
+
+    this.clearAllInputs();
+    this.replayClip = {
+      ...clip,
+      frames: clip.frames.map((f) => ({ ...f })),
+    };
+    this.replayClipSource = 'album';
+    this.replayActive = true;
+    this.replayPaused = false;
+    this.replayTime = 0;
+    this.replayAutoCutIndex = -1;
+    this.replaySmokeAccum = 0;
+    this.effects.clearSkids();
+    this.effects.clearSmoke();
+
+    if (clip.mapId !== this.mapId) {
+      this.swapTrackMap(clip.mapId);
+    }
+    if (clip.carId !== this.carSpec.id) {
+      const targetSpec = JAPANESE_CARS.find((c) => c.id === clip.carId);
+      if (targetSpec) this.applyCarSpec(targetSpec);
+    }
+    if (clip.atmosphere !== this.atmosphere) {
+      this.applyAtmosphere(clip.atmosphere);
+    }
+
+    const first = clip.frames[0];
+    this.replayPrevPosX = first.posX;
+    this.replayPrevPosZ = first.posZ;
+    this.updateTracksideAnchor(0);
+    this.audio.unlock();
+    this.hudEmitTimer = 1;
+    return true;
+  }
+
+  public cancelReplayVideoExport(): void {
+    if (this.videoExportCancelFn) {
+      this.videoExportCancelFn();
+    }
+  }
+
+  public startReplayVideoExport(
+    clipOverride: ReplayClip | null,
+    onProgress: (progress: number) => void,
+  ): Promise<{ blob: Blob; mimeType: string; ext: string } | null> {
+    if (this.videoExportActive) {
+      return Promise.resolve(null);
+    }
+
+    const canvas = this.renderer.domElement as HTMLCanvasElement & {
+      captureStream?: (fps?: number) => MediaStream;
+    };
+    if (
+      typeof MediaRecorder === 'undefined' ||
+      typeof canvas.captureStream !== 'function'
+    ) {
+      return Promise.resolve(null);
+    }
+
+    const wasInReplay = this.replayActive;
+    const prevSpeed = this.replaySpeed;
+    const prevClip = this.replayClip;
+
+    let targetClip: ReplayClip | null = clipOverride;
+    if (!targetClip) {
+      targetClip = this.replayActive
+        ? this.replayClip
+        : this.replayRecorder.getBestClip() ??
+          this.replayRecorder.getRecentClip(
+            this.carSpec.id,
+            this.carSpec.name,
+            this.atmosphere,
+            this.mapId,
+          );
+    }
+
+    if (!targetClip || targetClip.frames.length < 10) {
+      return Promise.resolve(null);
+    }
+
+    if (!wasInReplay) {
+      const started = this.playSavedReplay({
+        id: 'export_temp',
+        albumName: 'zer0 Tokyo',
+        fileName: 'export.webm',
+        thumbnailDataUrl: '',
+        createdAt: Date.now(),
+        clip: targetClip,
+        mapName: 'Touge',
+        clipSource: 'album',
+      });
+      if (!started) return Promise.resolve(null);
+    } else if (clipOverride && clipOverride !== prevClip) {
+      this.replayClip = {
+        ...clipOverride,
+        frames: clipOverride.frames.map((f) => ({ ...f })),
+      };
+    }
+
+    this.replayTime = 0;
+    this.replaySpeed = 1;
+    this.replayPaused = false;
+    this.replayAutoCutIndex = -1;
+    this.replaySmokeAccum = 0;
+    this.effects.clearSkids();
+    this.effects.clearSmoke();
+    this.updateTracksideAnchor(0);
+
+    const mimeCandidates = [
+      { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
+      { mime: 'video/mp4', ext: 'mp4' },
+      { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+      { mime: 'video/webm;codecs=vp9', ext: 'webm' },
+      { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+      { mime: 'video/webm', ext: 'webm' },
+    ];
+    let chosenMime = '';
+    let chosenExt = 'webm';
+    for (const candidate of mimeCandidates) {
+      if (
+        typeof MediaRecorder.isTypeSupported === 'function' &&
+        MediaRecorder.isTypeSupported(candidate.mime)
+      ) {
+        chosenMime = candidate.mime;
+        chosenExt = candidate.ext;
+        break;
+      }
+    }
+
+    let videoStream: MediaStream;
+    try {
+      videoStream = canvas.captureStream(30);
+    } catch {
+      if (!wasInReplay) this.stopReplay();
+      return Promise.resolve(null);
+    }
+
+    const audioTrack = this.audio.getAudioStreamTrack();
+    const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+    if (audioTrack) {
+      combinedTracks.push(audioTrack);
+    }
+    let recordStream = new MediaStream(combinedTracks);
+
+    let recorder: MediaRecorder;
+    try {
+      recorder = chosenMime
+        ? new MediaRecorder(recordStream, {
+            mimeType: chosenMime,
+            videoBitsPerSecond: 4_500_000,
+          })
+        : new MediaRecorder(recordStream);
+    } catch {
+      // Retry video-only stream without audio/codec constraints
+      recordStream = videoStream;
+      try {
+        recorder = new MediaRecorder(recordStream);
+        chosenMime = recorder.mimeType || 'video/webm';
+        chosenExt = chosenMime.includes('mp4') ? 'mp4' : 'webm';
+      } catch {
+        for (const t of videoStream.getTracks()) t.stop();
+        if (!wasInReplay) this.stopReplay();
+        return Promise.resolve(null);
+      }
+    }
+
+    const effectiveMime = recorder.mimeType || chosenMime || 'video/webm';
+    const effectiveExt = effectiveMime.includes('mp4') ? 'mp4' : chosenExt;
+
+    return new Promise((resolve) => {
+      const chunks: BlobPart[] = [];
+      let settled = false;
+      let cancelled = false;
+
+      const cleanup = () => {
+        this.videoExportActive = false;
+        this.videoExportOnProgress = null;
+        this.videoExportFinishFn = null;
+        this.videoExportCancelFn = null;
+        for (const t of videoStream.getTracks()) {
+          t.stop();
+        }
+        if (!wasInReplay) {
+          this.stopReplay();
+        } else {
+          this.replaySpeed = prevSpeed;
+          this.replayPaused = false;
+          this.replayTime = 0;
+        }
+      };
+
+      this.videoExportActive = true;
+      this.videoExportOnProgress = onProgress;
+
+      this.videoExportFinishFn = () => {
+        if (settled) return;
+        onProgress(1);
+        try {
+          if (recorder.state !== 'inactive') {
+            recorder.stop();
+          }
+        } catch {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      };
+
+      this.videoExportCancelFn = () => {
+        if (settled) return;
+        cancelled = true;
+        settled = true;
+        try {
+          if (recorder.state !== 'inactive') {
+            recorder.stop();
+          }
+        } catch {
+          // ignore
+        }
+        cleanup();
+        resolve(null);
+      };
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          chunks.push(ev.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(null);
+      };
+
+      recorder.onstop = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (cancelled || chunks.length === 0) {
+          resolve(null);
+          return;
+        }
+        const blob = new Blob(chunks, { type: effectiveMime });
+        resolve({ blob, mimeType: effectiveMime, ext: effectiveExt });
+      };
+
+      try {
+        recorder.start(250);
+        onProgress(0);
+      } catch {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      }
+    });
   }
 
   public resetCarToTrack(): void {
@@ -2671,13 +3031,23 @@ export class DriftGameEngine {
     const clip = this.replayClip!;
     if (!this.replayPaused) {
       this.replayTime += dt * this.replaySpeed;
+      if (this.videoExportActive && this.videoExportOnProgress) {
+        const pct = Math.min(1, this.replayTime / Math.max(0.1, clip.duration));
+        this.videoExportOnProgress(pct);
+      }
       if (this.replayTime >= clip.duration) {
-        this.replayTime = 0;
-        this.replayAutoCutIndex = -1;
-        this.replaySmokeAccum = 0;
-        this.effects.clearSkids();
-        this.effects.clearSmoke();
-        this.updateTracksideAnchor(0);
+        if (this.videoExportActive) {
+          this.replayTime = clip.duration;
+          this.replayPaused = true;
+          this.videoExportFinishFn?.();
+        } else {
+          this.replayTime = 0;
+          this.replayAutoCutIndex = -1;
+          this.replaySmokeAccum = 0;
+          this.effects.clearSkids();
+          this.effects.clearSmoke();
+          this.updateTracksideAnchor(0);
+        }
       }
     }
 

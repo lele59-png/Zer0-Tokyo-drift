@@ -3,6 +3,7 @@ import {
   Aperture,
   ArrowLeft,
   Award,
+  BookmarkPlus,
   Building2,
   Camera,
   CarFront,
@@ -16,6 +17,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileJson,
   Film,
   Flag,
   Flame,
@@ -34,13 +36,16 @@ import {
   Route,
   Share2,
   SlidersHorizontal,
+  Smartphone,
   Snowflake,
   Sparkles,
   Sun,
   Swords,
   Trash2,
   Trophy,
+  Upload,
   User,
+  Video,
   Volume2,
   VolumeX,
   Wind,
@@ -70,6 +75,7 @@ import {
   PLAYER_SKINS,
   PLAYER_TITLES,
   PlayerSkinId,
+  ReplayAlbumEntry,
   ReplayCameraMode,
   ReplayClipSource,
   TitleId,
@@ -107,7 +113,17 @@ interface GameHudProps {
   telemetry: HudTelemetry;
   photoHudHidden: boolean;
   photoAlbum: PhotoAlbumEntry[];
+  replayAlbum: ReplayAlbumEntry[];
   lastCapturedPhoto: PhotoAlbumEntry | null;
+  lastSavedReplay: ReplayAlbumEntry | null;
+  replayExportState: { active: boolean; progress: number; title: string };
+  readyReplayVideo: {
+    blob: Blob;
+    fileName: string;
+    mimeType: string;
+    title: string;
+    subtitle: string;
+  } | null;
   storagePermission: StoragePermissionState;
   gallerySaveFeedback: GallerySaveResult | null;
   onStartGame: () => void;
@@ -138,6 +154,16 @@ interface GameHudProps {
   onSelectReplaySpeed: (speed: 0.5 | 1 | 1.5) => void;
   onSeekReplay: (timeSec: number) => void;
   onSelectReplayCamera: (mode: ReplayCameraMode) => void;
+  onSaveReplayToAlbum: () => ReplayAlbumEntry | null;
+  onPlaySavedReplay: (entry: ReplayAlbumEntry) => void;
+  onExportReplayVideo: (entry?: ReplayAlbumEntry) => void;
+  onCancelReplayExport: () => void;
+  onSaveReadyReplayVideo: (preferShareSheet?: boolean) => void;
+  onDismissReadyReplayVideo: () => void;
+  onExportReplayJson: (entry: ReplayAlbumEntry, preferShareSheet?: boolean) => void;
+  onImportReplayFile: (file: File) => void;
+  onDeleteAlbumReplay: (id: string) => void;
+  onClearReplayAlbum: () => void;
   onEnterPhotoMode: () => void;
   onExitPhotoMode: () => void;
   onTogglePhotoHud: () => void;
@@ -217,7 +243,11 @@ export const GameHud: React.FC<GameHudProps> = ({
   telemetry,
   photoHudHidden,
   photoAlbum,
+  replayAlbum,
   lastCapturedPhoto,
+  lastSavedReplay,
+  replayExportState,
+  readyReplayVideo,
   storagePermission,
   gallerySaveFeedback,
   onStartGame,
@@ -248,6 +278,16 @@ export const GameHud: React.FC<GameHudProps> = ({
   onSelectReplaySpeed,
   onSeekReplay,
   onSelectReplayCamera,
+  onSaveReplayToAlbum,
+  onPlaySavedReplay,
+  onExportReplayVideo,
+  onCancelReplayExport,
+  onSaveReadyReplayVideo,
+  onDismissReadyReplayVideo,
+  onExportReplayJson,
+  onImportReplayFile,
+  onDeleteAlbumReplay,
+  onClearReplayAlbum,
   onEnterPhotoMode,
   onExitPhotoMode,
   onTogglePhotoHud,
@@ -273,9 +313,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [skinOpen, setSkinOpen] = useState(false);
   const [skinTab, setSkinTab] = useState<'car' | 'player'>('car');
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [albumTab, setAlbumTab] = useState<'all' | 'photos' | 'replays'>('all');
   const [selectedAlbumPhoto, setSelectedAlbumPhoto] = useState<PhotoAlbumEntry | null>(null);
+  const [selectedAlbumReplay, setSelectedAlbumReplay] = useState<ReplayAlbumEntry | null>(null);
   const [confirmClearAlbum, setConfirmClearAlbum] = useState(false);
   const [confirmClearCareer, setConfirmClearCareer] = useState(false);
+  const importReplayInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
   const [activeGas, setActiveGas] = useState(false);
   const [activeBrake, setActiveBrake] = useState(false);
@@ -328,6 +371,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   const isReplay = telemetry.replay.active;
   const isPhoto = telemetry.photo.active;
   const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
+  const totalAlbumCount = photoAlbum.length + replayAlbum.length;
 
   const activeTitleSpec = telemetry.dailyChallenge.equippedTitle
     ? PLAYER_TITLES.find((t) => t.id === telemetry.dailyChallenge.equippedTitle) ?? null
@@ -352,6 +396,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     if (settingsOpen || editingLayout || isReplay) {
       setAlbumOpen(false);
       setSelectedAlbumPhoto(null);
+      setSelectedAlbumReplay(null);
       setConfirmClearAlbum(false);
     }
   }, [settingsOpen, dockCollapsed, editingLayout, isReplay, isPhoto]);
@@ -365,6 +410,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   useEffect(() => {
     if (!albumOpen) {
       setSelectedAlbumPhoto(null);
+      setSelectedAlbumReplay(null);
       setConfirmClearAlbum(false);
     }
   }, [albumOpen]);
@@ -682,7 +728,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       title="Buka Album Gambar zer0 Tokyo"
                     >
                       <Images className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Album zer0 Tokyo ({photoAlbum.length})</span>
+                      <span>Album zer0 Tokyo ({totalAlbumCount})</span>
                     </button>
                     <button
                       type="button"
@@ -931,9 +977,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                 REPLAY SINEMATIK
               </span>
               <span className="rounded bg-amber-400/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-                {telemetry.replay.clipSource === 'best'
-                  ? `Drift Terbaik · ${telemetry.replay.clipPoints.toLocaleString()} mata · ${telemetry.replay.clipPeakAngle}°`
-                  : `Larian Semasa · ${telemetry.replay.clipPeakAngle}°`}
+                {telemetry.replay.clipSource === 'album'
+                  ? `Klip Album · ${telemetry.replay.clipPoints.toLocaleString()} mata · ${telemetry.replay.clipPeakAngle}°`
+                  : telemetry.replay.clipSource === 'best'
+                    ? `Drift Terbaik · ${telemetry.replay.clipPoints.toLocaleString()} mata · ${telemetry.replay.clipPeakAngle}°`
+                    : `Larian Semasa · ${telemetry.replay.clipPeakAngle}°`}
               </span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
@@ -967,63 +1015,105 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          {/* Recorded Input & Speed Monitor */}
-          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/10 bg-[#0a0d14]/92 px-3.5 py-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-              <span
-                className={`rounded border px-2 py-0.5 font-mono-tabular ${
-                  Math.abs(telemetry.replay.replaySteer) > 0.08
-                    ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                    : 'border-white/10 bg-slate-900 text-slate-400'
-                }`}
-              >
-                {telemetry.replay.replaySteer > 0.08
-                  ? `◀ ${Math.round(telemetry.replay.replaySteer * 100)}%`
-                  : telemetry.replay.replaySteer < -0.08
-                    ? `${Math.round(-telemetry.replay.replaySteer * 100)}% ▶`
-                    : 'LURUS'}
-              </span>
-              <span
-                className={`rounded border px-2 py-0.5 ${
-                  telemetry.replay.replayThrottle
-                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
-                    : 'border-white/10 bg-slate-900 text-slate-500'
-                }`}
-              >
-                GAS
-              </span>
-              <span
-                className={`rounded border px-2 py-0.5 ${
-                  telemetry.replay.replayBrake
-                    ? 'border-red-400/60 bg-red-500/20 text-red-300'
-                    : 'border-white/10 bg-slate-900 text-slate-500'
-                }`}
-              >
-                BREK
-              </span>
-              {telemetry.replay.replayHandbrake && (
-                <span className="rounded border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-amber-300">
-                  HB
+          <div className="pointer-events-auto flex flex-col items-end gap-2">
+            {/* Recorded Input & Speed Monitor */}
+            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0a0d14]/92 px-3.5 py-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                <span
+                  className={`rounded border px-2 py-0.5 font-mono-tabular ${
+                    Math.abs(telemetry.replay.replaySteer) > 0.08
+                      ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                      : 'border-white/10 bg-slate-900 text-slate-400'
+                  }`}
+                >
+                  {telemetry.replay.replaySteer > 0.08
+                    ? `◀ ${Math.round(telemetry.replay.replaySteer * 100)}%`
+                    : telemetry.replay.replaySteer < -0.08
+                      ? `${Math.round(-telemetry.replay.replaySteer * 100)}% ▶`
+                      : 'LURUS'}
                 </span>
-              )}
+                <span
+                  className={`rounded border px-2 py-0.5 ${
+                    telemetry.replay.replayThrottle
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                      : 'border-white/10 bg-slate-900 text-slate-500'
+                  }`}
+                >
+                  GAS
+                </span>
+                <span
+                  className={`rounded border px-2 py-0.5 ${
+                    telemetry.replay.replayBrake
+                      ? 'border-red-400/60 bg-red-500/20 text-red-300'
+                      : 'border-white/10 bg-slate-900 text-slate-500'
+                  }`}
+                >
+                  BREK
+                </span>
+                {telemetry.replay.replayHandbrake && (
+                  <span className="rounded border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-amber-300">
+                    HB
+                  </span>
+                )}
+              </div>
+
+              <div className="h-6 w-px bg-white/10" />
+
+              <div className="text-right">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-mono-tabular text-xl font-bold leading-none text-slate-100">
+                    {telemetry.speedKmh}
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-400">KM/J</span>
+                  <span className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded border border-white/15 bg-slate-900 font-display text-xs font-bold text-amber-400">
+                    {telemetry.gear}
+                  </span>
+                </div>
+                <div className="mt-0.5 font-mono-tabular text-[11px] text-amber-300">
+                  Sudut {telemetry.slipAngleDeg}°
+                </div>
+              </div>
             </div>
 
-            <div className="h-6 w-px bg-white/10" />
+            {lastSavedReplay && !replayExportState.active && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-400/50 bg-[#080d18]/95 p-1.5 text-xs text-emerald-200 shadow-lg">
+                {lastSavedReplay.thumbnailDataUrl && (
+                  <img
+                    src={lastSavedReplay.thumbnailDataUrl}
+                    alt="Pratonton replay disimpan"
+                    className="h-10 w-16 rounded border border-white/15 object-cover"
+                  />
+                )}
+                <div className="pr-1">
+                  <div className="font-display text-[11px] font-bold text-emerald-300">
+                    Replay Disimpan ke Album zer0 Tokyo!
+                  </div>
+                  <div className="text-[10px] text-slate-300 max-w-[200px] truncate">
+                    {lastSavedReplay.clip.carName} · {formatLapTime(lastSavedReplay.clip.duration)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onExportReplayVideo(lastSavedReplay)}
+                  className="flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer shrink-0"
+                >
+                  <Smartphone className="h-3 w-3" />
+                  <span>Save Telefon</span>
+                </button>
+              </div>
+            )}
 
-            <div className="text-right">
-              <div className="flex items-baseline gap-1.5">
-                <span className="font-mono-tabular text-xl font-bold leading-none text-slate-100">
-                  {telemetry.speedKmh}
-                </span>
-                <span className="text-[10px] font-semibold text-slate-400">KM/J</span>
-                <span className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded border border-white/15 bg-slate-900 font-display text-xs font-bold text-amber-400">
-                  {telemetry.gear}
-                </span>
+            {!lastSavedReplay && gallerySaveFeedback && !replayExportState.active && (
+              <div
+                className={`rounded-xl border px-3 py-1.5 text-[11px] font-semibold shadow-lg ${
+                  gallerySaveFeedback.status === 'denied' || gallerySaveFeedback.status === 'error'
+                    ? 'border-red-400/50 bg-[#1a0a0d]/95 text-red-200'
+                    : 'border-emerald-400/50 bg-[#080d18]/95 text-emerald-200'
+                }`}
+              >
+                {gallerySaveFeedback.message}
               </div>
-              <div className="mt-0.5 font-mono-tabular text-[11px] text-amber-300">
-                Sudut {telemetry.slipAngleDeg}°
-              </div>
-            </div>
+            )}
           </div>
         </div>
       )}
@@ -1831,7 +1921,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <Images className="h-3.5 w-3.5 text-sky-300" />
                 <span>
                   Album zer0 Tokyo
-                  {photoAlbum.length > 0 ? ` (${photoAlbum.length})` : ''}
+                  {totalAlbumCount > 0 ? ` (${totalAlbumCount})` : ''}
                 </span>
               </button>
               {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
@@ -2069,119 +2159,171 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Cinematic Replay Playback Control Dock */}
       {!editingLayout && isReplay && !isPhoto && (
         <div className="pointer-events-none relative z-20 shrink-0 flex flex-col items-center pb-2 sm:pb-3 px-2 sm:px-3">
-          <div className="pointer-events-auto flex max-h-[45cqh] w-[min(920px,96cqw)] flex-col gap-2 overflow-y-auto rounded-xl border border-amber-400/35 bg-[#0a0d14]/94 p-2.5 sm:p-3 text-xs">
-            {/* Scrubber Row */}
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onToggleReplayPause}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer shrink-0"
-                aria-label={telemetry.replay.paused ? 'Mainkan Replay' : 'Jeda Replay'}
-              >
-                {telemetry.replay.paused ? (
-                  <Play className="h-4 w-4 fill-current" />
-                ) : (
-                  <Pause className="h-4 w-4 fill-current" />
-                )}
-              </button>
-
-              <span className="font-mono-tabular w-12 text-right text-slate-200 shrink-0">
-                {formatLapTime(telemetry.replay.currentTime)}
-              </span>
-
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0.1, telemetry.replay.duration)}
-                step={0.05}
-                value={telemetry.replay.currentTime}
-                onChange={(e) => onSeekReplay(parseFloat(e.target.value))}
-                className="h-1.5 flex-1 cursor-pointer accent-amber-400"
-              />
-
-              <span className="font-mono-tabular w-12 text-slate-400 shrink-0">
-                {formatLapTime(telemetry.replay.duration)}
-              </span>
-
-              <div className="flex items-center gap-1 rounded-lg bg-slate-900 p-0.5 shrink-0">
-                {([0.5, 1, 1.5] as const).map((spd) => (
+          {replayExportState.active ? (
+            <div className="pointer-events-auto flex w-[min(620px,94cqw)] flex-col gap-2 rounded-xl border border-emerald-400/55 bg-[#080d18]/96 px-4 py-3 text-xs shadow-2xl">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Video className="h-4 w-4 text-emerald-400 animate-pulse shrink-0" />
+                  <span className="font-display font-bold text-slate-100 truncate">
+                    Merakam Video Replay · {replayExportState.title}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono-tabular font-bold text-emerald-300">
+                    {Math.round(replayExportState.progress * 100)}%
+                  </span>
                   <button
-                    key={spd}
                     type="button"
-                    onClick={() => onSelectReplaySpeed(spd)}
-                    className={`rounded px-2 py-1 font-mono-tabular text-[11px] font-semibold cursor-pointer ${
-                      telemetry.replay.speed === spd
-                        ? 'bg-slate-100 text-slate-950'
-                        : 'text-slate-300 hover:bg-slate-800'
-                    }`}
+                    onClick={onCancelReplayExport}
+                    className="rounded-lg border border-red-400/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-bold text-red-300 hover:bg-red-500/25 cursor-pointer"
                   >
-                    {spd}x
+                    Batal
                   </button>
-                ))}
+                </div>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-emerald-400 transition-[width] duration-100"
+                  style={{ width: `${Math.round(replayExportState.progress * 100)}%` }}
+                />
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Sila tunggu sehingga rakaman tamat untuk simpan terus ke galeri atau storan telefon anda.
               </div>
             </div>
-
-            {/* Camera Angles + Exit Row */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-              <div className="flex flex-wrap items-center gap-1">
-                <Camera className="mr-1 h-3.5 w-3.5 text-amber-400 shrink-0" />
-                {(
-                  [
-                    { id: 'auto', label: 'Sinematik Auto' },
-                    { id: 'trackside', label: 'Tepi Litar' },
-                    { id: 'lowWheel', label: 'Sudut Tayar' },
-                    { id: 'drone', label: 'Drone Drift' },
-                    { id: 'heli', label: 'Helikopter' },
-                  ] as Array<{ id: ReplayCameraMode; label: string }>
-                ).map((cam) => (
-                  <button
-                    key={cam.id}
-                    type="button"
-                    onClick={() => onSelectReplayCamera(cam.id)}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                      telemetry.replay.cameraMode === cam.id
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    {cam.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1.5">
+          ) : (
+            <div className="pointer-events-auto flex max-h-[45cqh] w-[min(980px,96cqw)] flex-col gap-2 overflow-y-auto rounded-xl border border-amber-400/35 bg-[#0a0d14]/94 p-2.5 sm:p-3 text-xs">
+              {/* Scrubber Row */}
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={onEnterPhotoMode}
-                  className="flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1.5 font-display text-xs font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-                  title="Ambil Foto Adegan Ini (O)"
+                  onClick={onToggleReplayPause}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer shrink-0"
+                  aria-label={telemetry.replay.paused ? 'Mainkan Replay' : 'Jeda Replay'}
                 >
-                  <Aperture className="h-3.5 w-3.5" />
-                  <span>Mod Foto</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onToggleMute}
-                  className="flex items-center justify-center rounded-lg border border-white/10 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
-                  aria-label={muted ? 'Buka Bunyi' : 'Bisukan Bunyi'}
-                >
-                  {muted ? (
-                    <VolumeX className="h-4 w-4 text-slate-400" />
+                  {telemetry.replay.paused ? (
+                    <Play className="h-4 w-4 fill-current" />
                   ) : (
-                    <Volume2 className="h-4 w-4 text-emerald-400" />
+                    <Pause className="h-4 w-4 fill-current" />
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={onStopReplay}
-                  className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-1.5 font-display text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Tamat Replay</span>
-                </button>
+
+                <span className="font-mono-tabular w-12 text-right text-slate-200 shrink-0">
+                  {formatLapTime(telemetry.replay.currentTime)}
+                </span>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, telemetry.replay.duration)}
+                  step={0.05}
+                  value={telemetry.replay.currentTime}
+                  onChange={(e) => onSeekReplay(parseFloat(e.target.value))}
+                  className="h-1.5 flex-1 cursor-pointer accent-amber-400"
+                />
+
+                <span className="font-mono-tabular w-12 text-slate-400 shrink-0">
+                  {formatLapTime(telemetry.replay.duration)}
+                </span>
+
+                <div className="flex items-center gap-1 rounded-lg bg-slate-900 p-0.5 shrink-0">
+                  {([0.5, 1, 1.5] as const).map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => onSelectReplaySpeed(spd)}
+                      className={`rounded px-2 py-1 font-mono-tabular text-[11px] font-semibold cursor-pointer ${
+                        telemetry.replay.speed === spd
+                          ? 'bg-slate-100 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Camera Angles + Save + Exit Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  <Camera className="mr-1 h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  {(
+                    [
+                      { id: 'auto', label: 'Sinematik Auto' },
+                      { id: 'trackside', label: 'Tepi Litar' },
+                      { id: 'lowWheel', label: 'Sudut Tayar' },
+                      { id: 'drone', label: 'Drone Drift' },
+                      { id: 'heli', label: 'Helikopter' },
+                    ] as Array<{ id: ReplayCameraMode; label: string }>
+                  ).map((cam) => (
+                    <button
+                      key={cam.id}
+                      type="button"
+                      onClick={() => onSelectReplayCamera(cam.id)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        telemetry.replay.cameraMode === cam.id
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {cam.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onSaveReplayToAlbum()}
+                    className="flex items-center gap-1 rounded-lg border border-amber-400/55 bg-amber-500/18 px-2.5 py-1.5 font-display text-xs font-bold text-amber-200 hover:bg-amber-500/28 cursor-pointer"
+                    title="Simpan Replay ke Album zer0 Tokyo"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5 text-amber-300" />
+                    <span>Simpan Album</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onExportReplayVideo()}
+                    className="flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                    title="Rekod Video & Simpan ke Telefon"
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    <span>Save di Telefon</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onEnterPhotoMode}
+                    className="flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1.5 font-display text-xs font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                    title="Ambil Foto Adegan Ini (O)"
+                  >
+                    <Aperture className="h-3.5 w-3.5" />
+                    <span>Mod Foto</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    className="flex items-center justify-center rounded-lg border border-white/10 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 cursor-pointer"
+                    aria-label={muted ? 'Buka Bunyi' : 'Bisukan Bunyi'}
+                  >
+                    {muted ? (
+                      <VolumeX className="h-4 w-4 text-slate-400" />
+                    ) : (
+                      <Volume2 className="h-4 w-4 text-emerald-400" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStopReplay}
+                    className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-1.5 font-display text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Tamat Replay</span>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -3750,7 +3892,52 @@ export const GameHud: React.FC<GameHudProps> = ({
         );
       })()}
 
-      {/* Photo Album Modal Overlay: Album zer0 Tokyo */}
+      {/* Ready-to-Save Video Action Banner (works on fresh user tap for mobile Share Sheet & Downloads) */}
+      {readyReplayVideo && !replayExportState.active && (
+        <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3">
+          <div className="pointer-events-auto flex max-w-[min(560px,95cqw)] flex-wrap items-center justify-between gap-2.5 rounded-xl border-2 border-emerald-400/65 bg-[#080d18]/98 px-3.5 py-2.5 text-xs shadow-2xl">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Video className="h-5 w-5 text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-display text-xs font-bold text-emerald-300">
+                  Video Replay Sedia Disimpan ke Telefon!
+                </div>
+                <div className="text-[11px] text-slate-300 truncate">
+                  {readyReplayVideo.fileName} · {(readyReplayVideo.blob.size / (1024 * 1024)).toFixed(2)} MB
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onSaveReadyReplayVideo(true)}
+                className="flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>Simpan / Kongsi Galeri</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSaveReadyReplayVideo(false)}
+                className="flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1.5 font-display text-xs font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Muat Turun</span>
+              </button>
+              <button
+                type="button"
+                onClick={onDismissReadyReplayVideo}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                aria-label="Tutup Notis Video"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Photo & Replay Album Modal Overlay: Album zer0 Tokyo */}
       {!editingLayout && !isReplay && albumOpen && (
         <div
           onClick={() => setAlbumOpen(false)}
@@ -3758,8 +3945,22 @@ export const GameHud: React.FC<GameHudProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-full w-[min(860px,96cqw)] flex-col overflow-hidden rounded-xl border border-sky-400/40 bg-[#0a0d14]/98 text-xs text-slate-200 shadow-2xl"
+            className="flex max-h-full w-[min(880px,96cqw)] flex-col overflow-hidden rounded-xl border border-sky-400/40 bg-[#0a0d14]/98 text-xs text-slate-200 shadow-2xl"
           >
+            <input
+              ref={importReplayInputRef}
+              type="file"
+              accept=".json,.z0replay.json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  onImportReplayFile(f);
+                }
+                e.target.value = '';
+              }}
+            />
+
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <button
@@ -3767,6 +3968,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => {
                     if (selectedAlbumPhoto) {
                       setSelectedAlbumPhoto(null);
+                    } else if (selectedAlbumReplay) {
+                      setSelectedAlbumReplay(null);
                     } else {
                       setAlbumOpen(false);
                     }
@@ -3774,22 +3977,35 @@ export const GameHud: React.FC<GameHudProps> = ({
                   className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 font-display text-xs font-bold text-slate-100 hover:border-sky-400/50 hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="h-3.5 w-3.5 text-sky-400" />
-                  <span>{selectedAlbumPhoto ? 'Semua Foto' : 'Kembali'}</span>
+                  <span>
+                    {selectedAlbumPhoto || selectedAlbumReplay ? 'Semua Item' : 'Kembali'}
+                  </span>
                 </button>
                 <Images className="h-4 w-4 text-sky-400 shrink-0" />
                 <span className="font-display text-sm font-bold text-slate-100 truncate">
-                  Album Gambar · zer0 Tokyo ({photoAlbum.length})
+                  Album zer0 Tokyo ({totalAlbumCount})
                 </span>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {photoAlbum.length > 0 && !selectedAlbumPhoto && (
+                <button
+                  type="button"
+                  onClick={() => importReplayInputRef.current?.click()}
+                  className="flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                  title="Import Fail Klip Replay (.z0replay.json)"
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>Import Klip</span>
+                </button>
+
+                {totalAlbumCount > 0 && !selectedAlbumPhoto && !selectedAlbumReplay && (
                   confirmClearAlbum ? (
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => {
                           onClearPhotoAlbum();
+                          onClearReplayAlbum();
                           setConfirmClearAlbum(false);
                         }}
                         className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-500 cursor-pointer"
@@ -3826,13 +4042,71 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
 
+            {!selectedAlbumPhoto && !selectedAlbumReplay && (
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/60 px-3.5 py-2">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setAlbumTab('all')}
+                    className={`rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                      albumTab === 'all'
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Semua ({totalAlbumCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlbumTab('replays')}
+                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                      albumTab === 'replays'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Film className="h-3.5 w-3.5" />
+                    <span>Replay ({replayAlbum.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlbumTab('photos')}
+                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-xs font-bold cursor-pointer ${
+                      albumTab === 'photos'
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Aperture className="h-3.5 w-3.5" />
+                    <span>Foto ({photoAlbum.length})</span>
+                  </button>
+                </div>
+
+                {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const saved = onSaveReplayToAlbum();
+                      if (saved) {
+                        setAlbumTab('replays');
+                      }
+                    }}
+                    className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 font-display text-xs font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5 text-amber-300" />
+                    <span>Simpan Replay Terkini ke Album</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-4">
               {storagePermission !== 'granted' && (
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-200">
                   <div className="flex items-center gap-2 min-w-0">
                     <Lock className="h-4 w-4 text-amber-400 shrink-0" />
                     <span>
-                      Benarkan akses storan galeri supaya gambar boleh disimpan ke album telefon <strong>zer0 Tokyo</strong>.
+                      Benarkan akses storan galeri supaya foto & video replay boleh disimpan ke telefon <strong>zer0 Tokyo</strong>.
                     </span>
                   </div>
                   <button
@@ -3857,7 +4131,94 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </div>
               )}
 
-              {selectedAlbumPhoto ? (
+              {selectedAlbumReplay ? (
+                <div className="flex flex-col gap-3">
+                  <div className="relative overflow-hidden rounded-xl border border-amber-400/35 bg-black">
+                    {selectedAlbumReplay.thumbnailDataUrl ? (
+                      <img
+                        src={selectedAlbumReplay.thumbnailDataUrl}
+                        alt={`Replay ${selectedAlbumReplay.clip.carName}`}
+                        className="max-h-[50cqh] w-full object-contain"
+                      />
+                    ) : (
+                      <div className="flex h-52 items-center justify-center bg-slate-950 text-slate-400">
+                        <Film className="h-12 w-12 text-amber-400" />
+                      </div>
+                    )}
+                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                      <span className="rounded bg-amber-400 px-2 py-0.5 font-display text-[11px] font-black text-slate-950">
+                        REPLAY 3D
+                      </span>
+                      <span className="rounded bg-black/80 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-slate-100">
+                        {formatLapTime(selectedAlbumReplay.clip.duration)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/80 px-3.5 py-2.5">
+                    <div>
+                      <div className="font-display text-sm font-bold text-slate-100">
+                        {selectedAlbumReplay.clip.carName} · {selectedAlbumReplay.mapName}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-400">
+                        Skor Puncak:{' '}
+                        <strong className="text-amber-300">
+                          {selectedAlbumReplay.clip.points.toLocaleString()}
+                        </strong>{' '}
+                        · Sudut:{' '}
+                        <strong className="text-sky-300">
+                          {selectedAlbumReplay.clip.peakAngle}°
+                        </strong>{' '}
+                        · {new Date(selectedAlbumReplay.createdAt).toLocaleString('ms-MY')}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlbumOpen(false);
+                          setSelectedAlbumReplay(null);
+                          onPlaySavedReplay(selectedAlbumReplay);
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-3.5 py-2 font-display text-xs font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Tonton Replay</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlbumOpen(false);
+                          onExportReplayVideo(selectedAlbumReplay);
+                        }}
+                        className="flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 font-display text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                      >
+                        <Smartphone className="h-3.5 w-3.5" />
+                        <span>Simpan Video ke Telefon</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onExportReplayJson(selectedAlbumReplay, false)}
+                        className="flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/15 px-3 py-2 font-display text-xs font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                        title="Muat turun fail klip 3D ringan (.z0replay.json)"
+                      >
+                        <FileJson className="h-3.5 w-3.5" />
+                        <span>Fail Klip (.json)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteAlbumReplay(selectedAlbumReplay.id);
+                          setSelectedAlbumReplay(null);
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/15 px-3 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/25 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Padam</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : selectedAlbumPhoto ? (
                 <div className="flex flex-col gap-3">
                   <div className="overflow-hidden rounded-xl border border-white/15 bg-black">
                     <img
@@ -3908,97 +4269,249 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </div>
                   </div>
                 </div>
-              ) : photoAlbum.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-slate-900/60 px-6 py-10 text-center">
-                  <Aperture className="h-8 w-8 text-sky-400" />
-                  <div className="font-display text-sm font-bold text-slate-100">
-                    Album zer0 Tokyo Masih Kosong
-                  </div>
-                  <p className="max-w-md text-xs text-slate-400">
-                    Buka Mod Foto (tekan tombol Foto atau kekunci O) dan tangkap gambar kereta anda untuk menyimpannya dalam album zer0 Tokyo dan galeri telefon.
-                  </p>
-                  {!isPhoto && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAlbumOpen(false);
-                        onEnterPhotoMode();
-                      }}
-                      className="mt-1 flex items-center gap-1.5 rounded-lg bg-sky-400 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-sky-300 cursor-pointer"
-                    >
-                      <Aperture className="h-3.5 w-3.5" />
-                      <span>Buka Mod Foto Sekarang</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {photoAlbum.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="flex flex-col overflow-hidden rounded-xl border border-white/12 bg-slate-900/85"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedAlbumPhoto(entry)}
-                        className="relative aspect-video w-full overflow-hidden bg-black cursor-pointer group"
-                      >
-                        <img
-                          src={entry.dataUrl}
-                          alt={`${entry.carName} · ${entry.mapName}`}
-                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                        />
-                        <span className="absolute top-1.5 left-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
-                          zer0 Tokyo
-                        </span>
-                      </button>
-                      <div className="flex flex-col gap-2 p-2.5">
-                        <div className="min-w-0">
-                          <div className="font-display text-xs font-bold text-slate-100 truncate">
-                            {entry.carName} · {entry.mapName}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {entry.filterLabel} ·{' '}
-                            {new Date(entry.createdAt).toLocaleDateString('ms-MY', {
-                              day: '2-digit',
-                              month: 'short',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
+              ) : (() => {
+                const showReplays = albumTab === 'all' || albumTab === 'replays';
+                const showPhotos = albumTab === 'all' || albumTab === 'photos';
+                const visibleReplays = showReplays ? replayAlbum : [];
+                const visiblePhotos = showPhotos ? photoAlbum : [];
+
+                if (visibleReplays.length === 0 && visiblePhotos.length === 0) {
+                  return (
+                    <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-white/10 bg-slate-900/60 px-6 py-10 text-center">
+                      {albumTab === 'replays' ? (
+                        <Film className="h-8 w-8 text-amber-400" />
+                      ) : (
+                        <Aperture className="h-8 w-8 text-sky-400" />
+                      )}
+                      <div className="font-display text-sm font-bold text-slate-100">
+                        {albumTab === 'replays'
+                          ? 'Tiada Replay Disimpan Lagi'
+                          : albumTab === 'photos'
+                            ? 'Tiada Foto Disimpan Lagi'
+                            : 'Album zer0 Tokyo Masih Kosong'}
+                      </div>
+                      <p className="max-w-md text-xs text-slate-400">
+                        {albumTab === 'replays'
+                          ? 'Pandu dan buat drift, kemudian buka Replay dan tekan "Simpan Album" atau "Save di Telefon" untuk menyimpan klip drift anda.'
+                          : 'Buka Mod Foto (O) untuk tangkap gambar kereta anda, atau simpan Replay drift ke Album zer0 Tokyo dan telefon anda.'}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                        {!isPhoto && albumTab !== 'replays' && (
                           <button
                             type="button"
-                            onClick={() => onSavePhotoToGallery(entry, true)}
-                            className="flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-500 px-2 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-                            title="Simpan ke Galeri Telefon"
+                            onClick={() => {
+                              setAlbumOpen(false);
+                              onEnterPhotoMode();
+                            }}
+                            className="flex items-center gap-1.5 rounded-lg bg-sky-400 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-sky-300 cursor-pointer"
                           >
-                            <Share2 className="h-3 w-3" />
-                            <span>Galeri</span>
+                            <Aperture className="h-3.5 w-3.5" />
+                            <span>Buka Mod Foto</span>
                           </button>
+                        )}
+                        {(telemetry.replay.hasBestDrift || telemetry.replay.hasRecentRun) && (
                           <button
                             type="button"
-                            onClick={() => onSavePhotoToGallery(entry, false)}
-                            className="flex items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/15 p-1.5 text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-                            title="Muat Turun PNG"
+                            onClick={() => {
+                              const saved = onSaveReplayToAlbum();
+                              if (saved) setAlbumTab('replays');
+                            }}
+                            className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-4 py-2 font-display text-xs font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
                           >
-                            <Download className="h-3.5 w-3.5" />
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                            <span>Simpan Replay Sekarang</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteAlbumPhoto(entry.id)}
-                            className="flex items-center justify-center rounded-md border border-white/10 bg-slate-950 p-1.5 text-slate-400 hover:text-red-300 cursor-pointer"
-                            title="Padam Foto"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                        )}
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                }
+
+                return (
+                  <div className="flex flex-col gap-4">
+                    {visibleReplays.length > 0 && (
+                      <div className="flex flex-col gap-2">
+                        {albumTab === 'all' && (
+                          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                            <Film className="h-3.5 w-3.5" />
+                            <span>Replay Tersimpan ({visibleReplays.length})</span>
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          {visibleReplays.map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="flex flex-col overflow-hidden rounded-xl border border-amber-400/30 bg-slate-900/90"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setSelectedAlbumReplay(entry)}
+                                className="relative aspect-video w-full overflow-hidden bg-black cursor-pointer group"
+                              >
+                                {entry.thumbnailDataUrl ? (
+                                  <img
+                                    src={entry.thumbnailDataUrl}
+                                    alt={`Replay ${entry.clip.carName}`}
+                                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center bg-slate-950">
+                                    <Film className="h-8 w-8 text-amber-400" />
+                                  </div>
+                                )}
+                                <span className="absolute top-1.5 left-1.5 flex items-center gap-1 rounded bg-amber-400 px-1.5 py-0.5 font-display text-[10px] font-black text-slate-950">
+                                  <Film className="h-2.5 w-2.5" />
+                                  <span>REPLAY</span>
+                                </span>
+                                <span className="absolute top-1.5 right-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-slate-100">
+                                  {formatLapTime(entry.clip.duration)}
+                                </span>
+                                <span className="absolute bottom-1.5 left-1.5 rounded bg-black/80 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber-300">
+                                  {entry.clip.points.toLocaleString()} mata · {entry.clip.peakAngle}°
+                                </span>
+                              </button>
+                              <div className="flex flex-col gap-2 p-2.5">
+                                <div className="min-w-0">
+                                  <div className="font-display text-xs font-bold text-slate-100 truncate">
+                                    {entry.clip.carName} · {entry.mapName}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 truncate">
+                                    {new Date(entry.createdAt).toLocaleDateString('ms-MY', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAlbumOpen(false);
+                                      onPlaySavedReplay(entry);
+                                    }}
+                                    className="flex flex-1 items-center justify-center gap-1 rounded-md bg-amber-400 px-2 py-1.5 font-display text-[11px] font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
+                                    title="Tonton Replay dalam 3D"
+                                  >
+                                    <Play className="h-3 w-3 fill-current" />
+                                    <span>Tonton</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAlbumOpen(false);
+                                      onExportReplayVideo(entry);
+                                    }}
+                                    className="flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-500 px-2 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                                    title="Rekod & Simpan Video ke Telefon"
+                                  >
+                                    <Smartphone className="h-3 w-3" />
+                                    <span>Telefon</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onExportReplayJson(entry, false)}
+                                    className="flex items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/15 p-1.5 text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                                    title="Muat Turun Fail Klip (.z0replay.json)"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteAlbumReplay(entry.id)}
+                                    className="flex items-center justify-center rounded-md border border-white/10 bg-slate-950 p-1.5 text-slate-400 hover:text-red-300 cursor-pointer"
+                                    title="Padam Replay"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {visiblePhotos.length > 0 && (
+                      <div className="flex flex-col gap-2">
+                        {albumTab === 'all' && (
+                          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                            <Aperture className="h-3.5 w-3.5" />
+                            <span>Foto Tersimpan ({visiblePhotos.length})</span>
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          {visiblePhotos.map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="flex flex-col overflow-hidden rounded-xl border border-white/12 bg-slate-900/85"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setSelectedAlbumPhoto(entry)}
+                                className="relative aspect-video w-full overflow-hidden bg-black cursor-pointer group"
+                              >
+                                <img
+                                  src={entry.dataUrl}
+                                  alt={`${entry.carName} · ${entry.mapName}`}
+                                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                                />
+                                <span className="absolute top-1.5 left-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                                  zer0 Tokyo
+                                </span>
+                              </button>
+                              <div className="flex flex-col gap-2 p-2.5">
+                                <div className="min-w-0">
+                                  <div className="font-display text-xs font-bold text-slate-100 truncate">
+                                    {entry.carName} · {entry.mapName}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 truncate">
+                                    {entry.filterLabel} ·{' '}
+                                    {new Date(entry.createdAt).toLocaleDateString('ms-MY', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onSavePhotoToGallery(entry, true)}
+                                    className="flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-500 px-2 py-1.5 font-display text-[11px] font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                                    title="Simpan ke Galeri Telefon"
+                                  >
+                                    <Share2 className="h-3 w-3" />
+                                    <span>Galeri</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onSavePhotoToGallery(entry, false)}
+                                    className="flex items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/15 p-1.5 text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                                    title="Muat Turun PNG"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteAlbumPhoto(entry.id)}
+                                    className="flex items-center justify-center rounded-md border border-white/10 bg-slate-950 p-1.5 text-slate-400 hover:text-red-300 cursor-pointer"
+                                    title="Padam Foto"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -4354,7 +4867,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   <Images className="h-3.5 w-3.5 text-sky-300" />
                   <span>
-                    Album{photoAlbum.length > 0 ? ` (${photoAlbum.length})` : ''}
+                    Album{totalAlbumCount > 0 ? ` (${totalAlbumCount})` : ''}
                   </span>
                 </button>
 

@@ -19,6 +19,7 @@ import {
   PhotoAlbumEntry,
   PhotoModeState,
   PlayerSkinId,
+  ReplayAlbumEntry,
   ReplayCameraMode,
   ReplayClipSource,
   TitleId,
@@ -31,13 +32,20 @@ import {
 import { loadDailyChallengeManagerState } from './engine/dailyChallenge';
 import {
   clearPhotoAlbum,
+  clearReplayAlbum,
   deletePhotoFromAlbum,
+  deleteReplayFromAlbum,
   GallerySaveResult,
   getStoragePermissionState,
   loadPhotoAlbum,
+  loadReplayAlbum,
+  parseImportedReplayFile,
   requestStoragePermission,
   savePhotoToAlbum,
   savePhotoToDeviceGallery,
+  saveReplayClipJsonToDevice,
+  saveReplayToAlbum,
+  saveReplayVideoToDevice,
   StoragePermissionState,
 } from './engine/photoAlbum';
 
@@ -229,12 +237,27 @@ export default function App() {
   const [telemetry, setTelemetry] = useState<HudTelemetry>(INITIAL_TELEMETRY);
   const [photoHudHidden, setPhotoHudHidden] = useState(false);
   const [photoAlbum, setPhotoAlbum] = useState<PhotoAlbumEntry[]>([]);
+  const [replayAlbum, setReplayAlbum] = useState<ReplayAlbumEntry[]>([]);
   const [lastCapturedPhoto, setLastCapturedPhoto] = useState<PhotoAlbumEntry | null>(null);
+  const [lastSavedReplay, setLastSavedReplay] = useState<ReplayAlbumEntry | null>(null);
+  const [replayExportState, setReplayExportState] = useState<{
+    active: boolean;
+    progress: number;
+    title: string;
+  }>({ active: false, progress: 0, title: '' });
+  const [readyReplayVideo, setReadyReplayVideo] = useState<{
+    blob: Blob;
+    fileName: string;
+    mimeType: string;
+    title: string;
+    subtitle: string;
+  } | null>(null);
   const [storagePermission, setStoragePermission] = useState<StoragePermissionState>(() =>
     getStoragePermissionState(),
   );
   const [gallerySaveFeedback, setGallerySaveFeedback] = useState<GallerySaveResult | null>(null);
   const photoPreviewTimerRef = useRef<number | null>(null);
+  const replayPreviewTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
 
   const lockLandscapeOrientation = useCallback(() => {
@@ -267,12 +290,18 @@ export default function App() {
     void loadPhotoAlbum().then((items) => {
       setPhotoAlbum(items);
     });
+    void loadReplayAlbum().then((items) => {
+      setReplayAlbum(items);
+    });
 
     lockLandscapeOrientation();
 
     return () => {
       if (photoPreviewTimerRef.current !== null) {
         window.clearTimeout(photoPreviewTimerRef.current);
+      }
+      if (replayPreviewTimerRef.current !== null) {
+        window.clearTimeout(replayPreviewTimerRef.current);
       }
       if (feedbackTimerRef.current !== null) {
         window.clearTimeout(feedbackTimerRef.current);
@@ -696,6 +725,213 @@ export default function App() {
     });
   }, []);
 
+  const handleSaveReplayToAlbum = useCallback((): ReplayAlbumEntry | null => {
+    const snap = engineRef.current?.captureReplaySnapshot();
+    if (!snap) {
+      showGalleryFeedback({
+        status: 'error',
+        message: 'Tiada rakaman replay tersedia untuk disimpan lagi.',
+      });
+      return null;
+    }
+
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const entry: ReplayAlbumEntry = {
+      id: `z0r_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      albumName: 'zer0 Tokyo',
+      fileName: `zer0-Tokyo-Replay-${stamp}.webm`,
+      thumbnailDataUrl: snap.thumbnailDataUrl,
+      createdAt: now.getTime(),
+      clip: snap.clip,
+      mapName: snap.mapName,
+      clipSource: snap.clipSource,
+      weather: snap.weather,
+      carSkinId: snap.carSkinId,
+      playerSkinId: snap.playerSkinId,
+      equippedLivery: snap.equippedLivery,
+    };
+
+    void saveReplayToAlbum(entry).then((updated) => {
+      setReplayAlbum(updated);
+    });
+
+    setLastSavedReplay(entry);
+    if (replayPreviewTimerRef.current !== null) {
+      window.clearTimeout(replayPreviewTimerRef.current);
+    }
+    replayPreviewTimerRef.current = window.setTimeout(() => {
+      setLastSavedReplay(null);
+      replayPreviewTimerRef.current = null;
+    }, 7000);
+
+    showGalleryFeedback({
+      status: 'gallery',
+      message: `Replay (${entry.clip.carName}) disimpan ke Album zer0 Tokyo!`,
+    });
+    return entry;
+  }, [showGalleryFeedback]);
+
+  const handlePlaySavedReplay = useCallback(
+    (entry: ReplayAlbumEntry) => {
+      setSettingsOpen(false);
+      setEditingLayout(false);
+      const ok = engineRef.current?.playSavedReplay(entry);
+      if (!ok) {
+        showGalleryFeedback({
+          status: 'error',
+          message: 'Gagal memainkan klip replay yang dipilih.',
+        });
+      }
+    },
+    [showGalleryFeedback],
+  );
+
+  const handleExportReplayVideo = useCallback(
+    async (entry?: ReplayAlbumEntry) => {
+      if (replayExportState.active) return;
+
+      if (storagePermission !== 'granted') {
+        const perm = await requestStoragePermission();
+        setStoragePermission(perm);
+        if (perm === 'denied') {
+          showGalleryFeedback({
+            status: 'denied',
+            message: 'Sila benarkan akses storan telefon untuk simpan video replay.',
+          });
+          return;
+        }
+      }
+
+      const clipName = entry?.clip.carName ?? telemetry.replay.clipCarName;
+      const mapLabel =
+        entry?.mapName ??
+        (TRACK_MAPS.find((m) => m.id === selectedMap)?.shortLabel ?? 'Touge');
+
+      setReadyReplayVideo(null);
+      setReplayExportState({
+        active: true,
+        progress: 0,
+        title: `${clipName} · ${mapLabel}`,
+      });
+
+      const result = await engineRef.current?.startReplayVideoExport(
+        entry?.clip ?? null,
+        (progress) => {
+          setReplayExportState((prev) => ({ ...prev, progress }));
+        },
+      );
+
+      setReplayExportState({ active: false, progress: 0, title: '' });
+
+      if (!result) {
+        if (entry) {
+          const fallbackRes = await saveReplayClipJsonToDevice(entry, false);
+          showGalleryFeedback({
+            status: fallbackRes.status === 'error' ? 'error' : 'downloaded',
+            message:
+              'Peranti tidak menyokong rakaman video terus; fail klip .z0replay.json dimuat turun sebagai ganti.',
+          });
+        } else {
+          showGalleryFeedback({
+            status: 'error',
+            message: 'Rakaman video dibatalkan atau tidak disokong pada pelayar ini.',
+          });
+        }
+        return;
+      }
+
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const fileName = `zer0-Tokyo-Replay-${stamp}.${result.ext}`;
+      const readyPayload = {
+        blob: result.blob,
+        fileName,
+        mimeType: result.mimeType,
+        title: `Replay ${clipName}`,
+        subtitle: `${clipName} · ${mapLabel} (Album zer0 Tokyo)`,
+      };
+      setReadyReplayVideo(readyPayload);
+
+      const autoSaveRes = await saveReplayVideoToDevice(
+        result.blob,
+        fileName,
+        result.mimeType,
+        readyPayload.title,
+        readyPayload.subtitle,
+        false,
+      );
+      showGalleryFeedback(autoSaveRes);
+    },
+    [
+      replayExportState.active,
+      selectedMap,
+      showGalleryFeedback,
+      storagePermission,
+      telemetry.replay.clipCarName,
+    ],
+  );
+
+  const handleCancelReplayExport = useCallback(() => {
+    engineRef.current?.cancelReplayVideoExport();
+    setReplayExportState({ active: false, progress: 0, title: '' });
+  }, []);
+
+  const handleSaveReadyReplayVideo = useCallback(
+    async (preferShareSheet = true) => {
+      if (!readyReplayVideo) return;
+      const res = await saveReplayVideoToDevice(
+        readyReplayVideo.blob,
+        readyReplayVideo.fileName,
+        readyReplayVideo.mimeType,
+        readyReplayVideo.title,
+        readyReplayVideo.subtitle,
+        preferShareSheet,
+      );
+      showGalleryFeedback(res);
+    },
+    [readyReplayVideo, showGalleryFeedback],
+  );
+
+  const handleExportReplayJson = useCallback(
+    async (entry: ReplayAlbumEntry, preferShareSheet = false) => {
+      const res = await saveReplayClipJsonToDevice(entry, preferShareSheet);
+      showGalleryFeedback(res);
+    },
+    [showGalleryFeedback],
+  );
+
+  const handleImportReplayFile = useCallback(
+    async (file: File) => {
+      const parsed = await parseImportedReplayFile(file);
+      if (!parsed) {
+        showGalleryFeedback({
+          status: 'error',
+          message: 'Fail klip replay tidak sah. Pilih fail .z0replay.json daripada permainan ini.',
+        });
+        return;
+      }
+      const updated = await saveReplayToAlbum(parsed);
+      setReplayAlbum(updated);
+      showGalleryFeedback({
+        status: 'gallery',
+        message: `Klip replay (${parsed.clip.carName}) berjaya diimport ke Album zer0 Tokyo!`,
+      });
+    },
+    [showGalleryFeedback],
+  );
+
+  const handleDeleteAlbumReplay = useCallback((id: string) => {
+    void deleteReplayFromAlbum(id).then((updated) => {
+      setReplayAlbum(updated);
+    });
+  }, []);
+
+  const handleClearReplayAlbum = useCallback(() => {
+    void clearReplayAlbum().then((updated) => {
+      setReplayAlbum(updated);
+    });
+  }, []);
+
   const activePhotoFilterCss = telemetry.photo.active
     ? (PHOTO_FILTERS.find((f) => f.id === telemetry.photo.filter)?.cssFilter ?? 'none')
     : 'none';
@@ -732,7 +968,11 @@ export default function App() {
           telemetry={telemetry}
           photoHudHidden={photoHudHidden}
           photoAlbum={photoAlbum}
+          replayAlbum={replayAlbum}
           lastCapturedPhoto={lastCapturedPhoto}
+          lastSavedReplay={lastSavedReplay}
+          replayExportState={replayExportState}
+          readyReplayVideo={readyReplayVideo}
           storagePermission={storagePermission}
           gallerySaveFeedback={gallerySaveFeedback}
           onStartGame={handleStartGame}
@@ -763,6 +1003,20 @@ export default function App() {
           onSelectReplaySpeed={handleSelectReplaySpeed}
           onSeekReplay={handleSeekReplay}
           onSelectReplayCamera={handleSelectReplayCamera}
+          onSaveReplayToAlbum={handleSaveReplayToAlbum}
+          onPlaySavedReplay={handlePlaySavedReplay}
+          onExportReplayVideo={(entry) => void handleExportReplayVideo(entry)}
+          onCancelReplayExport={handleCancelReplayExport}
+          onSaveReadyReplayVideo={(preferShare) =>
+            void handleSaveReadyReplayVideo(preferShare)
+          }
+          onDismissReadyReplayVideo={() => setReadyReplayVideo(null)}
+          onExportReplayJson={(entry, preferShare) =>
+            void handleExportReplayJson(entry, preferShare)
+          }
+          onImportReplayFile={(file) => void handleImportReplayFile(file)}
+          onDeleteAlbumReplay={handleDeleteAlbumReplay}
+          onClearReplayAlbum={handleClearReplayAlbum}
           onEnterPhotoMode={handleEnterPhotoMode}
           onExitPhotoMode={handleExitPhotoMode}
           onTogglePhotoHud={() => setPhotoHudHidden((v) => !v)}
