@@ -1086,7 +1086,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   crs.fillText('ONE WAY ↑   ↖ 2 HALA ↗', 256, 72);
   crs.fillStyle = '#fcd34d';
   crs.font = 'bold 21px sans-serif';
-  crs.fillText('一方向 → 分岐点 · SEE YOU AGAIN', 256, 116);
+  crs.fillText('一方向 → 分岐点 · F&F 1→2 HALA', 256, 116);
   const crossroadsSignMap = new THREE.CanvasTexture(crSignCanvas);
   crossroadsSignMap.colorSpace = THREE.SRGBColorSpace;
   crossroadsSignMap.anisotropy = maxAnisotropy;

@@ -220,6 +220,7 @@ const _tributeBranchOut = {
   slopeGradZ: 0,
 };
 const _tracksideAnchor = new THREE.Vector3();
+const _vSplitOrigin = new THREE.Vector3(0, 0, 20);
 const _vShakeRight = new THREE.Vector3();
 const _vShakeUp = new THREE.Vector3();
 const _replaySample: ReplayFrame = {
@@ -353,6 +354,8 @@ export class DriftGameEngine {
   private reachedMidSector = false;
   private summitReachedThisRun = false;
   private prevSampleIdx = 25;
+  private prevBranchIdx = 25;
+  private prevOnRightBranch = false;
   private lastEventText: string | null = null;
   private lastEventTone: 'amber' | 'cyan' | 'red' | null = null;
   private eventBannerTimer = 0;
@@ -616,6 +619,7 @@ export class DriftGameEngine {
     this.scene.add(this.weatherEffects.group);
 
     this.audio = new DriftAudioEngine();
+    this.audio.setBackgrounded(document.hidden);
 
     // Build initial Japanese car & Bot AI car
     const initialRenderSpec = resolveCarRenderSpec(
@@ -652,6 +656,9 @@ export class DriftGameEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
+    window.addEventListener('focus', this.handleWindowFocus);
+    window.addEventListener('pagehide', this.handleWindowBlur);
+    window.addEventListener('pageshow', this.handleWindowFocus);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.lastFrameTimeMs = performance.now();
@@ -721,6 +728,8 @@ export class DriftGameEngine {
   public setPlaying(playing: boolean): void {
     this.isPlaying = playing;
     if (playing) {
+      this.audio.setBackgrounded(document.hidden);
+      this.audio.setEngineActive(!document.hidden && !this.photoModeActive && !this.replayActive);
       this.audio.unlock();
       if (this.gameMode === 'race' && this.racePhase === 'idle') {
         this.racePhase = 'countdown';
@@ -738,6 +747,7 @@ export class DriftGameEngine {
       }
     } else {
       this.clearAllInputs();
+      this.audio.setEngineActive(false);
       if (this.gameMode === 'tribute') {
         this.audio.stopTributeMusic();
       }
@@ -767,7 +777,7 @@ export class DriftGameEngine {
         this.audio.setTributeMusicEmphasis('cruise');
         this.audio.startTributeMusic(true);
       }
-      this.triggerEvent('MOD PERPISAHAN 1→2 HALA · SEE YOU AGAIN', 'amber');
+      this.triggerEvent('MOD PERPISAHAN 1→2 HALA', 'amber');
     } else if (mode === 'race') {
       this.tributePhase = 'idle';
       this.audio.stopTributeMusic();
@@ -875,6 +885,8 @@ export class DriftGameEngine {
       this.friendYaw = 0;
       this.friendSpeed = 22;
     }
+    this.steerAngle = 0;
+    this.friendSteerAngle = 0;
     this.enterTributeCinematic();
     this.hudEmitTimer = 1;
   }
@@ -1035,6 +1047,9 @@ export class DriftGameEngine {
     }
     this.effects.clearSkids();
     this.effects.clearSmoke();
+    this.prevSampleIdx = this.track.startIndex;
+    this.prevBranchIdx = this.track.startIndex;
+    this.prevOnRightBranch = false;
     this.applyAtmosphere(this.atmosphere);
   }
 
@@ -1225,6 +1240,7 @@ export class DriftGameEngine {
     this.photoRollDeg = 0;
     this.photoFilter = 'none';
 
+    this.audio.setEngineActive(false);
     this.audio.update(0.16, false, 0, this.weather);
     this.hudEmitTimer = 1;
   }
@@ -1236,6 +1252,9 @@ export class DriftGameEngine {
     this.renderer.toneMappingExposure = 1.1;
     this.camera.up.set(0, 1, 0);
     this.clock.getDelta();
+    this.audio.setEngineActive(
+      !document.hidden && (this.isPlaying || (this.replayActive && !this.replayPaused)),
+    );
     this.hudEmitTimer = 1;
   }
 
@@ -1398,6 +1417,8 @@ export class DriftGameEngine {
     this.replayPrevPosX = first.posX;
     this.replayPrevPosZ = first.posZ;
     this.updateTracksideAnchor(0);
+    this.audio.setBackgrounded(document.hidden);
+    this.audio.setEngineActive(!document.hidden && !this.photoModeActive);
     this.audio.unlock();
     return true;
   }
@@ -1455,12 +1476,16 @@ export class DriftGameEngine {
       this.camera.fov = 62;
       this.camera.updateProjectionMatrix();
     }
+    this.audio.setEngineActive(
+      !document.hidden && this.isPlaying && !this.photoModeActive,
+    );
   }
 
   public setReplayPaused(paused: boolean): void {
     if (this.replayActive && !this.videoExportActive) {
       this.replayPaused = paused;
-      if (paused) this.audio.update(0.16, false, 0);
+      this.audio.setEngineActive(!paused && !document.hidden && !this.photoModeActive);
+      if (paused) this.audio.update(0.16, false, 0, this.weather);
     }
   }
 
@@ -1606,6 +1631,8 @@ export class DriftGameEngine {
     this.replayPrevPosX = first.posX;
     this.replayPrevPosZ = first.posZ;
     this.updateTracksideAnchor(0);
+    this.audio.setBackgrounded(document.hidden);
+    this.audio.setEngineActive(!document.hidden && !this.photoModeActive);
     this.audio.unlock();
     this.hudEmitTimer = 1;
     return true;
@@ -1857,6 +1884,9 @@ export class DriftGameEngine {
     this.carRig.exhaustFlame.visible = false;
     this.carRig.chassisGroup.rotation.set(0, 0, 0);
     this.effects.endAllTireStreams();
+    this.prevSampleIdx = closest.index;
+    this.prevBranchIdx = closest.branchIndex;
+    this.prevOnRightBranch = closest.onRightBranch;
     this.updateCarGroundOrientation(
       closest.surfaceY,
       closest.slopeGradX,
@@ -2033,6 +2063,8 @@ export class DriftGameEngine {
     this.reachedMidSector = false;
     this.summitReachedThisRun = false;
     this.prevSampleIdx = startIdx;
+    this.prevBranchIdx = startIdx;
+    this.prevOnRightBranch = false;
 
     this.racePhase = 'idle';
     this.raceCountdownTimer = 0;
@@ -2432,17 +2464,28 @@ export class DriftGameEngine {
       const subDt = dt / subSteps;
       for (let step = 0; step < subSteps; step++) {
         this.pos.addScaledVector(this.vel, subDt);
-        const subClosest = this.track.getClosestSample(this.pos, this.prevSampleIdx);
+        const subHint = this.prevOnRightBranch ? this.prevBranchIdx : this.prevSampleIdx;
+        const subClosest = this.track.getClosestSample(
+          this.pos,
+          subHint,
+          this.prevOnRightBranch,
+        );
         this.prevSampleIdx = subClosest.index;
+        this.prevBranchIdx = subClosest.branchIndex;
+        this.prevOnRightBranch = subClosest.onRightBranch;
         const latExtent =
           Math.abs(_vFwd.x * subClosest.sample.right.x + _vFwd.z * subClosest.sample.right.z) *
             2.22 +
           Math.abs(_vRight.x * subClosest.sample.right.x + _vRight.z * subClosest.sample.right.z) *
             0.9;
-        const subMaxLat = Math.max(2.0, this.track.guardrailHalfWidth - latExtent - 0.08);
-        if (Math.abs(subClosest.lateralOffset) > subMaxLat) {
-          const sign = Math.sign(subClosest.lateralOffset);
-          const excess = Math.abs(subClosest.lateralOffset) - subMaxLat;
+        const subMaxLeft = Math.max(2.0, subClosest.maxLeftOffset - latExtent - 0.08);
+        const subMaxRight = Math.max(2.0, subClosest.maxRightOffset - latExtent - 0.08);
+        if (subClosest.lateralOffset < -subMaxLeft || subClosest.lateralOffset > subMaxRight) {
+          const sign = subClosest.lateralOffset < -subMaxLeft ? -1 : 1;
+          const excess =
+            sign < 0
+              ? -subClosest.lateralOffset - subMaxLeft
+              : subClosest.lateralOffset - subMaxRight;
           this.pos.x -= subClosest.sample.right.x * sign * excess;
           this.pos.z -= subClosest.sample.right.z * sign * excess;
           const vOut =
@@ -2528,17 +2571,61 @@ export class DriftGameEngine {
     }
 
     // Track boundary, open mountain end barriers & strict OBB guardrail collision (post-collision pass)
-    const closest = this.track.getClosestSample(this.pos, this.prevSampleIdx);
+    const closestHint = this.prevOnRightBranch ? this.prevBranchIdx : this.prevSampleIdx;
+    const closest = this.track.getClosestSample(
+      this.pos,
+      closestHint,
+      this.prevOnRightBranch,
+    );
     const carLatExtent =
       Math.abs(_vFwd.x * closest.sample.right.x + _vFwd.z * closest.sample.right.z) * 2.22 +
       Math.abs(_vRight.x * closest.sample.right.x + _vRight.z * closest.sample.right.z) * 0.9;
-    const maxLat = Math.max(2.0, this.track.guardrailHalfWidth - carLatExtent - 0.08);
+    const maxLeft = Math.max(2.0, closest.maxLeftOffset - carLatExtent - 0.08);
+    const maxRight = Math.max(2.0, closest.maxRightOffset - carLatExtent - 0.08);
     let hitWall = false;
 
-    if (Math.abs(closest.lateralOffset) > maxLat) {
+    // Soft V-gore crash cushion bumper on 1→2 Hala fork divider nose
+    if (
+      this.track.crossroadsForkApexZ !== undefined &&
+      Math.abs(this.pos.x) < 3.6 &&
+      Math.abs(this.pos.z - this.track.crossroadsForkApexZ) < 3.6
+    ) {
+      const gx = this.pos.x;
+      const gz = this.pos.z - this.track.crossroadsForkApexZ;
+      const gDistSq = gx * gx + gz * gz;
+      const goreRadius = 2.0;
+      if (gDistSq < goreRadius * goreRadius) {
+        const gDist = Math.sqrt(gDistSq);
+        const nx = gDist > 0.001 ? gx / gDist : this.pos.x >= 0 ? 1 : -1;
+        const nz = gDist > 0.001 ? gz / gDist : -1;
+        const push = goreRadius - gDist;
+        this.pos.x += nx * push;
+        this.pos.z += nz * push;
+        const vInto = this.vel.x * nx + this.vel.z * nz;
+        if (vInto < 0) {
+          this.vel.x -= nx * vInto * 1.28;
+          this.vel.z -= nz * vInto * 1.28;
+          this.vel.multiplyScalar(0.8);
+          const impact = Math.abs(vInto);
+          if (impact > 2.2) {
+            hitWall = true;
+            this.cameraShakeImpact = Math.max(
+              this.cameraShakeImpact,
+              THREE.MathUtils.clamp((impact - 2.0) / 14, 0.18, 0.9),
+            );
+          }
+          if (impact > 4.2) {
+            this.audio.playImpact();
+          }
+        }
+      }
+    }
+
+    if (closest.lateralOffset < -maxLeft || closest.lateralOffset > maxRight) {
       hitWall = true;
-      const sign = Math.sign(closest.lateralOffset);
-      const excess = Math.abs(closest.lateralOffset) - maxLat;
+      const sign = closest.lateralOffset < -maxLeft ? -1 : 1;
+      const excess =
+        sign < 0 ? -closest.lateralOffset - maxLeft : closest.lateralOffset - maxRight;
 
       // Push car back inside guardrail cleanly
       this.pos.x -= closest.sample.right.x * sign * excess;
@@ -2570,11 +2657,18 @@ export class DriftGameEngine {
       }
     }
 
-    // Open Mountain End-of-Road Caps (start wall & summit plateau wall)
+    // Open Mountain / Crossroads End-of-Road Caps (branch-aware so Right Branch never snaps to Left Branch)
     const totalSamples = this.track.samples.length;
+    const branchSamples =
+      closest.onRightBranch && this.track.forkRightSamples
+        ? this.track.forkRightSamples
+        : this.track.samples;
+    const branchTotal = branchSamples.length;
+    const bIdx = closest.branchIndex;
+
     if (!this.track.isClosed) {
-      const clampedLat = THREE.MathUtils.clamp(closest.lateralOffset, -maxLat, maxLat);
-      if (closest.index <= 4) {
+      const clampedLat = THREE.MathUtils.clamp(closest.lateralOffset, -maxLeft, maxRight);
+      if (!closest.onRightBranch && bIdx <= 4) {
         const clampS = this.track.samples[5];
         this.pos.x = clampS.point.x + clampS.right.x * clampedLat;
         this.pos.z = clampS.point.z + clampS.right.z * clampedLat;
@@ -2585,8 +2679,8 @@ export class DriftGameEngine {
           this.vel.z -= clampS.flatTangent.z * vAlong * 1.25;
         }
         this.vel.multiplyScalar(0.45);
-      } else if (closest.index >= totalSamples - 5) {
-        const clampS = this.track.samples[totalSamples - 6];
+      } else if (bIdx >= branchTotal - 5) {
+        const clampS = branchSamples[branchTotal - 6];
         this.pos.x = clampS.point.x + clampS.right.x * clampedLat;
         this.pos.z = clampS.point.z + clampS.right.z * clampedLat;
         const vAlong =
@@ -2599,9 +2693,9 @@ export class DriftGameEngine {
       }
     }
 
-    // Lap Sector / Mountain Summit Finish Crossing Check
+    // Lap Sector / Mountain Summit / Fork Branch Finish Crossing Check
     const idx = closest.index;
-    if (idx > totalSamples * 0.4 && idx < totalSamples * 0.7) {
+    if (bIdx > branchTotal * 0.4 && bIdx < branchTotal * 0.7) {
       this.reachedMidSector = true;
     }
 
@@ -2632,7 +2726,11 @@ export class DriftGameEngine {
         }
       }
     } else {
-      if (idx >= this.track.finishIndex && this.reachedMidSector && !this.summitReachedThisRun) {
+      const branchFinishIdx =
+        closest.onRightBranch && this.track.forkRightSamples
+          ? branchTotal - 20
+          : this.track.finishIndex;
+      if (bIdx >= branchFinishIdx && this.reachedMidSector && !this.summitReachedThisRun) {
         this.summitReachedThisRun = true;
         if (this.currentLapTime > 8) {
           if (this.bestLapTime === null || this.currentLapTime < this.bestLapTime) {
@@ -2652,7 +2750,11 @@ export class DriftGameEngine {
             this.finishPlayerRace();
           }
         }
-      } else if (this.summitReachedThisRun && idx <= this.track.startIndex + 10) {
+      } else if (
+        this.summitReachedThisRun &&
+        !closest.onRightBranch &&
+        bIdx <= this.track.startIndex + 10
+      ) {
         // Player drove back down to start plaza -> begin next timed uphill run
         this.summitReachedThisRun = false;
         this.reachedMidSector = false;
@@ -2661,6 +2763,8 @@ export class DriftGameEngine {
       }
     }
     this.prevSampleIdx = idx;
+    this.prevBranchIdx = bIdx;
+    this.prevOnRightBranch = closest.onRightBranch;
     this.playerRaceProgress = this.computeRaceProgress(
       idx,
       this.playerRaceLap,
@@ -3710,6 +3814,12 @@ export class DriftGameEngine {
       }
     }
 
+    const engineShouldBeActive =
+      !document.hidden &&
+      !this.photoModeActive &&
+      (this.isPlaying || (this.replayActive && !this.replayPaused));
+    this.audio.setEngineActive(engineShouldBeActive);
+
     let phys = this.photoFrozenPhys;
     if (this.photoModeActive) {
       this.traffic?.setVisible(!this.replayActive);
@@ -4443,7 +4553,11 @@ export class DriftGameEngine {
       this.botPos.z -= closest.sample.right.z * sign * excess;
     }
 
-    if (!this.track.isClosed && closest.index >= totalSamples - 5) {
+    const botBranchLen =
+      closest.onRightBranch && this.track.forkRightSamples
+        ? this.track.forkRightSamples.length
+        : totalSamples;
+    if (!this.track.isClosed && closest.branchIndex >= botBranchLen - 5) {
       this.botSpeed = Math.min(this.botSpeed, 4);
     }
 
@@ -4669,17 +4783,27 @@ export class DriftGameEngine {
     this.audio.setTributeMusicEmphasis('cruise');
 
     // Place Player smoothly along Left Branch (+X) at end of split so free drive continues seamlessly
-    const splitOriginSample = this.track.getClosestSample(new THREE.Vector3(0, 0, 20));
+    const splitOriginSample = this.track.getClosestSample(_vSplitOrigin.set(0, 0, 20));
     const endDist = splitOriginSample.sample.distance + 155;
     this.sampleBranchAtDistance(this.track.samples, endDist);
     this.pos.set(_tributeBranchOut.x, _tributeBranchOut.y, _tributeBranchOut.z);
     this.yaw = Math.atan2(_tributeBranchOut.fwdX, _tributeBranchOut.fwdZ);
     this.vel.set(_tributeBranchOut.fwdX * 26, 0, _tributeBranchOut.fwdZ * 26);
+    this.angularVel = 0;
     this.steerAngle = 0;
+    this.friendSteerAngle = 0;
     this.bodyRoll = 0;
     this.bodyPitch = 0;
+    this.reachedMidSector = true;
     this.carRig.chassisGroup.rotation.set(0, 0, 0);
     this.carRig.exhaustFlame.visible = false;
+    for (const pivot of this.carRig.frontWheelSteerPivots) {
+      pivot.rotation.y = 0;
+    }
+    const postClosest = this.track.getClosestSample(this.pos);
+    this.prevSampleIdx = postClosest.index;
+    this.prevBranchIdx = postClosest.branchIndex;
+    this.prevOnRightBranch = postClosest.onRightBranch;
     this.updateCarGroundOrientation(
       _tributeBranchOut.y,
       _tributeBranchOut.slopeGradX,
@@ -4694,6 +4818,9 @@ export class DriftGameEngine {
       this.friendYaw = Math.atan2(_tributeBranchOut.fwdX, _tributeBranchOut.fwdZ);
       this.friendRig.exhaustFlame.visible = false;
       this.friendRig.chassisGroup.rotation.set(0, 0, 0);
+      for (const pivot of this.friendRig.frontWheelSteerPivots) {
+        pivot.rotation.y = 0;
+      }
       this.updateFriendGroundOrientation(
         _tributeBranchOut.y,
         _tributeBranchOut.slopeGradX,
@@ -4723,8 +4850,10 @@ export class DriftGameEngine {
       if (this.track.forkRightSamples) {
         const totalDist =
           this.track.forkRightSamples[this.track.forkRightSamples.length - 1].distance;
-        const curClosest = this.track.getClosestSample(this.friendPos);
-        const curDist = Math.min(totalDist - 8, curClosest.sample.distance + 18 * dt);
+        const curClosest = this.track.getClosestSample(this.friendPos, undefined, true);
+        const curDist = curClosest.onRightBranch
+          ? Math.min(totalDist - 8, curClosest.sample.distance + 18 * dt)
+          : 149;
         this.sampleBranchAtDistance(this.track.forkRightSamples, curDist);
         const moving = curDist < totalDist - 10;
         this.friendPos.set(_tributeBranchOut.x, _tributeBranchOut.y, _tributeBranchOut.z);
@@ -4919,26 +5048,28 @@ export class DriftGameEngine {
       this.playerHeadPitch = THREE.MathUtils.damp(this.playerHeadPitch, playerNod, 10, dt);
       this.friendHeadPitch = THREE.MathUtils.damp(this.friendHeadPitch, friendNod, 10, dt);
 
+      this.steerAngle = THREE.MathUtils.damp(this.steerAngle, 0, 12, dt);
+      this.friendSteerAngle = THREE.MathUtils.damp(this.friendSteerAngle, 0, 12, dt);
       this.camera.up.set(0, 1, 0);
       if (beatT < 2.0) {
-        // Shot A: Close-up through open air between cars into Player's window
+        // Shot A: Clean side-gap close-up through Player's single driver window at eye height
         const uA = beatT / 2.0;
         this.camera.position.set(
-          THREE.MathUtils.lerp(0.45, 0.55, uA),
-          1.14,
-          THREE.MathUtils.lerp(20.95, 20.65, uA),
+          THREE.MathUtils.lerp(0.65, 0.55, uA),
+          0.98,
+          THREE.MathUtils.lerp(20.95, 20.75, uA),
         );
-        this.camera.lookAt(2.51, 1.01, 19.98);
-        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 35, 16, dt);
+        this.camera.lookAt(2.51, 0.92, 20.02);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 34, 16, dt);
       } else if (beatT < 4.0) {
-        // Shot B: Reverse close-up into Friend's window (Brian · Supra Putih)
+        // Shot B: Clean front-gap 3/4 close-up into Friend's window & windshield (unobstructed)
         const uB = (beatT - 2.0) / 2.0;
         this.camera.position.set(
-          THREE.MathUtils.lerp(-0.45, -0.55, uB),
-          1.14,
-          THREE.MathUtils.lerp(21.05, 20.72, uB),
+          THREE.MathUtils.lerp(-1.45, -1.55, uB),
+          1.0,
+          THREE.MathUtils.lerp(21.55, 21.35, uB),
         );
-        this.camera.lookAt(-3.19, 1.01, 19.98);
+        this.camera.lookAt(-3.19, 0.92, 20.02);
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 33, 16, dt);
       } else {
         // Shot C: Iconic front two-shot under the Two-Way split gantry
@@ -4961,12 +5092,14 @@ export class DriftGameEngine {
       displaySpeedMs = THREE.MathUtils.clamp(u * 52, 0, 38);
       rpmRatio = THREE.MathUtils.clamp(0.38 + u * 0.56, 0.35, 0.94);
 
+      this.steerAngle = THREE.MathUtils.damp(this.steerAngle, 0, 12, dt);
+      this.friendSteerAngle = THREE.MathUtils.damp(this.friendSteerAngle, 0, 12, dt);
       this.playerHeadYaw = THREE.MathUtils.damp(this.playerHeadYaw, 0, 8, dt);
       this.playerHeadPitch = THREE.MathUtils.damp(this.playerHeadPitch, 0, 8, dt);
       this.friendHeadYaw = THREE.MathUtils.damp(this.friendHeadYaw, 0, 8, dt);
       this.friendHeadPitch = THREE.MathUtils.damp(this.friendHeadPitch, 0, 8, dt);
 
-      const splitOriginSample = this.track.getClosestSample(new THREE.Vector3(0, 0, 20));
+      const splitOriginSample = this.track.getClosestSample(_vSplitOrigin.set(0, 0, 20));
       const baseDist = splitOriginSample.sample.distance;
       const mergeBlend = 1 - smooth01(distTraveled / 36);
 
@@ -5073,6 +5206,9 @@ export class DriftGameEngine {
       true,
     );
     this.carRig.chassisGroup.rotation.set(this.bodyPitch, 0, 0);
+    for (const pivot of this.carRig.frontWheelSteerPivots) {
+      pivot.rotation.y = this.steerAngle;
+    }
     this.wheelSpin += (displaySpeedMs / 0.33) * dt;
     for (const wheel of this.carRig.wheelSpinMeshes) {
       wheel.rotation.x = this.wheelSpin;
@@ -5086,7 +5222,7 @@ export class DriftGameEngine {
     this.keyLight.target.position.copy(this.pos);
 
     if (this.friendRig) {
-      const fClosest = this.track.getClosestSample(this.friendPos);
+      const fClosest = this.track.getClosestSample(this.friendPos, undefined, true);
       this.updateFriendGroundOrientation(
         fClosest.surfaceY,
         fClosest.slopeGradX,
@@ -5095,6 +5231,9 @@ export class DriftGameEngine {
         true,
       );
       this.friendRig.chassisGroup.rotation.set(this.friendBodyPitch, 0, 0);
+      for (const pivot of this.friendRig.frontWheelSteerPivots) {
+        pivot.rotation.y = this.friendSteerAngle;
+      }
       this.friendWheelSpin += (displaySpeedMs / 0.33) * dt;
       for (const wheel of this.friendRig.wheelSpinMeshes) {
         wheel.rotation.x = this.friendWheelSpin;
@@ -5131,11 +5270,21 @@ export class DriftGameEngine {
 
   private handleWindowBlur = (): void => {
     this.clearAllInputs();
+    this.audio.setBackgrounded(true);
+  };
+
+  private handleWindowFocus = (): void => {
+    if (!document.hidden) {
+      this.audio.setBackgrounded(false);
+    }
   };
 
   private handleVisibilityChange = (): void => {
     if (document.hidden) {
       this.clearAllInputs();
+      this.audio.setBackgrounded(true);
+    } else {
+      this.audio.setBackgrounded(false);
     }
   };
 
@@ -5322,6 +5471,9 @@ export class DriftGameEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
+    window.removeEventListener('focus', this.handleWindowFocus);
+    window.removeEventListener('pagehide', this.handleWindowBlur);
+    window.removeEventListener('pageshow', this.handleWindowFocus);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);

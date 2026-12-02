@@ -1424,35 +1424,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                       : '2-Hala · Memandu Bersendirian'}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={onToggleTributeMusic}
-                  className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
-                    telemetry.tribute.musicActive
-                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                      : 'border-white/15 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                  }`}
-                  title="Hidup / Hentikan Lagu See You Again"
-                >
-                  <Music className="h-3 w-3" />
-                  <span>
-                    {telemetry.tribute.customAudioName
-                      ? telemetry.tribute.musicActive
-                        ? 'Lagu ON'
-                        : 'Lagu OFF'
-                      : telemetry.tribute.musicActive
-                        ? 'See You Again ON'
-                        : 'Lagu OFF'}
-                  </span>
-                </button>
+                {telemetry.tribute.customAudioName && (
+                  <button
+                    type="button"
+                    onClick={onToggleTributeMusic}
+                    className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                      telemetry.tribute.musicActive
+                        ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                        : 'border-white/15 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                    title={`Hidup / Hentikan ${telemetry.tribute.customAudioName}`}
+                  >
+                    <Music className="h-3 w-3" />
+                    <span>{telemetry.tribute.musicActive ? 'Lagu ON' : 'Lagu OFF'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => customTributeAudioInputRef.current?.click()}
                   className="flex items-center gap-1 rounded-md border border-sky-400/45 bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-                  title="Muat naik fail MP3/Audio See You Again sendiri"
+                  title="Muat naik fail MP3/Audio anda sendiri"
                 >
                   <Upload className="h-3 w-3" />
-                  <span>MP3</span>
+                  <span>{telemetry.tribute.customAudioName ? 'Tukar MP3' : 'Muat Naik MP3'}</span>
                 </button>
                 {telemetry.tribute.phase === 'oneway' && (
                   <button
@@ -1469,7 +1463,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   type="button"
                   onClick={onRestartTribute}
                   className="flex items-center gap-1 rounded-md border border-white/15 bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
-                  title="Ulang dari jalan 1-Hala & main semula lagu"
+                  title="Ulang dari jalan 1-Hala"
                 >
                   <RotateCcw className="h-3 w-3 text-amber-400" />
                   <span>Ulang</span>
@@ -1875,9 +1869,9 @@ export const GameHud: React.FC<GameHudProps> = ({
           <div className="pointer-events-auto flex h-12 sm:h-16 items-center justify-between border-b border-white/10 bg-[#04060b] px-4 sm:px-6">
             <div className="flex items-center gap-2.5 text-xs">
               <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 font-display font-bold text-amber-300">
-                <Music className="h-3.5 w-3.5" />
+                <Film className="h-3.5 w-3.5" />
                 <span>
-                  {telemetry.tribute.customAudioName ?? 'See You Again Tribute'}
+                  {telemetry.tribute.customAudioName ?? 'Mod Sinematik 1→2 Hala'}
                 </span>
               </span>
               <span className="hidden sm:inline text-slate-400">
@@ -1886,18 +1880,20 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onToggleTributeMusic}
-                className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
-              >
-                {telemetry.tribute.musicActive ? (
-                  <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <VolumeX className="h-3.5 w-3.5 text-slate-400" />
-                )}
-                <span>{telemetry.tribute.musicActive ? 'Lagu ON' : 'Lagu OFF'}</span>
-              </button>
+              {telemetry.tribute.customAudioName && (
+                <button
+                  type="button"
+                  onClick={onToggleTributeMusic}
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-900 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+                >
+                  {telemetry.tribute.musicActive ? (
+                    <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5 text-slate-400" />
+                  )}
+                  <span>{telemetry.tribute.musicActive ? 'Lagu ON' : 'Lagu OFF'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onSkipTributeCinematic}
@@ -1952,7 +1948,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="flex items-center gap-2">
                 <GitFork className="h-6 w-6 text-amber-400" />
                 <h2 className="font-display text-xl sm:text-2xl font-black tracking-wide text-amber-300">
-                  Jalan Berpecah · See You Again
+                  Jalan Berpecah · 1→2 Hala
                 </h2>
               </div>
 
@@ -1980,7 +1976,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                   className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-4 py-2 font-display text-xs font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Ulang Adegan & Lagu</span>
+                  <span>
+                    {telemetry.tribute.customAudioName ? 'Ulang Adegan & Lagu' : 'Ulang Adegan'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1997,9 +1995,9 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Center Start Prompt Banner */}
       {!isPlaying && !editingLayout && !isReplay && !isPhoto && (
         <div className="pointer-events-none relative z-20 min-h-0 flex-1 flex flex-col items-center justify-end overflow-y-auto px-2 py-1">
-          <div className="pointer-events-auto my-auto flex w-[min(680px,95cqw)] max-w-full flex-col items-center gap-1.5 sm:gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-3 py-2 sm:px-4 sm:py-2.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
+          <div className="pointer-events-auto my-auto flex w-[min(780px,96cqw)] max-w-full flex-col items-center gap-1.5 sm:gap-2 rounded-xl border-2 border-sky-400/30 bg-[#080d18]/94 px-3 py-2 sm:px-4 sm:py-2.5 text-center shadow-[4px_4px_0_rgba(2,6,23,0.9)]">
             {/* Mode + Map Selector Row */}
-            <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
               <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 <button
                   type="button"
@@ -2046,7 +2044,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       key={m.id}
                       type="button"
                       onClick={() => onSelectMap(m.id)}
-                      className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-display text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`flex items-center gap-1 rounded-md px-2 py-1 font-display text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
                           ? 'bg-sky-400 text-slate-950'
                           : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -2111,13 +2109,14 @@ export const GameHud: React.FC<GameHudProps> = ({
             ) : gameMode === 'tribute' ? (
               <div className="flex w-full flex-col items-center gap-1 rounded-lg border border-sky-400/30 bg-slate-900/85 px-3 py-2 text-[11px] text-slate-300">
                 <div className="flex items-center gap-1.5 font-display font-bold text-amber-300">
-                  <Music className="h-3.5 w-3.5" />
-                  <span>See You Again · Jalan 1-Hala ke Simpang 2-Hala</span>
+                  <GitFork className="h-3.5 w-3.5" />
+                  <span>Mod Sinematik 1→2 Hala · Sokong MP3 Sendiri</span>
                 </div>
                 <p>
                   Memandu bersama <strong className="text-white">Brian · Supra Putih</strong> dari
                   jalan 1-Hala, berhenti sekejap di persimpangan untuk saling berpandang ala Fast
-                  &amp; Furious, sebelum berpisah ke laluan berasingan.
+                  &amp; Furious, sebelum berpisah ke laluan berasingan. Muat naik fail MP3 anda
+                  sendiri di bar atas bila sedia.
                 </p>
               </div>
             ) : (
@@ -2745,7 +2744,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
                   Rekod Mengikut Litar
                 </div>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
                   {TRACK_MAPS.map((m) => {
                     const rec = telemetry.career.trackRecords[m.id];
                     return (
@@ -2765,6 +2764,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                               <Gauge className="h-3 w-3 text-amber-300" />
                             ) : m.id === 'highway' ? (
                               <CarFront className="h-3 w-3 text-orange-300" />
+                            ) : m.id === 'crossroads' ? (
+                              <GitFork className="h-3 w-3 text-sky-300" />
                             ) : (
                               <Route className="h-3 w-3 text-emerald-300" />
                             )}
@@ -4851,7 +4852,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
 
             {/* Main Dock Bar */}
-            <div className="flex max-h-[34cqh] max-w-[min(1180px,97cqw)] flex-wrap items-center justify-center gap-1 sm:gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2 py-1.5 sm:px-2.5 sm:py-2">
+            <div className="flex max-h-[46cqh] max-w-[min(1240px,98cqw)] flex-wrap items-center justify-center gap-1 sm:gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-[#0a0d14]/92 px-2 py-1.5 sm:px-2.5 sm:py-2">
               {/* Mode & Bot Difficulty Switcher */}
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 <button
@@ -4887,7 +4888,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       ? 'bg-sky-300 text-slate-950'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
-                  title="Mod Sinematik 1-Hala → 2-Hala & Lagu See You Again"
+                  title="Mod Sinematik 1-Hala → 2-Hala (Sokong MP3 Sendiri)"
                 >
                   <GitFork className="h-3.5 w-3.5" />
                   <span>1→2 Hala</span>
@@ -4917,7 +4918,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       key={m.id}
                       type="button"
                       onClick={() => onSelectMap(m.id)}
-                      className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         active
                           ? 'bg-sky-400 text-slate-950'
                           : 'text-slate-300 hover:bg-slate-800 hover:text-white'

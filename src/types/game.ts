@@ -72,7 +72,7 @@ export const TRACK_MAPS: TrackMapSpec[] = [
     name: 'Perpisahan · 1-Hala → 2-Hala',
     shortLabel: '1→2 Hala',
     jpName: '一方向から二股分岐',
-    description: 'Jalan 1-hala bersama kawan yang berpecah kepada 2 jalan berasingan (Sinematik F&F + Lagu)',
+    description: 'Jalan 1-hala bersama kawan yang berpecah kepada 2 jalan berasingan (Sinematik F&F · Sokong MP3)',
     isPointToPoint: true,
   },
 ];

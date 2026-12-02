@@ -684,7 +684,7 @@ export default function App() {
         status: 'gallery',
         message: name
           ? `Lagu "${name}" dimuatkan untuk mod 1→2 Hala!`
-          : 'Kembali ke melodi asal See You Again Tribute.',
+          : 'Muzik latar dipadamkan (tiada fail MP3 dipilih).',
       });
     },
     [showGalleryFeedback],
