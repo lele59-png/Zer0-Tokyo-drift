@@ -257,11 +257,16 @@ const _replaySample: ReplayFrame = {
 function detectSoftwareWebGL(): boolean {
   try {
     const probeCanvas = document.createElement('canvas');
-    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-    if (!gl) return true;
+    const gl =
+      probeCanvas.getContext('webgl2') ||
+      probeCanvas.getContext('webgl') ||
+      probeCanvas.getContext('experimental-webgl');
+    if (!gl || !(gl instanceof WebGLRenderingContext || (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext))) {
+      return true;
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
+    const gpu = String(gl.getParameter(param) ?? '');
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
@@ -284,7 +289,7 @@ export class DriftGameEngine {
   private readonly effects: DriftEffectsManager;
   private readonly weatherEffects: WeatherEffectsManager;
   private readonly audio: DriftAudioEngine;
-  private readonly envMapTexture: THREE.Texture;
+  private readonly envMapTexture: THREE.Texture | null;
 
   private readonly keyLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.HemisphereLight;
@@ -561,28 +566,40 @@ export class DriftGameEngine {
     this.beginFreshCareerSession();
 
     this.isSoftwareGl = detectSoftwareWebGL();
+    const isCoarseMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+    let createdRenderer: THREE.WebGLRenderer;
     try {
-      this.renderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl,
-        powerPreference: 'high-performance',
+      createdRenderer = new THREE.WebGLRenderer({
+        antialias: !this.isSoftwareGl && !(isCoarseMobile && window.devicePixelRatio >= 2.2),
+        alpha: false,
+        stencil: false,
+        powerPreference: isCoarseMobile ? 'default' : 'high-performance',
       });
     } catch {
-      this.renderer = new THREE.WebGLRenderer({
+      createdRenderer = new THREE.WebGLRenderer({
         antialias: false,
+        alpha: false,
+        stencil: false,
         powerPreference: 'default',
+        failIfMajorPerformanceCaveat: false,
       });
     }
+    this.renderer = createdRenderer;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     const rect = container.getBoundingClientRect();
-    const initialW = Math.max(1, Math.round(rect.width) || container.clientWidth || window.innerWidth);
-    const initialH = Math.max(1, Math.round(rect.height) || container.clientHeight || window.innerHeight);
+    const fallbackW = window.visualViewport?.width ?? window.innerWidth;
+    const fallbackH = window.visualViewport?.height ?? window.innerHeight;
+    const initialW = Math.max(1, Math.round(rect.width) || container.clientWidth || Math.round(fallbackW));
+    const initialH = Math.max(1, Math.round(rect.height) || container.clientHeight || Math.round(fallbackH));
     this.renderer.setSize(initialW, initialH, false);
 
     this.renderer.domElement.style.display = 'block';
@@ -609,11 +626,17 @@ export class DriftGameEngine {
       1400,
     );
 
-    // Mandatory studio/environment map via RoomEnvironment on every device
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.envMapTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environment = this.envMapTexture;
-    pmremGenerator.dispose();
+    // Environment map via RoomEnvironment with safe fallback for older Android GPUs
+    let envTex: THREE.Texture | null = null;
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+      envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = envTex;
+      pmremGenerator.dispose();
+    } catch {
+      envTex = null;
+    }
+    this.envMapTexture = envTex;
 
     // Lighting Rig (1 shadow caster <= 3)
     this.keyLight = new THREE.DirectionalLight(0xffdfb8, 1.55);
@@ -686,7 +709,11 @@ export class DriftGameEngine {
     this.resetCarToStart();
 
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Ignore non-fatal shader precompile warnings on older mobile GPUs
+      }
     }
 
     window.addEventListener('resize', this.handleResize);
@@ -1294,6 +1321,14 @@ export class DriftGameEngine {
 
   public setMuted(muted: boolean): void {
     this.audio.setMuted(muted);
+  }
+
+  public unlockAudio(): void {
+    this.audio.unlock();
+  }
+
+  public forceResize(): void {
+    this.handleResize();
   }
 
   public setTouchInputs(inputs: Partial<ControlInputs>): void {
@@ -3859,10 +3894,11 @@ export class DriftGameEngine {
 
       // Smooth showcase orbit framing both the JDM car and the white-shirt anime driver beside it
       this.previewOrbitAngle += dt * 0.22;
-      const dist = 6.4;
+      const aspect = this.camera.aspect || 1.77;
+      const dist = aspect < 0.85 ? 7.6 : 6.4;
       _vCamTarget.set(
         this.pos.x + Math.sin(this.previewOrbitAngle) * dist,
-        this.pos.y + 2.1,
+        this.pos.y + (aspect < 0.85 ? 2.35 : 2.1),
         this.pos.z + Math.cos(this.previewOrbitAngle) * dist,
       );
       _vLookTarget.set(
@@ -3929,8 +3965,9 @@ export class DriftGameEngine {
       camDirZ /= len;
     }
 
-    const backDist = this.cameraMode === 'drift' ? 8.2 : 7.0;
-    const camHeight = this.cameraMode === 'drift' ? 3.25 : 2.65;
+    const portraitPad = (this.camera.aspect || 1.77) < 0.85 ? 1.15 : 0;
+    const backDist = (this.cameraMode === 'drift' ? 8.2 : 7.0) + portraitPad;
+    const camHeight = (this.cameraMode === 'drift' ? 3.25 : 2.65) + portraitPad * 0.35;
     const dampLambda = this.cameraMode === 'drift' ? 6.2 : 8.5;
 
     _vCamTarget.set(
@@ -5908,8 +5945,10 @@ export class DriftGameEngine {
 
   private handleResize = (): void => {
     const rect = this.container.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rect.width) || this.container.clientWidth || window.innerWidth);
-    const h = Math.max(1, Math.round(rect.height) || this.container.clientHeight || window.innerHeight);
+    const fallbackW = window.visualViewport?.width ?? window.innerWidth;
+    const fallbackH = window.visualViewport?.height ?? window.innerHeight;
+    const w = Math.max(1, Math.round(rect.width) || this.container.clientWidth || Math.round(fallbackW));
+    const h = Math.max(1, Math.round(rect.height) || this.container.clientHeight || Math.round(fallbackH));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
@@ -6114,7 +6153,7 @@ export class DriftGameEngine {
     this.effects.dispose();
     this.weatherEffects.dispose();
     this.textures.dispose();
-    this.envMapTexture.dispose();
+    this.envMapTexture?.dispose();
     this.audio.dispose();
     this.renderer.dispose();
 

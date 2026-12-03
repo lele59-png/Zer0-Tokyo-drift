@@ -175,10 +175,30 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   lowRpmWarning: false,
 };
 
+function detectMobileDefaultSettings(): GameSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_GAME_SETTINGS };
+  const isTouchPhone =
+    (window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+    Math.min(window.innerWidth, window.innerHeight) < 600;
+  if (!isTouchPhone) return { ...DEFAULT_GAME_SETTINGS };
+
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 4;
+  const memGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 4;
+  const isBudgetAndroid = cores <= 4 || memGb <= 2;
+
+  return {
+    ...DEFAULT_GAME_SETTINGS,
+    graphicsQuality: isBudgetAndroid ? 'low' : 'medium',
+    fpsLimit: 60,
+    tireSmokeIntensity: isBudgetAndroid ? 0.6 : 0.85,
+  };
+}
+
 function loadSavedSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_GAME_SETTINGS };
+    if (!raw) return detectMobileDefaultSettings();
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     return {
       steerSensitivityLeft:
@@ -226,7 +246,7 @@ function loadSavedSettings(): GameSettings {
           : DEFAULT_GAME_SETTINGS.tireSmokeIntensity,
     };
   } catch {
-    return { ...DEFAULT_GAME_SETTINGS };
+    return detectMobileDefaultSettings();
   }
 }
 
@@ -271,7 +291,9 @@ export default function App() {
   const [weather, setWeather] = useState<WeatherMode>('clear');
   const [muted, setMuted] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(() =>
-    typeof window !== 'undefined' ? window.innerHeight < 520 : false,
+    typeof window !== 'undefined'
+      ? window.innerWidth < 768 || window.innerHeight < 620
+      : false,
   );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [canFullscreen] = useState(() =>
@@ -389,27 +411,63 @@ export default function App() {
     }
   }, [lockLandscapeOrientation]);
 
-  // Track device orientation, fullscreen state, and keep renderer sized to visual viewport
+  // Track device orientation, fullscreen state, visualViewport dimensions, and unlock Android WebAudio on gesture
   useEffect(() => {
-    const updateOrientation = () => {
-      requestAnimationFrame(() => {
-        window.dispatchEvent(new Event('resize'));
-      });
+    const syncViewportVars = () => {
+      const vw = Math.round(window.visualViewport?.width ?? window.innerWidth);
+      const vh = Math.round(window.visualViewport?.height ?? window.innerHeight);
+      if (vw > 0 && vh > 0) {
+        document.documentElement.style.setProperty('--app-w', `${vw}px`);
+        document.documentElement.style.setProperty('--app-h', `${vh}px`);
+      }
     };
+
+    let rafId = 0;
+    let delayedTimer = 0;
+    const updateOrientation = () => {
+      syncViewportVars();
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        syncViewportVars();
+        engineRef.current?.forceResize();
+      });
+      window.clearTimeout(delayedTimer);
+      delayedTimer = window.setTimeout(() => {
+        syncViewportVars();
+        engineRef.current?.forceResize();
+      }, 220);
+    };
+
     const onFullscreenChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
       updateOrientation();
     };
 
+    const onFirstGesture = () => {
+      engineRef.current?.unlockAudio();
+    };
+
+    syncViewportVars();
     window.addEventListener('orientationchange', updateOrientation);
     window.addEventListener('resize', updateOrientation);
     window.visualViewport?.addEventListener('resize', updateOrientation);
+    window.visualViewport?.addEventListener('scroll', syncViewportVars);
     document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true, capture: true });
+    window.addEventListener('touchstart', onFirstGesture, { passive: true, capture: true });
+    window.addEventListener('keydown', onFirstGesture, { passive: true, capture: true });
+
     return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(delayedTimer);
       window.removeEventListener('orientationchange', updateOrientation);
       window.removeEventListener('resize', updateOrientation);
       window.visualViewport?.removeEventListener('resize', updateOrientation);
+      window.visualViewport?.removeEventListener('scroll', syncViewportVars);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
     };
   }, []);
 
@@ -1094,7 +1152,7 @@ export default function App() {
     : 'none';
 
   return (
-    <main className="fixed inset-0 h-full w-full overflow-hidden bg-[#080a0f] [container-type:size]">
+    <main className="fixed inset-0 h-full w-full overflow-hidden bg-[#080a0f]">
       <div className="absolute inset-0 h-full w-full overflow-hidden bg-[#080a0f]">
         {/* Dedicated isolated WebGL canvas mount */}
         <div

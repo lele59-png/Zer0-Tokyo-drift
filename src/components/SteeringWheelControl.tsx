@@ -30,6 +30,15 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
   };
 
   useEffect(() => {
+    const resetSteer = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      setIsDragging(false);
+      setVisualAngleDeg(0);
+      setSteerVal(0);
+      onSteerChange(0);
+    };
+
     if (disabled) {
       dragRef.current = null;
       setIsDragging(false);
@@ -37,6 +46,17 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
       setSteerVal(0);
       onSteerChange(0);
     }
+
+    const onVisibilityChange = () => {
+      if (document.hidden) resetSteer();
+    };
+
+    window.addEventListener('blur', resetSteer);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', resetSteer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [disabled, onSteerChange]);
 
   const getPointerAngleFromCenter = (
