@@ -344,6 +344,7 @@ export class DriftGameEngine {
   private wasCruisingInGear = false;
   private clutchHeldDuration = 0;
   private postIgnitionGraceTimer = 0;
+  private crankInGearTimer = 0;
   private gearShiftBoostTimer = 0;
   private shiftBogTimer = 0;
   private lastShiftGearNum = 1;
@@ -1337,6 +1338,7 @@ export class DriftGameEngine {
     this.wasCruisingInGear = false;
     this.clutchHeldDuration = 0;
     this.postIgnitionGraceTimer = 0;
+    this.crankInGearTimer = 0;
     this.gearShiftBoostTimer = 0;
     this.shiftBogTimer = 0;
     this.lastShiftGearNum = 1;
@@ -1733,15 +1735,29 @@ export class DriftGameEngine {
       return false;
     }
 
+    const isCountingDown =
+      this.isPlaying && this.gameMode === 'race' && this.racePhase === 'countdown';
+    const clutchHeldNow =
+      this.getRequestedClutchLevel() >= 0.25 || this.clutchLevel >= 0.25;
+    const isCrankingInGear =
+      this.carSpec.transmission === 'manual' &&
+      this.isPlaying &&
+      !this.isParked &&
+      !isCountingDown &&
+      this.manualGear !== 'N' &&
+      !clutchHeldNow;
+
     this.engineRunning = true;
     this.engineStalled = false;
     this.lastClutchHeldAtMs = 0;
     this.lowRpmStallTimer = 0;
-    this.lowRpmWarning = false;
-    this.wasCruisingInGear = false;
-    this.clutchLaunchPrimed = false;
+    this.lowRpmWarning = isCrankingInGear;
+    this.wasCruisingInGear = isCrankingInGear;
+    this.clutchLaunchPrimed = isCrankingInGear;
     this.clutchBiteZonePeak = 0;
-    this.postIgnitionGraceTimer = 1.25;
+    this.postIgnitionGraceTimer = isCrankingInGear ? 0 : 1.25;
+    this.crankInGearTimer = isCrankingInGear ? 0.65 : 0;
+    this.clutchLaunchTimer = isCrankingInGear ? 0.35 : 0;
     this.fastBrakeNoClutchTimer = 0;
     this.brakeOnlyStalledFast = false;
     this.clutchDescentTimer = 0;
@@ -1751,13 +1767,36 @@ export class DriftGameEngine {
     this.clutchFreeRevRpm = 0.44;
     this.actualRpm = this.carSpec.idleRpm * 1.45;
     this.exhaustFlameTimer = 0.14;
+
+    if (isCrankingInGear) {
+      _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+      _vRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      const curFwd = this.vel.x * _vFwd.x + this.vel.z * _vFwd.z;
+      const curLat = this.vel.x * _vRight.x + this.vel.z * _vRight.z;
+      let targetFwd = curFwd;
+      if (this.manualGear === 'R') {
+        targetFwd = Math.min(curFwd, -4.2);
+        this.bodyPitch = 0.05;
+      } else {
+        const gNum = Math.min(6, Math.max(1, parseInt(this.manualGear, 10) || 1));
+        const crankPulse = 5.2 - (gNum - 1) * 0.35;
+        targetFwd = Math.max(curFwd, crankPulse);
+        this.bodyPitch = -0.055;
+      }
+      this.vel.x = _vFwd.x * targetFwd + _vRight.x * curLat;
+      this.vel.z = _vFwd.z * targetFwd + _vRight.z * curLat;
+      this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.24);
+    }
+
     this.audio.setEngineActive(!document.hidden && !this.photoModeActive && !this.replayActive);
     this.audio.playStarterStart();
     this.triggerEvent(
-      this.carSpec.transmission === 'manual'
-        ? `ENJIN HIDUP! TAHAN KLAC + GEAR (${this.manualGear === 'N' ? '1' : this.manualGear}), GAS & LEPAS KLAC PELAN²`
-        : 'ENJIN HIDUP! TUKAR GEAR KE D UNTUK MEMANDU',
-      'cyan',
+      isCrankingInGear
+        ? `START DALAM GEAR ${this.manualGear}! SEGERA TEKAN GAS (RES) ATAU MATI!`
+        : this.carSpec.transmission === 'manual'
+          ? `ENJIN HIDUP! TAHAN KLAC + GEAR (${this.manualGear === 'N' ? '1' : this.manualGear}), GAS & LEPAS KLAC PELAN²`
+          : 'ENJIN HIDUP! TUKAR GEAR KE D UNTUK MEMANDU',
+      isCrankingInGear ? 'amber' : 'cyan',
     );
     this.hudEmitTimer = 1;
     return true;
@@ -1771,6 +1810,7 @@ export class DriftGameEngine {
     this.lowRpmWarning = false;
     this.wasCruisingInGear = false;
     this.clutchLaunchPrimed = false;
+    this.crankInGearTimer = 0;
     this.clutchBiteZonePeak = 0;
     this.clutchHopTimer = 0;
     this.clutchRevCharge = 0;
@@ -2654,6 +2694,7 @@ export class DriftGameEngine {
     this.wasCruisingInGear = false;
     this.clutchHeldDuration = 0;
     this.postIgnitionGraceTimer = 0;
+    this.crankInGearTimer = 0;
     this.gearShiftBoostTimer = 0;
     this.shiftBogTimer = 0;
     this.lastShiftGearNum = 1;
@@ -3341,7 +3382,23 @@ export class DriftGameEngine {
         this.wasCruisingInGear = true;
       }
 
-      if (inputs.brake && !clutchProtectingBrake && Math.abs(vForward) > 0.35) {
+      if (this.crankInGearTimer > 0) {
+        if (throttleAmt >= 0.05 || clutchHeld || isNeutralGear) {
+          this.crankInGearTimer = 0;
+          this.lowRpmWarning = false;
+        } else if (inputs.brake && !clutchProtectingBrake) {
+          this.crankInGearTimer = 0;
+          vForward *= 0.2;
+          this.stallEngine('ENJIN MATI LAGI · TEKAN BREK TANPA KLAC!');
+        } else {
+          this.crankInGearTimer = Math.max(0, this.crankInGearTimer - dt);
+          this.lowRpmWarning = true;
+          if (this.crankInGearTimer <= 0) {
+            vForward *= 0.22;
+            this.stallEngine('ENJIN MATI LAGI · TIDAK TEKAN GAS SELEPAS START DALAM GEAR!');
+          }
+        }
+      } else if (inputs.brake && !clutchProtectingBrake && Math.abs(vForward) > 0.35) {
         if (speedKmh < FAST_BRAKE_THRESHOLD_KMH) {
           // Slow speed + brake ONLY (did not press clutch first) -> immediate stall + immediate stop!
           this.brakeOnlyStalledFast = false;
@@ -3406,6 +3463,7 @@ export class DriftGameEngine {
         this.lowRpmWarning = false;
       }
     } else {
+      this.crankInGearTimer = 0;
       this.clutchGasImbalanceTimer = 0;
       this.lowRpmStallTimer = 0;
       this.lowRpmWarning = false;

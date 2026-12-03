@@ -128,8 +128,106 @@
   animation: race-countdown-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes hud-shift-shock-a {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  18% {
+    transform: translate3d(-2.5px, 1.5px, 0) rotate(-1.2deg) scale(1.04);
+  }
+  42% {
+    transform: translate3d(2px, -1.5px, 0) rotate(1deg) scale(1.02);
+  }
+  68% {
+    transform: translate3d(-1px, 0.8px, 0) rotate(-0.4deg) scale(1.01);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes hud-shift-shock-b {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  18% {
+    transform: translate3d(2.5px, 1.5px, 0) rotate(1.2deg) scale(1.04);
+  }
+  42% {
+    transform: translate3d(-2px, -1.5px, 0) rotate(-1deg) scale(1.02);
+  }
+  68% {
+    transform: translate3d(1px, 0.8px, 0) rotate(0.4deg) scale(1.01);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes hud-shift-shock-strong-a {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  16% {
+    transform: translate3d(-4px, 2.5px, 0) rotate(-2deg) scale(1.07);
+  }
+  38% {
+    transform: translate3d(3.5px, -2px, 0) rotate(1.6deg) scale(1.04);
+  }
+  62% {
+    transform: translate3d(-2px, 1.2px, 0) rotate(-0.8deg) scale(1.02);
+  }
+  82% {
+    transform: translate3d(1px, -0.5px, 0) rotate(0.3deg) scale(1.01);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes hud-shift-shock-strong-b {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  16% {
+    transform: translate3d(4px, 2.5px, 0) rotate(2deg) scale(1.07);
+  }
+  38% {
+    transform: translate3d(-3.5px, -2px, 0) rotate(-1.6deg) scale(1.04);
+  }
+  62% {
+    transform: translate3d(2px, 1.2px, 0) rotate(0.8deg) scale(1.02);
+  }
+  82% {
+    transform: translate3d(-1px, -0.5px, 0) rotate(-0.3deg) scale(1.01);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+.animate-shift-shock-a {
+  animation: hud-shift-shock-a 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-shift-shock-b {
+  animation: hud-shift-shock-b 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-shift-shock-strong-a {
+  animation: hud-shift-shock-strong-a 270ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-shift-shock-strong-b {
+  animation: hud-shift-shock-strong-b 270ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-race-pop {
+  .animate-race-pop,
+  .animate-shift-shock-a,
+  .animate-shift-shock-b,
+  .animate-shift-shock-strong-a,
+  .animate-shift-shock-strong-b {
     animation: none;
   }
 }

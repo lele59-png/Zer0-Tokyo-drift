@@ -401,6 +401,12 @@ const GameHudComponent: React.FC<GameHudProps> = ({
   const [activeClutch, setActiveClutch] = useState(false);
   const [clutchSliderLevel, setClutchSliderLevel] = useState(0);
   const [clutchTutorialOpen, setClutchTutorialOpen] = useState(false);
+  const [shiftShock, setShiftShock] = useState<{ tick: number; strong: boolean }>({
+    tick: 0,
+    strong: false,
+  });
+  const prevGearForShockRef = useRef<string>(telemetry.gear);
+  const recentPeakRpmRef = useRef<{ rpm: number; atMs: number }>({ rpm: 0, atMs: 0 });
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.visualViewport?.width ?? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.visualViewport?.height ?? window.innerHeight : 720,
@@ -555,6 +561,16 @@ const GameHudComponent: React.FC<GameHudProps> = ({
     telemetry.gear !== 'OFF';
   const isGearShiftAlert = isGearActiveForGlow && telemetry.rpmRatio >= 0.8;
   const isGearRedline = isGearActiveForGlow && telemetry.rpmRatio >= 0.91;
+  const shiftShockClass =
+    shiftShock.tick === 0
+      ? ''
+      : shiftShock.strong
+        ? shiftShock.tick % 2 === 1
+          ? 'animate-shift-shock-strong-a'
+          : 'animate-shift-shock-strong-b'
+        : shiftShock.tick % 2 === 1
+          ? 'animate-shift-shock-a'
+          : 'animate-shift-shock-b';
   const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
   const totalAlbumCount = photoAlbum.length + replayAlbum.length;
 
@@ -794,6 +810,45 @@ const GameHudComponent: React.FC<GameHudProps> = ({
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [onTouchInput, settings.clutchMode]);
+
+  useEffect(() => {
+    const now = performance.now();
+    if (
+      telemetry.rpmRatio >= recentPeakRpmRef.current.rpm ||
+      now - recentPeakRpmRef.current.atMs > 550
+    ) {
+      recentPeakRpmRef.current = { rpm: telemetry.rpmRatio, atMs: now };
+    }
+
+    const prevGear = prevGearForShockRef.current;
+    const nextGear = telemetry.gear;
+    if (prevGear !== nextGear) {
+      const validGearChange =
+        prevGear !== 'OFF' &&
+        prevGear !== 'P' &&
+        nextGear !== 'OFF' &&
+        nextGear !== 'P' &&
+        (isReplay || (telemetry.engineRunning && !telemetry.isParked));
+      const peakRecentRpm =
+        now - recentPeakRpmRef.current.atMs <= 550 ? recentPeakRpmRef.current.rpm : 0;
+      const shockRpm = Math.max(telemetry.rpmRatio, peakRecentRpm);
+      if (validGearChange && shockRpm >= 0.68) {
+        setShiftShock((prev) => ({
+          tick: prev.tick + 1,
+          strong: shockRpm >= 0.84,
+        }));
+      }
+      prevGearForShockRef.current = nextGear;
+    }
+  }, [telemetry.gear, telemetry.rpmRatio, telemetry.engineRunning, telemetry.isParked, isReplay]);
+
+  useEffect(() => {
+    if (shiftShock.tick === 0) return;
+    const timer = window.setTimeout(() => {
+      setShiftShock((prev) => (prev.tick === 0 ? prev : { tick: 0, strong: false }));
+    }, 290);
+    return () => window.clearTimeout(timer);
+  }, [shiftShock.tick]);
 
   const speedLinesOpacity =
     !editingLayout && !isPhoto && !telemetry.isParked && (isPlaying || isReplay)
@@ -1535,7 +1590,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                   </span>
                   <span className="text-[10px] font-semibold text-slate-400">KM/J</span>
                   <span
-                    className={`ml-0.5 inline-flex h-5 min-w-6 px-1 items-center justify-center rounded border font-display text-xs font-black transition-all duration-100 ${
+                    className={`ml-0.5 inline-flex h-5 min-w-6 px-1 items-center justify-center rounded border font-display text-xs font-black transition-all duration-100 ${shiftShockClass} ${
                       isGearRedline
                         ? 'border-red-200 bg-red-500 text-white ring-2 ring-red-400/85 shadow-[0_0_16px_rgba(239,68,68,0.95)] animate-pulse'
                         : isGearShiftAlert
@@ -2235,10 +2290,10 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                     )}
                   </div>
 
-                  {/* Current Gear Visual Indicator with Redline Glow */}
+                  {/* Current Gear Visual Indicator with Redline Glow & High-RPM Shift Shock Shake */}
                   <div
                     aria-label={`Penunjuk Gear Semasa: ${telemetry.gear}`}
-                    className={`ml-0.5 sm:ml-1 flex min-w-8 sm:min-w-10 flex-col items-center justify-center rounded-lg border-2 px-1.5 py-0.5 sm:px-2 sm:py-1 transition-all duration-100 ${
+                    className={`ml-0.5 sm:ml-1 flex min-w-8 sm:min-w-10 flex-col items-center justify-center rounded-lg border-2 px-1.5 py-0.5 sm:px-2 sm:py-1 transition-all duration-100 ${shiftShockClass} ${
                       telemetry.gearGrindActive
                         ? 'border-red-300 bg-red-600 text-white shadow-[0_0_16px_rgba(239,68,68,0.85)] animate-pulse'
                         : !telemetry.engineRunning && !telemetry.isParked
@@ -2249,7 +2304,9 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                               ? 'border-red-200 bg-gradient-to-b from-red-500 to-rose-700 text-white ring-2 ring-red-400/90 shadow-[0_0_22px_rgba(239,68,68,0.95)] animate-pulse'
                               : isGearShiftAlert
                                 ? 'border-amber-200 bg-gradient-to-b from-amber-400 to-orange-600 text-slate-950 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(245,158,11,0.85)]'
-                                : 'border-sky-400/35 bg-slate-900/95 text-amber-300'
+                                : shiftShockClass
+                                  ? 'border-amber-300 bg-amber-500/25 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.65)]'
+                                  : 'border-sky-400/35 bg-slate-900/95 text-amber-300'
                     }`}
                   >
                     <span
@@ -3736,158 +3793,162 @@ const GameHudComponent: React.FC<GameHudProps> = ({
               activeSpec.transmission === 'manual' ? 138 : 82,
               activeSpec.transmission === 'manual' ? 138 : 82,
             )}
-            className={`pointer-events-auto fixed z-20 flex flex-col items-center gap-0.5 rounded-xl border-2 bg-[#080d18]/94 px-1.5 py-1.5 shadow-2xl ${
-              telemetry.gearGrindActive
-                ? 'border-red-500 ring-2 ring-red-400/70'
-                : activeSpec.transmission === 'manual'
-                  ? 'border-cyan-400/45'
-                  : 'border-amber-400/45'
-            }`}
+            className="pointer-events-auto fixed z-20"
           >
-            {/* Direct Drag Handle so Vertical Gear Pod can be moved anywhere on screen */}
             <div
-              role="button"
-              tabIndex={0}
-              aria-label="Seret untuk alih kedudukan Gear"
-              title="Seret untuk pindah kedudukan Gear"
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={(e) => handleEditPointerDown('gear', e)}
-              onPointerMove={(e) => handleEditPointerMove('gear', e)}
-              onPointerUp={(e) => handleEditPointerUp('gear', e)}
-              onPointerCancel={(e) => handleEditPointerUp('gear', e)}
-              className="touch-none flex w-full items-center justify-center gap-1 rounded-md border border-white/15 bg-slate-900/95 px-1.5 py-0.5 text-[9px] font-display font-bold text-cyan-300 cursor-grab active:cursor-grabbing hover:bg-slate-800"
+              className={`flex flex-col items-center gap-0.5 rounded-xl border-2 bg-[#080d18]/94 px-1.5 py-1.5 shadow-2xl ${shiftShockClass} ${
+                telemetry.gearGrindActive
+                  ? 'border-red-500 ring-2 ring-red-400/70'
+                  : activeSpec.transmission === 'manual'
+                    ? 'border-cyan-400/45'
+                    : 'border-amber-400/45'
+              }`}
             >
-              <Move className="h-2.5 w-2.5 shrink-0" />
-              <span>GEAR</span>
-            </div>
+              {/* Direct Drag Handle so Vertical Gear Pod can be moved anywhere on screen */}
+              <div
+                role="button"
+                tabIndex={0}
+                aria-label="Seret untuk alih kedudukan Gear"
+                title="Seret untuk pindah kedudukan Gear"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => handleEditPointerDown('gear', e)}
+                onPointerMove={(e) => handleEditPointerMove('gear', e)}
+                onPointerUp={(e) => handleEditPointerUp('gear', e)}
+                onPointerCancel={(e) => handleEditPointerUp('gear', e)}
+                className="touch-none flex w-full items-center justify-center gap-1 rounded-md border border-white/15 bg-slate-900/95 px-1.5 py-0.5 text-[9px] font-display font-bold text-cyan-300 cursor-grab active:cursor-grabbing hover:bg-slate-800"
+              >
+                <Move className="h-2.5 w-2.5 shrink-0" />
+                <span>GEAR</span>
+              </div>
 
-            {activeSpec.transmission === 'manual' ? (() => {
-              const clutchHeldForShift =
-                clutchSliderLevel >= 0.35 ||
-                (telemetry.clutchPressed && telemetry.clutchPressure >= 0.35);
-              return (
-                <>
-                  <span
-                    className={`w-full rounded px-1 py-0.5 text-center font-display text-[8px] font-black tracking-wide ${
-                      clutchHeldForShift
-                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
-                        : 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/35'
-                    }`}
-                  >
-                    {clutchHeldForShift ? 'KLAC ✓' : 'BEBAS'}
-                  </span>
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onShiftManualStep(1);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+              {activeSpec.transmission === 'manual' ? (() => {
+                const clutchHeldForShift =
+                  clutchSliderLevel >= 0.35 ||
+                  (telemetry.clutchPressed && telemetry.clutchPressure >= 0.35);
+                return (
+                  <>
+                    <span
+                      className={`w-full rounded px-1 py-0.5 text-center font-display text-[8px] font-black tracking-wide ${
+                        clutchHeldForShift
+                          ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
+                          : 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/35'
+                      }`}
+                    >
+                      {clutchHeldForShift ? 'KLAC ✓' : 'BEBAS'}
+                    </span>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
                         e.preventDefault();
+                        e.stopPropagation();
                         onShiftManualStep(1);
-                      }
-                    }}
-                    className="flex h-5 w-9 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-[10px] font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
-                    title="Naik Gear (Z / ])"
-                  >
-                    ▲
-                  </button>
-                  {(['6', '5', '4', '3', '2', '1', 'N', 'R'] as ManualGear[]).map((g) => {
-                    const active = telemetry.manualGear === g;
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onShiftManualStep(1);
+                        }
+                      }}
+                      className="flex h-5 w-9 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-[10px] font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
+                      title="Naik Gear (Z / ])"
+                    >
+                      ▲
+                    </button>
+                    {(['6', '5', '4', '3', '2', '1', 'N', 'R'] as ManualGear[]).map((g) => {
+                      const active = telemetry.manualGear === g;
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onShiftManualGear(g);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onShiftManualGear(g);
+                            }
+                          }}
+                          className={`flex h-5.5 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-all cursor-pointer ${
+                            active
+                              ? g === 'R'
+                                ? 'bg-red-500 text-white'
+                                : g === 'N'
+                                  ? 'bg-sky-400 text-slate-950'
+                                  : isGearRedline
+                                    ? 'bg-red-500 text-white ring-2 ring-red-300 shadow-[0_0_14px_rgba(239,68,68,0.95)] animate-pulse'
+                                    : isGearShiftAlert
+                                      ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
+                                      : 'bg-amber-400 text-slate-950'
+                              : 'bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-white'
+                          }`}
+                        >
+                          {g}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onShiftManualStep(-1);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onShiftManualStep(-1);
+                        }
+                      }}
+                      className="flex h-5 w-9 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-[10px] font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
+                      title="Turun Gear (X / [)"
+                    >
+                      ▼
+                    </button>
+                  </>
+                );
+              })() : (
+                <>
+                  <span className="py-0.5 font-display text-[9px] font-black text-amber-300">
+                    AUTO
+                  </span>
+                  {(['P', 'R', 'N', 'D'] as AutoGearMode[]).map((m) => {
+                    const active = telemetry.autoMode === m;
                     return (
                       <button
-                        key={g}
+                        key={m}
                         type="button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          onShiftManualGear(g);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onShiftManualGear(g);
-                          }
-                        }}
-                        className={`flex h-5.5 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-all cursor-pointer ${
+                        onClick={() => onSetAutoMode(m)}
+                        className={`flex h-7 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-all cursor-pointer ${
                           active
-                            ? g === 'R'
+                            ? m === 'R'
                               ? 'bg-red-500 text-white'
-                              : g === 'N'
-                                ? 'bg-sky-400 text-slate-950'
-                                : isGearRedline
-                                  ? 'bg-red-500 text-white ring-2 ring-red-300 shadow-[0_0_14px_rgba(239,68,68,0.95)] animate-pulse'
-                                  : isGearShiftAlert
-                                    ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
-                                    : 'bg-amber-400 text-slate-950'
-                            : 'bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-white'
+                              : m === 'P'
+                                ? 'bg-amber-500 text-slate-950'
+                                : m === 'N'
+                                  ? 'bg-sky-400 text-slate-950'
+                                  : isGearRedline
+                                    ? 'bg-red-500 text-white ring-2 ring-red-300 shadow-[0_0_14px_rgba(239,68,68,0.95)] animate-pulse'
+                                    : isGearShiftAlert
+                                      ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
+                                      : 'bg-emerald-400 text-slate-950'
+                            : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
                         }`}
                       >
-                        {g}
+                        {m}
                       </button>
                     );
                   })}
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onShiftManualStep(-1);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onShiftManualStep(-1);
-                      }
-                    }}
-                    className="flex h-5 w-9 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-[10px] font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
-                    title="Turun Gear (X / [)"
-                  >
-                    ▼
-                  </button>
+                  {telemetry.autoMode === 'D' && (
+                    <span className="mt-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-emerald-300">
+                      G{telemetry.effectiveGearNum}
+                    </span>
+                  )}
                 </>
-              );
-            })() : (
-              <>
-                <span className="py-0.5 font-display text-[9px] font-black text-amber-300">
-                  AUTO
-                </span>
-                {(['P', 'R', 'N', 'D'] as AutoGearMode[]).map((m) => {
-                  const active = telemetry.autoMode === m;
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => onSetAutoMode(m)}
-                      className={`flex h-7 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-all cursor-pointer ${
-                        active
-                          ? m === 'R'
-                            ? 'bg-red-500 text-white'
-                            : m === 'P'
-                              ? 'bg-amber-500 text-slate-950'
-                              : m === 'N'
-                                ? 'bg-sky-400 text-slate-950'
-                                : isGearRedline
-                                  ? 'bg-red-500 text-white ring-2 ring-red-300 shadow-[0_0_14px_rgba(239,68,68,0.95)] animate-pulse'
-                                  : isGearShiftAlert
-                                    ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
-                                    : 'bg-emerald-400 text-slate-950'
-                          : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  );
-                })}
-                {telemetry.autoMode === 'D' && (
-                  <span className="mt-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-emerald-300">
-                    G{telemetry.effectiveGearNum}
-                  </span>
-                )}
-              </>
-            )}
+              )}
+            </div>
           </div>
         )}
 
