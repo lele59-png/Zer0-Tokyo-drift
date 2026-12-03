@@ -342,6 +342,7 @@ export interface GameSettings {
   clutchShape: ClutchShapeId;
   clutchMode: ClutchMode;
   graphicsQuality: GraphicsQuality;
+  autoGraphics: boolean;
   fpsLimit: FpsLimit;
   tireSmokeEnabled: boolean;
   tireSmokeIntensity: number;    // 0.0 .. 1.0
@@ -354,7 +355,8 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   clutchShape: 'slider',
   clutchMode: 'spring',
   graphicsQuality: 'medium',
-  fpsLimit: 60,
+  autoGraphics: true,
+  fpsLimit: 120,
   tireSmokeEnabled: true,
   tireSmokeIntensity: 1.0,
 };
@@ -1273,6 +1275,8 @@ export interface HudTelemetry {
   progressNorm: number; // 0..1 along circuit/climb
   altitudeMeters: number;
   fps: number;
+  effectiveQuality?: GraphicsQuality;
+  effectiveRenderScale?: number;
   weather: WeatherMode;
   photo: PhotoModeState;
   replay: ReplayPlaybackState;

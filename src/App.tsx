@@ -72,7 +72,9 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   lastEventTone: null,
   progressNorm: 0,
   altitudeMeters: 0,
-  fps: 60,
+  fps: 120,
+  effectiveQuality: 'medium',
+  effectiveRenderScale: 100,
   weather: 'clear',
   replay: {
     active: false,
@@ -209,8 +211,9 @@ function detectMobileDefaultSettings(): GameSettings {
   return {
     ...DEFAULT_GAME_SETTINGS,
     graphicsQuality: isBudgetAndroid ? 'low' : 'medium',
-    fpsLimit: 60,
-    tireSmokeIntensity: isBudgetAndroid ? 0.55 : 0.8,
+    autoGraphics: true,
+    fpsLimit: 120,
+    tireSmokeIntensity: isBudgetAndroid ? 0.6 : 0.85,
   };
 }
 
@@ -219,6 +222,17 @@ function loadSavedSettings(): GameSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return detectMobileDefaultSettings();
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    const migrated120Key = 'touge_drift_android_120fps_auto_v1';
+    let migrated120Already = false;
+    try {
+      migrated120Already = localStorage.getItem(migrated120Key) === '1';
+      if (!migrated120Already) {
+        localStorage.setItem(migrated120Key, '1');
+      }
+    } catch {
+      migrated120Already = true;
+    }
+
     return {
       steerSensitivityLeft:
         typeof parsed.steerSensitivityLeft === 'number'
@@ -262,11 +276,17 @@ function loadSavedSettings(): GameSettings {
         parsed.graphicsQuality === 'high'
           ? parsed.graphicsQuality
           : DEFAULT_GAME_SETTINGS.graphicsQuality,
-      fpsLimit:
-        parsed.fpsLimit === 30 ||
-        parsed.fpsLimit === 60 ||
-        parsed.fpsLimit === 120 ||
-        parsed.fpsLimit === 0
+      autoGraphics: !migrated120Already
+        ? true
+        : typeof parsed.autoGraphics === 'boolean'
+          ? parsed.autoGraphics
+          : DEFAULT_GAME_SETTINGS.autoGraphics,
+      fpsLimit: !migrated120Already
+        ? 120
+        : parsed.fpsLimit === 30 ||
+            parsed.fpsLimit === 60 ||
+            parsed.fpsLimit === 120 ||
+            parsed.fpsLimit === 0
           ? parsed.fpsLimit
           : DEFAULT_GAME_SETTINGS.fpsLimit,
       tireSmokeEnabled:

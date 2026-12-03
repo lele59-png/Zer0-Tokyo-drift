@@ -20,6 +20,7 @@ import {
   DEFAULT_GAME_SETTINGS,
   GameMode,
   GameSettings,
+  GraphicsQuality,
   HudTelemetry,
   JAPANESE_CARS,
   LiveryId,
@@ -562,12 +563,22 @@ export class DriftGameEngine {
   private disposed = false;
   private hudEmitTimer = 0;
   private lastFrameTimeMs = 0;
+  private lastRafCallbackMs = 0;
   private fpsNextFrameMs = 0;
   private fpsSampleFrames = 0;
   private fpsSampleStartMs = 0;
-  private measuredFps = 60;
-  private adaptiveTier = 0; // 0: full settings, 1: clamp DPR, 2: disable shadows/env/headlight spot/petals
+  private frameWorkMsSum = 0;
+  private stutterFrameCount = 0;
+  private detectedDisplayHz: 60 | 90 | 120 | 144 = 60;
+  private slowRafStreak = 0;
+  private measuredFps = 120;
+  private adaptiveTier = 2; // 0: Maks, 1: Tinggi, 2: Seimbang, 3: Ringan, 4: Ultra-Ringan
   private adaptiveLowFpsStreak = 0;
+  private adaptiveHighFpsStreak = 0;
+  private adaptiveUpgradeCooldownSec = 0;
+  private shadowUpgradeCooldownSec = 0;
+  private appliedRenderScalePct = 100;
+  private isBudgetMobile = false;
   private readonly onTelemetry: (t: HudTelemetry) => void;
   private readonly onContextStatus: (lost: boolean) => void;
 
@@ -602,6 +613,19 @@ export class DriftGameEngine {
       typeof window !== 'undefined' &&
       ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
         navigator.maxTouchPoints > 0);
+    const navInfo = navigator as Navigator & { deviceMemory?: number };
+    const cpuCores =
+      typeof navInfo.hardwareConcurrency === 'number' ? navInfo.hardwareConcurrency : 4;
+    const memGb =
+      typeof navInfo.deviceMemory === 'number' ? navInfo.deviceMemory : 4;
+    this.isBudgetMobile = this.isCoarseMobile && (cpuCores <= 4 || memGb <= 3);
+    this.adaptiveTier = this.isSoftwareGl
+      ? 4
+      : this.isBudgetMobile
+        ? 3
+        : this.isCoarseMobile
+          ? 2
+          : 1;
     const isCoarseMobile = this.isCoarseMobile;
     let createdRenderer: THREE.WebGLRenderer;
     try {
@@ -624,13 +648,9 @@ export class DriftGameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl
-        ? 1
-        : Math.min(window.devicePixelRatio || 1, isCoarseMobile ? 1.5 : 2),
-    );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = isCoarseMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(1);
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isBudgetMobile;
+    this.renderer.shadowMap.type = isCoarseMobile ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     const rect = container.getBoundingClientRect();
     const fallbackW = window.visualViewport?.width ?? window.innerWidth;
     const fallbackH = window.visualViewport?.height ?? window.innerHeight;
@@ -670,13 +690,15 @@ export class DriftGameEngine {
 
     // Environment map via RoomEnvironment with safe fallback for older Android GPUs
     let envTex: THREE.Texture | null = null;
-    try {
-      const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-      envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environment = envTex;
-      pmremGenerator.dispose();
-    } catch {
-      envTex = null;
+    if (!this.isSoftwareGl && !this.isBudgetMobile) {
+      try {
+        const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+        envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environment = envTex;
+        pmremGenerator.dispose();
+      } catch {
+        envTex = null;
+      }
     }
     this.envMapTexture = envTex;
 
@@ -782,8 +804,26 @@ export class DriftGameEngine {
     this.tick();
   }
 
+  private getActiveGraphicsTier(): number {
+    if (this.isSoftwareGl) return 4;
+    if (this.settings.autoGraphics) {
+      return THREE.MathUtils.clamp(this.adaptiveTier, 0, 4);
+    }
+    if (this.settings.graphicsQuality === 'low') return 3;
+    if (this.settings.graphicsQuality === 'medium') return 2;
+    return 0;
+  }
+
+  private getEffectiveQuality(): GraphicsQuality {
+    const tier = this.getActiveGraphicsTier();
+    if (tier >= 3) return 'low';
+    if (tier === 2) return 'medium';
+    return 'high';
+  }
+
   public updateSettings(next: GameSettings): void {
     const prevQuality = this.settings.graphicsQuality;
+    const prevAuto = this.settings.autoGraphics;
     const prevFpsLimit = this.settings.fpsLimit;
     const smokeIntensity = THREE.MathUtils.clamp(next.tireSmokeIntensity ?? 1.0, 0, 1);
     this.settings = { ...next, tireSmokeIntensity: smokeIntensity };
@@ -792,51 +832,115 @@ export class DriftGameEngine {
     if (prevFpsLimit !== next.fpsLimit) {
       this.fpsNextFrameMs = 0;
       this.adaptiveLowFpsStreak = 0;
+      this.adaptiveHighFpsStreak = 0;
     }
-    if (prevQuality !== next.graphicsQuality) {
-      this.adaptiveTier = 0;
+    if (prevQuality !== next.graphicsQuality || prevAuto !== next.autoGraphics) {
       this.adaptiveLowFpsStreak = 0;
+      this.adaptiveHighFpsStreak = 0;
+      this.adaptiveUpgradeCooldownSec = 0;
+      if (next.autoGraphics) {
+        this.adaptiveTier =
+          next.graphicsQuality === 'low'
+            ? 3
+            : next.graphicsQuality === 'high'
+              ? this.isCoarseMobile
+                ? 2
+                : 1
+              : this.isBudgetMobile
+                ? 3
+                : 2;
+      }
       this.applyGraphicsQuality(next.graphicsQuality);
       this.weatherEffects.setWeather(
         this.weather,
         this.atmosphere,
-        next.graphicsQuality,
+        this.getEffectiveQuality(),
       );
     }
   }
 
-  private applyGraphicsQuality(quality: GameSettings['graphicsQuality']): void {
+  private applyGraphicsQuality(_quality: GameSettings['graphicsQuality']): void {
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
+      this.appliedRenderScalePct = 100;
       this.renderer.shadowMap.enabled = false;
       this.keyLight.castShadow = false;
       this.carHeadlight.visible = false;
       this.scene.environment = null;
-      this.camera.far = 1400;
-      this.camera.updateProjectionMatrix();
+      if (this.camera.far !== 950) {
+        this.camera.far = 950;
+        this.camera.updateProjectionMatrix();
+      }
       return;
     }
 
     const dpr = window.devicePixelRatio || 1;
-    const effectiveLow = quality === 'low' || this.adaptiveTier >= 2;
+    const tier = this.getActiveGraphicsTier();
 
-    if (effectiveLow) {
-      this.renderer.setPixelRatio(this.isCoarseMobile ? 0.72 : 0.75);
-      this.renderer.shadowMap.enabled = false;
-      this.keyLight.castShadow = false;
-      this.carHeadlight.visible = false;
-      this.scene.environment = null;
-      this.camera.far = 1400;
-    } else if (quality === 'medium') {
-      const cap = this.adaptiveTier >= 1 ? 0.82 : this.isCoarseMobile ? 1.0 : 1.25;
-      this.renderer.setPixelRatio(Math.min(dpr, cap));
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = this.isCoarseMobile
-        ? THREE.BasicShadowMap
-        : THREE.PCFShadowMap;
-      this.keyLight.castShadow = true;
-      const shadowRes = this.isCoarseMobile ? 512 : 1024;
-      const d = this.isCoarseMobile ? 22 : 28;
+    const targetCap =
+      tier >= 4
+        ? this.isCoarseMobile
+          ? 0.62
+          : 0.68
+        : tier === 3
+          ? this.isCoarseMobile
+            ? 0.76
+            : 0.84
+          : tier === 2
+            ? this.isCoarseMobile
+              ? 0.94
+              : 1.15
+            : tier === 1
+              ? this.isCoarseMobile
+                ? 1.18
+                : 1.45
+              : this.isCoarseMobile
+                ? 1.42
+                : 2.0;
+
+    const appliedDpr = Math.min(dpr, targetCap);
+    this.renderer.setPixelRatio(appliedDpr);
+    this.appliedRenderScalePct = Math.round(appliedDpr * 100);
+
+    const enableShadows = tier <= 2;
+    const prevShadowsEnabled = this.renderer.shadowMap.enabled;
+    this.renderer.shadowMap.enabled = enableShadows;
+    this.keyLight.castShadow = enableShadows;
+
+    if (enableShadows) {
+      const nextShadowType =
+        tier === 0 && !this.isCoarseMobile
+          ? THREE.PCFSoftShadowMap
+          : tier <= 1 || !this.isCoarseMobile
+            ? THREE.PCFShadowMap
+            : THREE.BasicShadowMap;
+      if (this.renderer.shadowMap.type !== nextShadowType) {
+        this.renderer.shadowMap.type = nextShadowType;
+      }
+
+      const shadowRes =
+        tier === 0
+          ? this.isCoarseMobile
+            ? 1024
+            : 2048
+          : tier === 1
+            ? 1024
+            : this.isCoarseMobile
+              ? 512
+              : 1024;
+      const d =
+        tier === 0
+          ? this.isCoarseMobile
+            ? 25
+            : 28
+          : tier === 1
+            ? this.isCoarseMobile
+              ? 24
+              : 28
+            : this.isCoarseMobile
+              ? 20
+              : 26;
+
       if (this.keyLight.shadow.camera.right !== d) {
         this.keyLight.shadow.camera.left = -d;
         this.keyLight.shadow.camera.right = d;
@@ -848,38 +952,28 @@ export class DriftGameEngine {
         this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
         this.keyLight.shadow.map?.dispose();
         this.keyLight.shadow.map = null;
+        this.renderer.shadowMap.needsUpdate = true;
+      } else if (!prevShadowsEnabled) {
+        this.renderer.shadowMap.needsUpdate = true;
       }
-      this.carHeadlight.visible = !this.isCoarseMobile;
-      this.scene.environment = this.isCoarseMobile ? null : this.envMapTexture;
-      this.camera.far = 1400;
-    } else {
-      const cap = this.adaptiveTier >= 1 ? 0.85 : this.isCoarseMobile ? 1.45 : 2;
-      this.renderer.setPixelRatio(Math.min(dpr, cap));
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = this.isCoarseMobile
-        ? THREE.PCFShadowMap
-        : THREE.PCFSoftShadowMap;
-      this.keyLight.castShadow = true;
-      const shadowRes = this.isCoarseMobile ? 1024 : 2048;
-      const d = this.isCoarseMobile ? 25 : 28;
-      if (this.keyLight.shadow.camera.right !== d) {
-        this.keyLight.shadow.camera.left = -d;
-        this.keyLight.shadow.camera.right = d;
-        this.keyLight.shadow.camera.top = d;
-        this.keyLight.shadow.camera.bottom = -d;
-        this.keyLight.shadow.camera.updateProjectionMatrix();
-      }
-      if (this.keyLight.shadow.mapSize.width !== shadowRes) {
-        this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
-        this.keyLight.shadow.map?.dispose();
-        this.keyLight.shadow.map = null;
-      }
-      this.carHeadlight.visible = true;
-      this.scene.environment = this.envMapTexture;
-      this.camera.far = 1400;
     }
-    this.renderer.shadowMap.needsUpdate = true;
-    this.camera.updateProjectionMatrix();
+
+    this.carHeadlight.visible =
+      tier === 0 || tier === 1 || (tier === 2 && !this.isCoarseMobile);
+
+    // Keep scene.environment stable on coarse mobile GPUs to avoid mid-race GLSL recompile freezes
+    if (!this.isCoarseMobile) {
+      this.scene.environment = tier >= 3 ? null : this.envMapTexture;
+    } else if (this.envMapTexture && !this.isBudgetMobile && this.scene.environment !== this.envMapTexture) {
+      this.scene.environment = this.envMapTexture;
+    }
+
+    const targetFar =
+      tier >= 4 ? 750 : tier === 3 ? 960 : tier === 2 ? 1200 : 1400;
+    if (this.camera.far !== targetFar) {
+      this.camera.far = targetFar;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   public setPlaying(playing: boolean): void {
@@ -2893,7 +2987,7 @@ export class DriftGameEngine {
 
     this.effects.setAtmosphere(mode);
     this.effects.setWeather(weather);
-    this.weatherEffects.setWeather(weather, mode, this.settings.graphicsQuality);
+    this.weatherEffects.setWeather(weather, mode, this.getEffectiveQuality());
   }
 
   private getCarMassFactor(): number {
@@ -4309,12 +4403,9 @@ export class DriftGameEngine {
         ? THREE.MathUtils.clamp((speedKmh - 42) / 160, 0.14, 0.34)
         : 0;
 
+    const effQuality = this.getEffectiveQuality();
     const qualityScale =
-      this.isSoftwareGl || this.settings.graphicsQuality === 'low'
-        ? 0.42
-        : this.settings.graphicsQuality === 'medium'
-          ? 0.75
-          : 1.0;
+      effQuality === 'low' ? 0.42 : effQuality === 'medium' ? 0.75 : 1.0;
 
     // 1. Decal-Based Road-Conforming Tire Mark System (drifting + any tire traction loss)
     const isLaunchWheelspin =
@@ -4356,7 +4447,7 @@ export class DriftGameEngine {
       : THREE.MathUtils.clamp((slipAngleDeg - 18) / 28, 0.16, 0.45);
 
     const decalStepDist =
-      this.settings.graphicsQuality === 'low' || this.isSoftwareGl ? 0.72 : 0.42;
+      effQuality === 'low' ? 0.72 : 0.42;
     const travelYaw = speed > 1.2 ? Math.atan2(this.vel.x, this.vel.z) : this.yaw;
 
     // Rear Left & Rear Right continuous tire decals projected flush onto road plane
@@ -5078,8 +5169,8 @@ export class DriftGameEngine {
         : THREE.MathUtils.clamp((_replaySample.slipAngleDeg - 5.0) / 10, 0.16, 0.36);
 
     if (!this.replayPaused) {
-      const decalStepDist =
-        this.settings.graphicsQuality === 'low' || this.isSoftwareGl ? 0.72 : 0.42;
+      const effQuality = this.getEffectiveQuality();
+      const decalStepDist = effQuality === 'low' ? 0.72 : 0.42;
 
       for (const [streamId, side] of [
         ['playerRL', 0.84],
@@ -5136,11 +5227,7 @@ export class DriftGameEngine {
         : 0;
       if (slipIntensity > 0.12 && replaySmokeSetting > 0.01) {
         const qualityScale =
-          this.isSoftwareGl || this.settings.graphicsQuality === 'low'
-            ? 0.42
-            : this.settings.graphicsQuality === 'medium'
-              ? 0.75
-              : 1.0;
+          effQuality === 'low' ? 0.42 : effQuality === 'medium' ? 0.75 : 1.0;
         const emitRateHz = (16 + slipIntensity * 34) * qualityScale * replaySmokeSetting;
         this.replaySmokeAccum += dt * this.replaySpeed * emitRateHz;
         if (this.replaySmokeAccum >= 1) {
@@ -5332,9 +5419,39 @@ export class DriftGameEngine {
     if (this.disposed) return;
 
     const nowMs = performance.now();
-    if (!this.isSoftwareGl && this.settings.fpsLimit > 0) {
+    if (this.lastRafCallbackMs > 0) {
+      const rafDelta = nowMs - this.lastRafCallbackMs;
+      if (rafDelta > 2.5 && rafDelta < 100) {
+        if (rafDelta < 7.5) {
+          this.detectedDisplayHz = 144;
+          this.slowRafStreak = 0;
+        } else if (rafDelta < 9.6) {
+          if (this.detectedDisplayHz < 120) this.detectedDisplayHz = 120;
+          this.slowRafStreak = 0;
+        } else if (rafDelta < 12.8) {
+          if (this.detectedDisplayHz < 90) this.detectedDisplayHz = 90;
+          this.slowRafStreak = 0;
+        } else {
+          this.slowRafStreak++;
+          if (this.slowRafStreak > 120 && this.detectedDisplayHz > 60) {
+            this.detectedDisplayHz = 60;
+            this.slowRafStreak = 0;
+          }
+        }
+      }
+    }
+    this.lastRafCallbackMs = nowMs;
+
+    // Keep 120 FPS natively unlocked on <=120Hz screens so software pacing never drops frames to 60 FPS;
+    // enforce interval limiter cleanly for 30/60 FPS caps or >120Hz panels.
+    const shouldGateFps =
+      !this.isSoftwareGl &&
+      this.settings.fpsLimit > 0 &&
+      (this.settings.fpsLimit < 120 || this.detectedDisplayHz > this.settings.fpsLimit + 6);
+    if (shouldGateFps) {
       const minIntervalMs = 1000 / this.settings.fpsLimit;
-      if (this.fpsNextFrameMs > 0 && nowMs + 3.2 < this.fpsNextFrameMs) {
+      const tolerance = this.settings.fpsLimit >= 120 ? minIntervalMs * 0.46 : 3.2;
+      if (this.fpsNextFrameMs > 0 && nowMs + tolerance < this.fpsNextFrameMs) {
         this.frameId = requestAnimationFrame(this.tick);
         return;
       }
@@ -5342,38 +5459,101 @@ export class DriftGameEngine {
     } else {
       this.fpsNextFrameMs = 0;
     }
+
+    const workStartMs = performance.now();
+    const frameGapMs = this.lastFrameTimeMs > 0 ? nowMs - this.lastFrameTimeMs : 16.6;
     this.lastFrameTimeMs = nowMs;
-
-    // Measure live FPS over 500ms window & adapt shader/shadow load automatically on phones
-    this.fpsSampleFrames++;
-    const fpsElapsed = nowMs - this.fpsSampleStartMs;
-    if (fpsElapsed >= 500) {
-      this.measuredFps = Math.round((this.fpsSampleFrames * 1000) / fpsElapsed);
-      this.fpsSampleFrames = 0;
-      this.fpsSampleStartMs = nowMs;
-
-      if (!this.isSoftwareGl && this.isCoarseMobile && !document.hidden) {
-        const targetFps = this.settings.fpsLimit > 0 ? this.settings.fpsLimit : 60;
-        const threshold = Math.min(44, targetFps * 0.78);
-        if (this.measuredFps < threshold) {
-          this.adaptiveLowFpsStreak++;
-          if (this.adaptiveLowFpsStreak >= 3 && this.adaptiveTier < 2) {
-            this.adaptiveTier = this.adaptiveTier === 0 ? 1 : 2;
-            this.adaptiveLowFpsStreak = 0;
-            this.applyGraphicsQuality(this.settings.graphicsQuality);
-            if (this.adaptiveTier === 2) {
-              this.weatherEffects.setWeather(this.weather, this.atmosphere, 'low');
-            }
-          }
-        } else {
-          this.adaptiveLowFpsStreak = 0;
-        }
-      }
-    }
 
     const rawDt = this.clock.getDelta();
     const dt = Math.min(rawDt, 0.05);
     this.animTime += dt;
+
+    if (this.adaptiveUpgradeCooldownSec > 0) {
+      this.adaptiveUpgradeCooldownSec = Math.max(0, this.adaptiveUpgradeCooldownSec - dt);
+    }
+    if (this.shadowUpgradeCooldownSec > 0) {
+      this.shadowUpgradeCooldownSec = Math.max(0, this.shadowUpgradeCooldownSec - dt);
+    }
+
+    // Measure live FPS & work budget every 400ms; dynamically scale graphics DOWN and UP while keeping FPS smooth
+    const requestedCeiling =
+      this.settings.fpsLimit > 0 ? this.settings.fpsLimit : this.detectedDisplayHz;
+    const effectiveTargetFps = Math.min(requestedCeiling, this.detectedDisplayHz);
+    const frameBudgetMs = 1000 / Math.max(30, effectiveTargetFps);
+    if (frameGapMs < 150 && frameGapMs > frameBudgetMs * 1.68) {
+      this.stutterFrameCount++;
+    }
+
+    this.fpsSampleFrames++;
+    const fpsElapsed = nowMs - this.fpsSampleStartMs;
+    if (fpsElapsed >= 400) {
+      this.measuredFps = Math.round((this.fpsSampleFrames * 1000) / fpsElapsed);
+      const avgWorkMs = this.frameWorkMsSum / Math.max(1, this.fpsSampleFrames);
+      const stutters = this.stutterFrameCount;
+      this.fpsSampleFrames = 0;
+      this.frameWorkMsSum = 0;
+      this.stutterFrameCount = 0;
+      this.fpsSampleStartMs = nowMs;
+
+      if (!this.isSoftwareGl && this.settings.autoGraphics && !document.hidden) {
+        const isSevereLag =
+          this.measuredFps < effectiveTargetFps * 0.65 ||
+          avgWorkMs > frameBudgetMs * 0.94;
+        const isLagging =
+          isSevereLag ||
+          this.measuredFps < effectiveTargetFps * 0.86 ||
+          avgWorkMs > frameBudgetMs * 0.72 ||
+          stutters >= 2;
+        const isSmooth =
+          !isLagging &&
+          this.measuredFps >= effectiveTargetFps * 0.94 &&
+          avgWorkMs < frameBudgetMs * 0.52 &&
+          stutters === 0;
+
+        if (isLagging) {
+          this.adaptiveHighFpsStreak = 0;
+          this.adaptiveLowFpsStreak += isSevereLag ? 2 : 1;
+          if (this.adaptiveLowFpsStreak >= 2 && this.adaptiveTier < 4) {
+            const prevTier = this.adaptiveTier;
+            const prevEffQuality = this.getEffectiveQuality();
+            this.adaptiveTier = Math.min(4, this.adaptiveTier + 1);
+            this.adaptiveLowFpsStreak = 0;
+            this.adaptiveUpgradeCooldownSec = 5.0;
+            if (prevTier <= 2 && this.adaptiveTier >= 3) {
+              this.shadowUpgradeCooldownSec = 14.0;
+            }
+            this.applyGraphicsQuality(this.settings.graphicsQuality);
+            const nextEffQuality = this.getEffectiveQuality();
+            if (nextEffQuality !== prevEffQuality) {
+              this.weatherEffects.setWeather(this.weather, this.atmosphere, nextEffQuality);
+            }
+          }
+        } else if (isSmooth) {
+          this.adaptiveLowFpsStreak = 0;
+          if (this.adaptiveTier > 0 && this.adaptiveUpgradeCooldownSec <= 0) {
+            const nextCandidateTier = this.adaptiveTier - 1;
+            const crossesShadowBoundary = this.adaptiveTier >= 3 && nextCandidateTier <= 2;
+            if (!crossesShadowBoundary || this.shadowUpgradeCooldownSec <= 0) {
+              this.adaptiveHighFpsStreak++;
+              if (this.adaptiveHighFpsStreak >= 6) {
+                const prevEffQuality = this.getEffectiveQuality();
+                this.adaptiveTier = nextCandidateTier;
+                this.adaptiveHighFpsStreak = 0;
+                this.adaptiveUpgradeCooldownSec = 3.5;
+                this.applyGraphicsQuality(this.settings.graphicsQuality);
+                const nextEffQuality = this.getEffectiveQuality();
+                if (nextEffQuality !== prevEffQuality) {
+                  this.weatherEffects.setWeather(this.weather, this.atmosphere, nextEffQuality);
+                }
+              }
+            }
+          }
+        } else {
+          this.adaptiveLowFpsStreak = 0;
+          this.adaptiveHighFpsStreak = Math.max(0, this.adaptiveHighFpsStreak - 1);
+        }
+      }
+    }
 
     if (this.eventBannerTimer > 0) {
       this.eventBannerTimer -= dt;
@@ -5424,9 +5604,7 @@ export class DriftGameEngine {
 
       this.syncDriverState();
       const showSakuraPetals =
-        this.atmosphere === 'sakura' &&
-        this.settings.graphicsQuality !== 'low' &&
-        this.adaptiveTier < 2;
+        this.atmosphere === 'sakura' && this.getEffectiveQuality() !== 'low';
       this.track.updateScenery(dt, this.pos, showSakuraPetals);
       this.weatherEffects.update(
         this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
@@ -5442,9 +5620,11 @@ export class DriftGameEngine {
     }
 
     this.renderer.render(this.scene, this.camera);
+    this.frameWorkMsSum += performance.now() - workStartMs;
 
-    // Emit HUD updates at ~20Hz (or ~12.5Hz under heavy mobile load) to keep React super responsive
-    const hudInterval = this.adaptiveTier >= 2 ? 0.08 : 0.05;
+    // Emit HUD updates dynamically (20Hz when smooth, ~12Hz under heavy mobile load) to prevent React GC stutter
+    const activeTierNow = this.getActiveGraphicsTier();
+    const hudInterval = activeTierNow >= 4 ? 0.085 : activeTierNow >= 3 ? 0.065 : 0.05;
     this.hudEmitTimer += dt;
     if (this.hudEmitTimer >= hudInterval) {
       this.hudEmitTimer = 0;
@@ -5507,6 +5687,8 @@ export class DriftGameEngine {
         progressNorm: phys.progressNorm,
         altitudeMeters: Math.round(this.pos.y),
         fps: this.measuredFps,
+        effectiveQuality: this.getEffectiveQuality(),
+        effectiveRenderScale: this.appliedRenderScalePct,
         weather: this.weather,
         photo: {
           active: this.photoModeActive,
@@ -6232,8 +6414,8 @@ export class DriftGameEngine {
     _botFwd.set(Math.sin(renderYaw), 0, Math.cos(renderYaw));
     _botRight.set(Math.cos(renderYaw), 0, -Math.sin(renderYaw));
 
-    const botDecalStep =
-      this.settings.graphicsQuality === 'low' || this.isSoftwareGl ? 0.82 : 0.48;
+    const botEffQuality = this.getEffectiveQuality();
+    const botDecalStep = botEffQuality === 'low' ? 0.82 : 0.48;
     for (const [streamId, side] of [
       ['botRL', 0.8],
       ['botRR', -0.8],
@@ -6268,11 +6450,7 @@ export class DriftGameEngine {
       this.botSpeed > 11
     ) {
       const botQualityScale =
-        this.isSoftwareGl || this.settings.graphicsQuality === 'low'
-          ? 0.35
-          : this.settings.graphicsQuality === 'medium'
-            ? 0.65
-            : 0.9;
+        botEffQuality === 'low' ? 0.35 : botEffQuality === 'medium' ? 0.65 : 0.9;
       this.botSmokeAccum += dt * (14 + botIntensity * 26) * botQualityScale * botSmokeSetting;
       if (this.botSmokeAccum >= 1) {
         this.botSmokeAccum -= Math.floor(this.botSmokeAccum);

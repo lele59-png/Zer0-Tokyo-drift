@@ -4660,7 +4660,8 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       clutchShape: 'slider',
                       clutchMode: 'spring',
                       graphicsQuality: 'medium',
-                      fpsLimit: 60,
+                      autoGraphics: true,
+                      fpsLimit: 120,
                       tireSmokeEnabled: true,
                       tireSmokeIntensity: 1.0,
                     });
@@ -4949,17 +4950,42 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                   {/* Column 2: Graphics Quality, FPS Limit & Fullscreen Landscape */}
                   <div className="flex flex-col gap-3">
                     <div>
-                      <div className="mb-1.5 flex items-center justify-between">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
                         <span className="font-semibold text-slate-200">Kualiti Grafik</span>
                         <span className="text-[11px] text-slate-400">
-                          {settings.graphicsQuality === 'low'
-                            ? 'Tiada bayang · Resolusi ringan'
-                            : settings.graphicsQuality === 'medium'
-                              ? 'Bayang 1024p · Seimbang'
-                              : 'Bayang 2048p · Penuh'}
+                          {settings.autoGraphics ? (
+                            <span className="font-medium text-emerald-300">
+                              Auto:{' '}
+                              {telemetry.effectiveQuality === 'low'
+                                ? 'Rendah'
+                                : telemetry.effectiveQuality === 'high'
+                                  ? 'Tinggi'
+                                  : 'Sederhana'}{' '}
+                              · {telemetry.effectiveRenderScale ?? 100}% Res
+                            </span>
+                          ) : settings.graphicsQuality === 'low' ? (
+                            'Tiada bayang · Resolusi ringan'
+                          ) : settings.graphicsQuality === 'medium' ? (
+                            'Bayang seimbang · Lancar'
+                          ) : (
+                            'Bayang 2048p · Penuh'
+                          )}
                         </span>
                       </div>
-                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-900 p-1">
+                      <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-900 p-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({ ...settings, autoGraphics: true })
+                          }
+                          className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                            settings.autoGraphics
+                              ? 'bg-emerald-400 font-bold text-slate-950'
+                              : 'text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          Auto
+                        </button>
                         {(
                           [
                             { id: 'low', label: 'Rendah' },
@@ -4971,10 +4997,14 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                             key={g.id}
                             type="button"
                             onClick={() =>
-                              onUpdateSettings({ ...settings, graphicsQuality: g.id })
+                              onUpdateSettings({
+                                ...settings,
+                                autoGraphics: false,
+                                graphicsQuality: g.id,
+                              })
                             }
                             className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                              settings.graphicsQuality === g.id
+                              !settings.autoGraphics && settings.graphicsQuality === g.id
                                 ? 'bg-slate-100 font-semibold text-slate-950'
                                 : 'text-slate-300 hover:bg-slate-800'
                             }`}
@@ -4983,13 +5013,18 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                           </button>
                         ))}
                       </div>
+                      {settings.autoGraphics && (
+                        <p className="mt-1 text-[10px] text-slate-400">
+                          Grafik turun &amp; naik automatik ikut prestasi telefon agar kekal lancar tanpa lag.
+                        </p>
+                      )}
                     </div>
 
                     <div>
-                      <div className="mb-1.5 flex items-center justify-between">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
                         <span className="font-semibold text-slate-200">Had FPS</span>
                         <span className="text-[11px] text-slate-400">
-                          Elak tersekat & haba GPU
+                          Tetap 120 FPS · Grafik auto laras
                         </span>
                       </div>
                       <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-900 p-1">
