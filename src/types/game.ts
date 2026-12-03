@@ -353,7 +353,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   steerSensitivityRight: 1.0,
   clutchSensitivity: 1.0,
   clutchShape: 'slider',
-  clutchMode: 'sticky',
+  clutchMode: 'spring',
   graphicsQuality: 'medium',
   autoGraphics: true,
   fpsLimit: 120,

@@ -404,6 +404,8 @@ const GameHudComponent: React.FC<GameHudProps> = ({
   const gearTapLockRef = useRef<number>(0);
   const [settingsOpacityTarget, setSettingsOpacityTarget] = useState<'all' | TouchButtonId>('all');
   const [clutchTutorialOpen, setClutchTutorialOpen] = useState(false);
+  const [topLeftHudHidden, setTopLeftHudHidden] = useState(false);
+  const [topRightMeterHidden, setTopRightMeterHidden] = useState(false);
   const [shiftShock, setShiftShock] = useState<{ tick: number; strong: boolean }>({
     tick: 0,
     strong: false,
@@ -1784,164 +1786,192 @@ const GameHudComponent: React.FC<GameHudProps> = ({
             !isPortrait && viewport.w >= 520 ? 'flex-nowrap' : 'flex-wrap lg:flex-nowrap'
           } items-start justify-between gap-1 sm:gap-2`}
         >
-          {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap */}
+          {/* Top-Left: Clean Title, Tabular Telemetry & Race Minimap (with Hide Toggle) */}
           <div
             className={`pointer-events-none flex min-w-0 ${
-              !isPlaying && !canFullscreen
-                ? 'max-w-full md:max-w-[54%] lg:max-w-none'
-                : isPortrait
-                  ? 'max-w-[54%] sm:max-w-[52%]'
-                  : 'max-w-[42%] sm:max-w-[46%] lg:max-w-none'
+              topLeftHudHidden
+                ? 'max-w-none'
+                : !isPlaying && !canFullscreen
+                  ? 'max-w-full md:max-w-[54%] lg:max-w-none'
+                  : isPortrait
+                    ? 'max-w-[54%] sm:max-w-[52%]'
+                    : 'max-w-[44%] sm:max-w-[46%] lg:max-w-none'
             } flex-col items-start gap-0.5 sm:gap-1.5`}
           >
-            <div
-              className={`pointer-events-auto max-w-full rounded-lg sm:rounded-xl border border-sky-400/35 sm:border-2 bg-[#080d18]/90 shadow-[2px_2px_0_rgba(2,6,23,0.9)] ${
-                isPhoneViewport || isShortLandscape || isCompactPhone
-                  ? 'px-1.5 py-0.5 sm:px-2.5 sm:py-1'
-                  : 'px-2.5 py-1.5 sm:px-3.5 sm:py-2'
-              }`}
-            >
-              <div className="flex flex-wrap items-baseline gap-x-1 sm:gap-x-2 gap-y-0.5 min-w-0">
-                <h1
-                  className={`font-display text-[10px] sm:text-sm md:text-base font-bold tracking-tight text-slate-100 truncate ${
-                    !isPlaying && !canFullscreen ? 'max-w-none' : 'max-w-[108px] sm:max-w-none'
+            {topLeftHudHidden ? (
+              <button
+                type="button"
+                onClick={() => setTopLeftHudHidden(false)}
+                className="pointer-events-auto flex items-center gap-1 rounded-lg border border-sky-400/45 bg-[#080d18]/88 px-2 py-1 text-[9px] sm:text-[11px] font-bold text-sky-200 hover:bg-slate-800 cursor-pointer shadow-[2px_2px_0_rgba(2,6,23,0.9)]"
+                title="Papar Widget Info Litar"
+                aria-label="Papar Widget Info Atas Kiri"
+              >
+                <Eye className="h-3 w-3 text-sky-300" />
+                <span>Info</span>
+              </button>
+            ) : (
+              <>
+                <div
+                  className={`pointer-events-auto max-w-full rounded-lg sm:rounded-xl border border-sky-400/35 sm:border-2 bg-[#080d18]/90 shadow-[2px_2px_0_rgba(2,6,23,0.9)] ${
+                    isPhoneViewport || isShortLandscape || isCompactPhone
+                      ? 'px-1.5 py-0.5 sm:px-2.5 sm:py-1'
+                      : 'px-2.5 py-1.5 sm:px-3.5 sm:py-2'
                   }`}
                 >
-                  {activeMap.name}
-                </h1>
-                <span className="hidden md:inline text-xs font-bold text-amber-400 whitespace-nowrap">
-                  {activeSpec.jpName} · 頭文字
-                </span>
-                {activeTitleSpec && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (settingsOpen) onToggleSettings();
-                      setAtmosphereOpen(false);
-                      setCareerOpen(false);
-                      setDailyTab('titles');
-                      setDailyOpen(true);
-                    }}
-                    className="inline-flex items-center gap-0.5 sm:gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-1 sm:px-1.5 py-[1px] sm:py-0.5 text-[8px] sm:text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
-                    title="Gelaran Pemain Aktif (Klik untuk tukar)"
-                  >
-                    <Crown className="h-2 w-2 sm:h-2.5 sm:w-2.5 text-amber-300" />
-                    <span>{activeTitleSpec.name}</span>
-                  </button>
-                )}
-              </div>
+                  <div className="flex items-start justify-between gap-1.5 min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-1 sm:gap-x-2 gap-y-0.5 min-w-0">
+                      <h1
+                        className={`font-display text-[10px] sm:text-sm md:text-base font-bold tracking-tight text-slate-100 truncate ${
+                          !isPlaying && !canFullscreen ? 'max-w-none' : 'max-w-[104px] sm:max-w-none'
+                        }`}
+                      >
+                        {activeMap.name}
+                      </h1>
+                      <span className="hidden md:inline text-xs font-bold text-amber-400 whitespace-nowrap">
+                        {activeSpec.jpName} · 頭文字
+                      </span>
+                      {activeTitleSpec && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (settingsOpen) onToggleSettings();
+                            setAtmosphereOpen(false);
+                            setCareerOpen(false);
+                            setDailyTab('titles');
+                            setDailyOpen(true);
+                          }}
+                          className="inline-flex items-center gap-0.5 sm:gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-1 sm:px-1.5 py-[1px] sm:py-0.5 text-[8px] sm:text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
+                          title="Gelaran Pemain Aktif (Klik untuk tukar)"
+                        >
+                          <Crown className="h-2 w-2 sm:h-2.5 sm:w-2.5 text-amber-300" />
+                          <span>{activeTitleSpec.name}</span>
+                        </button>
+                      )}
+                    </div>
 
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-1 sm:gap-x-2 gap-y-0 text-[9px] sm:text-xs text-slate-400 leading-tight">
-                <span>
-                  Skor{' '}
-                  <strong className="font-mono-tabular text-slate-100">
-                    {telemetry.totalScore.toLocaleString()}
-                  </strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (settingsOpen) onToggleSettings();
-                    setAtmosphereOpen(false);
-                    setDailyOpen(false);
-                    setCareerOpen((v) => !v);
-                  }}
-                  className="rounded px-0.5 -mx-0.5 hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Buka Papan Rekod Kerjaya (Career Records)"
-                >
-                  Rekod{' '}
-                  <strong className="font-mono-tabular text-amber-400">
-                    {telemetry.bestScore.toLocaleString()}
-                  </strong>
-                </button>
-                <span aria-hidden="true">·</span>
-                {selectedMap === 'mountain' ? (
-                  <>
+                    <button
+                      type="button"
+                      onClick={() => setTopLeftHudHidden(true)}
+                      className="shrink-0 flex items-center gap-0.5 rounded border border-white/15 bg-slate-900/90 px-1 py-[1px] text-[8px] sm:text-[10px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      title="Sembunyi Widget Info Atas Kiri"
+                      aria-label="Sembunyi Widget Info Atas Kiri"
+                    >
+                      <EyeOff className="h-2.5 w-2.5 sm:h-3 sm:w-3 text-slate-400" />
+                      <span className="hidden sm:inline">Hide</span>
+                    </button>
+                  </div>
+
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1 sm:gap-x-2 gap-y-0 text-[9px] sm:text-xs text-slate-400 leading-tight">
                     <span>
-                      Alt{' '}
-                      <strong className="font-mono-tabular text-sky-300">
-                        {telemetry.altitudeMeters}m
+                      Skor{' '}
+                      <strong className="font-mono-tabular text-slate-100">
+                        {telemetry.totalScore.toLocaleString()}
                       </strong>
                     </span>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (settingsOpen) onToggleSettings();
+                        setAtmosphereOpen(false);
+                        setDailyOpen(false);
+                        setCareerOpen((v) => !v);
+                      }}
+                      className="rounded px-0.5 -mx-0.5 hover:bg-white/10 transition-colors cursor-pointer"
+                      title="Buka Papan Rekod Kerjaya (Career Records)"
+                    >
+                      Rekod{' '}
+                      <strong className="font-mono-tabular text-amber-400">
+                        {telemetry.bestScore.toLocaleString()}
+                      </strong>
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    {selectedMap === 'mountain' ? (
+                      <>
+                        <span>
+                          Alt{' '}
+                          <strong className="font-mono-tabular text-sky-300">
+                            {telemetry.altitudeMeters}m
+                          </strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          <strong className="font-mono-tabular text-slate-100">
+                            {Math.round(telemetry.progressNorm * 100)}%
+                          </strong>
+                        </span>
+                      </>
+                    ) : (
+                      <span>
+                        Lap{' '}
+                        <strong className="font-mono-tabular text-slate-100">
+                          {telemetry.lapCount}
+                        </strong>
+                      </span>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>
                       <strong className="font-mono-tabular text-slate-100">
-                        {Math.round(telemetry.progressNorm * 100)}%
+                        {formatLapTime(telemetry.currentLapTime)}
                       </strong>
                     </span>
-                  </>
-                ) : (
-                  <span>
-                    Lap{' '}
-                    <strong className="font-mono-tabular text-slate-100">
-                      {telemetry.lapCount}
-                    </strong>
-                  </span>
-                )}
-                <span aria-hidden="true">·</span>
-                <span>
-                  <strong className="font-mono-tabular text-slate-100">
-                    {formatLapTime(telemetry.currentLapTime)}
-                  </strong>
-                </span>
-                {telemetry.bestLapTime !== null && (
-                  <>
+                    {telemetry.bestLapTime !== null && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="hidden sm:inline">
+                          Terbaik{' '}
+                          <strong className="font-mono-tabular text-cyan-400">
+                            {formatLapTime(telemetry.bestLapTime)}
+                          </strong>
+                        </span>
+                        <span className="sm:hidden">
+                          <strong className="font-mono-tabular text-cyan-400">
+                            {formatLapTime(telemetry.bestLapTime)}
+                          </strong>
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
-                    <span className="hidden sm:inline">
-                      Terbaik{' '}
-                      <strong className="font-mono-tabular text-cyan-400">
-                        {formatLapTime(telemetry.bestLapTime)}
-                      </strong>
+                    <span>
+                      <strong className="font-mono-tabular text-emerald-400">
+                        {telemetry.fps}
+                      </strong>{' '}
+                      FPS
                     </span>
-                    <span className="sm:hidden">
-                      <strong className="font-mono-tabular text-cyan-400">
-                        {formatLapTime(telemetry.bestLapTime)}
-                      </strong>
-                    </span>
-                  </>
-                )}
-                <span aria-hidden="true">·</span>
-                <span>
-                  <strong className="font-mono-tabular text-emerald-400">
-                    {telemetry.fps}
-                  </strong>{' '}
-                  FPS
-                </span>
-                {weather !== 'clear' && (
-                  <>
+                    {weather !== 'clear' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-sky-300">
+                          {activeWeather.shortLabel}{' '}
+                          <strong className="font-mono-tabular text-amber-300">
+                            {Math.round(activeWeather.gripMultiplier * 100)}%
+                          </strong>
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-sky-300">
-                      {activeWeather.shortLabel}{' '}
-                      <strong className="font-mono-tabular text-amber-300">
-                        {Math.round(activeWeather.gripMultiplier * 100)}%
-                      </strong>
-                    </span>
-                  </>
-                )}
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (settingsOpen) onToggleSettings();
-                    setAtmosphereOpen(false);
-                    setCareerOpen(false);
-                    setDailyOpen(false);
-                    setSkinOpen(false);
-                    setAlbumOpen(false);
-                    setClutchTutorialOpen(true);
-                  }}
-                  className="inline-flex items-center gap-0.5 sm:gap-1 rounded border border-cyan-400/45 bg-cyan-500/15 px-1 sm:px-1.5 py-[1px] sm:py-0.5 text-[8px] sm:text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
-                  title="Buka Panduan Transmisi, Klac & Kunci"
-                >
-                  <HelpCircle className="h-2.5 w-2.5 text-cyan-300" />
-                  <span className="hidden sm:inline">
-                    {activeSpec.transmission === 'manual' ? 'Panduan Klac & Gear' : 'Panduan Auto'}
-                  </span>
-                  <span className="sm:hidden">Panduan</span>
-                </button>
-              </div>
-            </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (settingsOpen) onToggleSettings();
+                        setAtmosphereOpen(false);
+                        setCareerOpen(false);
+                        setDailyOpen(false);
+                        setSkinOpen(false);
+                        setAlbumOpen(false);
+                        setClutchTutorialOpen(true);
+                      }}
+                      className="inline-flex items-center gap-0.5 sm:gap-1 rounded border border-cyan-400/45 bg-cyan-500/15 px-1 sm:px-1.5 py-[1px] sm:py-0.5 text-[8px] sm:text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                      title="Buka Panduan Transmisi, Klac & Kunci"
+                    >
+                      <HelpCircle className="h-2.5 w-2.5 text-cyan-300" />
+                      <span className="hidden sm:inline">
+                        {activeSpec.transmission === 'manual' ? 'Panduan Klac & Gear' : 'Panduan Auto'}
+                      </span>
+                      <span className="sm:hidden">Panduan</span>
+                    </button>
+                  </div>
+                </div>
 
             {/* Compact Live Minimap in Lumba vs Bot & 1→2 Hala showing Player & Bot/Friend positions */}
             {isPlaying && (gameMode === 'race' || gameMode === 'tribute') && minimapPath && (
@@ -2072,6 +2102,8 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                   </span>
                 </div>
               </div>
+            )}
+              </>
             )}
           </div>
 
@@ -2378,246 +2410,272 @@ const GameHudComponent: React.FC<GameHudProps> = ({
               </div>
             </div>
           ) : (
-            <div className="pointer-events-auto flex flex-col items-end gap-0.5 sm:gap-1.5 shrink-0">
-              <div
-                className={`rounded-lg sm:rounded-xl border sm:border-2 bg-[#080d18]/90 px-1.5 py-1 sm:px-3 sm:py-1.5 text-right transition-shadow duration-150 ${
-                  telemetry.gearGrindActive || telemetry.isBrokenDown
-                    ? 'border-red-500/90 animate-pulse shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
-                    : !telemetry.engineRunning
-                      ? 'border-red-500/70 shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
-                      : telemetry.lowRpmWarning
-                        ? 'border-amber-400/80 animate-pulse shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
-                        : isGearRedline
-                          ? 'border-red-400/85 shadow-[0_0_20px_rgba(239,68,68,0.5)]'
-                          : isGearShiftAlert
-                            ? 'border-amber-400/75 shadow-[0_0_14px_rgba(245,158,11,0.35)]'
-                            : 'border-sky-400/35 shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
-                }`}
-              >
-                <div className="flex items-center justify-end gap-1 sm:gap-2">
-                  <div className="flex items-baseline gap-0.5 sm:gap-1.5">
-                    <span className="font-mono-tabular text-base sm:text-2xl md:text-3xl font-bold leading-none text-slate-100">
-                      {telemetry.speedKmh}
-                    </span>
-                    <span className="font-display text-[8px] sm:text-xs font-semibold text-slate-400">
-                      KM/J
-                    </span>
-                    <span
-                      className={`rounded border px-1 py-[1px] font-display text-[7px] sm:text-[9px] font-black tracking-wide ${
-                        telemetry.transmission === 'manual'
-                          ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300'
-                          : 'border-amber-400/45 bg-amber-500/15 text-amber-300'
-                      }`}
+            <div className="pointer-events-auto flex flex-col items-end gap-0.5 sm:gap-1 shrink-0">
+              {topRightMeterHidden ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setTopRightMeterHidden(false)}
+                    className="flex items-center gap-1 rounded-lg border border-sky-400/45 bg-[#080d18]/88 px-2 py-1 text-[9px] sm:text-[11px] font-bold text-sky-200 hover:bg-slate-800 cursor-pointer shadow-[2px_2px_0_rgba(2,6,23,0.9)]"
+                    title="Papar UI Meter Kanan Atas"
+                    aria-label="Papar UI Meter Kanan Atas"
+                  >
+                    <Eye className="h-3 w-3 text-sky-300" />
+                    <span className="font-mono-tabular">{telemetry.speedKmh}</span>
+                    <span>Meter</span>
+                  </button>
+                </div>
+              ) : (
+                <div
+                  className={`rounded-lg sm:rounded-xl border bg-[#080d18]/90 px-1.5 py-0.5 sm:px-2 sm:py-1 text-right transition-shadow duration-150 ${
+                    telemetry.gearGrindActive || telemetry.isBrokenDown
+                      ? 'border-red-500/90 animate-pulse shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
+                      : !telemetry.engineRunning
+                        ? 'border-red-500/70 shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
+                        : telemetry.lowRpmWarning
+                          ? 'border-amber-400/80 animate-pulse shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
+                          : isGearRedline
+                            ? 'border-red-400/85 shadow-[0_0_16px_rgba(239,68,68,0.45)]'
+                            : isGearShiftAlert
+                              ? 'border-amber-400/75 shadow-[0_0_12px_rgba(245,158,11,0.32)]'
+                              : 'border-sky-400/35 shadow-[2px_2px_0_rgba(2,6,23,0.9)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-end gap-1 sm:gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setTopRightMeterHidden(true)}
+                      className="flex h-4 sm:h-5 items-center justify-center rounded border border-white/15 bg-slate-900/90 px-1 text-[8px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      title="Sembunyi UI Meter"
+                      aria-label="Sembunyi UI Meter"
                     >
-                      {telemetry.transmission === 'manual' ? 'M' : 'A'}
-                    </span>
-                    {telemetry.transmission === 'manual' && telemetry.hasClutch && (
+                      <EyeOff className="h-2.5 w-2.5 sm:h-3 sm:w-3 text-slate-400" />
+                    </button>
+
+                    <div className="flex items-baseline gap-0.5 sm:gap-1">
+                      <span className="font-mono-tabular text-sm sm:text-xl md:text-2xl font-bold leading-none text-slate-100">
+                        {telemetry.speedKmh}
+                      </span>
+                      <span className="font-display text-[7px] sm:text-[10px] font-semibold text-slate-400">
+                        KM/J
+                      </span>
                       <span
-                        className={`inline-flex h-4 sm:h-5 items-center justify-center rounded border px-1 font-display text-[7px] sm:text-[9px] font-black tracking-wide transition-colors ${
-                          telemetry.clutchPressed
-                            ? 'border-cyan-300 bg-cyan-400 text-slate-950'
-                            : 'border-cyan-400/40 bg-cyan-500/10 text-cyan-300'
+                        className={`rounded border px-1 py-[0.5px] font-display text-[6.5px] sm:text-[8px] font-black tracking-wide ${
+                          telemetry.transmission === 'manual'
+                            ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300'
+                            : 'border-amber-400/45 bg-amber-500/15 text-amber-300'
                         }`}
                       >
-                        KLAC
+                        {telemetry.transmission === 'manual' ? 'M' : 'A'}
                       </span>
-                    )}
-                  </div>
+                      {telemetry.transmission === 'manual' && telemetry.hasClutch && (
+                        <span
+                          className={`inline-flex h-3.5 sm:h-4 items-center justify-center rounded border px-1 font-display text-[6.5px] sm:text-[8px] font-black tracking-wide transition-colors ${
+                            telemetry.clutchPressed
+                              ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                              : 'border-cyan-400/40 bg-cyan-500/10 text-cyan-300'
+                          }`}
+                        >
+                          KLC
+                        </span>
+                      )}
+                    </div>
 
-                  {/* Current Gear Visual Indicator with Redline Glow & High-RPM Shift Shock Shake */}
-                  <div
-                    aria-label={`Penunjuk Gear Semasa: ${
-                      !telemetry.engineRunning && !telemetry.isParked && telemetry.transmission === 'manual'
-                        ? telemetry.manualGear
-                        : telemetry.gear
-                    }`}
-                    className={`ml-0.5 flex min-w-7 sm:min-w-9 flex-col items-center justify-center rounded-md sm:rounded-lg border sm:border-2 px-1 py-0.5 sm:px-2 sm:py-1 transition-all duration-100 ${shiftShockClass} ${
-                      telemetry.gearGrindActive
-                        ? 'border-red-300 bg-red-600 text-white shadow-[0_0_16px_rgba(239,68,68,0.85)] animate-pulse'
-                        : !telemetry.engineRunning && !telemetry.isParked
-                          ? 'border-red-500/75 bg-red-950/60 text-red-200'
-                          : telemetry.isParked || telemetry.gear === 'P'
-                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
-                            : isGearRedline
-                              ? 'border-red-200 bg-gradient-to-b from-red-500 to-rose-700 text-white ring-2 ring-red-400/90 shadow-[0_0_20px_rgba(239,68,68,0.95)] animate-pulse'
-                              : isGearShiftAlert
-                                ? 'border-amber-200 bg-gradient-to-b from-amber-400 to-orange-600 text-slate-950 ring-2 ring-amber-300/80 shadow-[0_0_14px_rgba(245,158,11,0.85)]'
-                                : shiftShockClass
-                                  ? 'border-amber-300 bg-amber-500/25 text-amber-200 shadow-[0_0_10px_rgba(245,158,11,0.65)]'
-                                  : 'border-sky-400/35 bg-slate-900/95 text-amber-300'
-                    }`}
-                  >
-                    <span
-                      className={`font-display text-[6px] sm:text-[7px] font-black tracking-widest leading-none ${
-                        isGearRedline
-                          ? 'text-red-100'
-                          : isGearShiftAlert
-                            ? 'text-slate-950'
-                            : !telemetry.engineRunning && !telemetry.isParked
-                              ? 'text-red-300'
-                              : 'text-slate-400'
+                    {/* Compact Current Gear Visual Indicator with Redline Glow & High-RPM Shift Shock Shake */}
+                    <div
+                      aria-label={`Penunjuk Gear Semasa: ${
+                        !telemetry.engineRunning && !telemetry.isParked && telemetry.transmission === 'manual'
+                          ? telemetry.manualGear
+                          : telemetry.gear
+                      }`}
+                      className={`ml-0.5 flex min-w-6 sm:min-w-8 flex-col items-center justify-center rounded border px-1 py-[1px] sm:px-1.5 sm:py-0.5 transition-all duration-100 ${shiftShockClass} ${
+                        telemetry.gearGrindActive
+                          ? 'border-red-300 bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.85)] animate-pulse'
+                          : !telemetry.engineRunning && !telemetry.isParked
+                            ? 'border-red-500/75 bg-red-950/60 text-red-200'
+                            : telemetry.isParked || telemetry.gear === 'P'
+                              ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
+                              : isGearRedline
+                                ? 'border-red-200 bg-gradient-to-b from-red-500 to-rose-700 text-white ring-1 ring-red-400/90 shadow-[0_0_14px_rgba(239,68,68,0.95)] animate-pulse'
+                                : isGearShiftAlert
+                                  ? 'border-amber-200 bg-gradient-to-b from-amber-400 to-orange-600 text-slate-950 ring-1 ring-amber-300/80 shadow-[0_0_10px_rgba(245,158,11,0.85)]'
+                                  : shiftShockClass
+                                    ? 'border-amber-300 bg-amber-500/25 text-amber-200 shadow-[0_0_8px_rgba(245,158,11,0.65)]'
+                                    : 'border-sky-400/35 bg-slate-900/95 text-amber-300'
                       }`}
                     >
-                      {!telemetry.engineRunning && !telemetry.isParked
-                        ? 'MATI'
-                        : isGearRedline
-                          ? 'RED'
-                          : isGearShiftAlert
-                            ? 'SHIFT'
-                            : 'GEAR'}
-                    </span>
-                    <span className="font-display text-xs sm:text-lg font-black leading-none tracking-tight">
-                      {!telemetry.engineRunning && !telemetry.isParked && telemetry.transmission === 'manual'
-                        ? telemetry.manualGear
-                        : telemetry.gear}
-                    </span>
+                      <span
+                        className={`font-display text-[5.5px] sm:text-[6.5px] font-black tracking-wider leading-none ${
+                          isGearRedline
+                            ? 'text-red-100'
+                            : isGearShiftAlert
+                              ? 'text-slate-950'
+                              : !telemetry.engineRunning && !telemetry.isParked
+                                ? 'text-red-300'
+                                : 'text-slate-400'
+                        }`}
+                      >
+                        {!telemetry.engineRunning && !telemetry.isParked
+                          ? 'MATI'
+                          : isGearRedline
+                            ? 'RED'
+                            : isGearShiftAlert
+                              ? 'SHIFT'
+                              : 'GEAR'}
+                      </span>
+                      <span className="font-display text-[11px] sm:text-sm font-black leading-none tracking-tight">
+                        {!telemetry.engineRunning && !telemetry.isParked && telemetry.transmission === 'manual'
+                          ? telemetry.manualGear
+                          : telemetry.gear}
+                      </span>
+                    </div>
                   </div>
-                </div>
 
-                {/* RPM Tachometer Strip + Exact RPM Readout */}
-                <div className="mt-0.5 sm:mt-1 flex items-center justify-end gap-1">
-                  <span
-                    className={`font-mono-tabular text-[8px] sm:text-[10px] font-bold transition-colors ${
-                      isGearRedline
-                        ? 'text-red-300 drop-shadow-[0_0_6px_rgba(239,68,68,0.8)]'
-                        : isGearShiftAlert
-                          ? 'text-amber-300'
-                          : 'text-slate-300'
-                    }`}
-                  >
-                    {telemetry.rpmActual.toLocaleString()} RPM
-                  </span>
-                  <div className="flex items-center gap-[1.5px] sm:gap-0.5">
-                    {RPM_SEGMENT_INDICES.map((idx) => {
-                      const lit = telemetry.engineRunning && idx < activeSegments;
-                      const isRedline = idx >= rpmSegments - 3;
+                  {/* Compact RPM Tachometer Strip + Exact RPM Readout */}
+                  <div className="mt-0.5 flex items-center justify-end gap-1">
+                    <span
+                      className={`font-mono-tabular text-[7px] sm:text-[9px] font-bold leading-none transition-colors ${
+                        isGearRedline
+                          ? 'text-red-300 drop-shadow-[0_0_6px_rgba(239,68,68,0.8)]'
+                          : isGearShiftAlert
+                            ? 'text-amber-300'
+                            : 'text-slate-300'
+                      }`}
+                    >
+                      {telemetry.rpmActual.toLocaleString()} RPM
+                    </span>
+                    <div className="flex items-center gap-[1px] sm:gap-[1.5px]">
+                      {RPM_SEGMENT_INDICES.map((idx) => {
+                        const lit = telemetry.engineRunning && idx < activeSegments;
+                        const isRedline = idx >= rpmSegments - 3;
+                        return (
+                          <span
+                            key={idx}
+                            className={`h-1 w-[2px] sm:h-1.5 sm:w-1 rounded-[1px] transition-shadow ${
+                              lit
+                                ? isRedline
+                                  ? 'bg-red-500 shadow-[0_0_5px_rgba(239,68,68,0.9)]'
+                                  : 'bg-amber-400'
+                                : 'bg-slate-800'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {!telemetry.engineRunning && (
+                    <div className="mt-[1px] font-display text-[7px] sm:text-[9px] font-black leading-tight tracking-wide text-red-300">
+                      ENJIN MATI · KUNCI (E)
+                    </div>
+                  )}
+                  {telemetry.gearGrindActive && (
+                    <div className="mt-[1px] font-display text-[7px] sm:text-[9px] font-black leading-tight tracking-wide text-red-300">
+                      GEAR GRIND! TEKAN KLAC
+                    </div>
+                  )}
+                  {!telemetry.gearGrindActive && isGearShiftAlert && (
+                    <div
+                      className={`mt-[1px] font-display text-[7px] sm:text-[9px] font-black leading-tight tracking-wider ${
+                        isGearRedline
+                          ? 'text-red-300 drop-shadow-[0_0_6px_rgba(239,68,68,0.95)] animate-pulse'
+                          : 'text-amber-300 drop-shadow-[0_0_5px_rgba(245,158,11,0.75)]'
+                      }`}
+                    >
+                      {isGearRedline ? 'REDLINE! TUKAR GEAR' : 'HAMPIR REDLINE'}
+                    </div>
+                  )}
+                  {telemetry.transmission === 'manual' && telemetry.engineRunning && telemetry.lowRpmWarning && (
+                    <div className="mt-[1px] font-display text-[7px] sm:text-[9px] font-black leading-tight tracking-wide text-amber-300 animate-pulse">
+                      RPM RENDAH · NAIKKAN KLAC!
+                    </div>
+                  )}
+
+                  {(() => {
+                    const hudGasPct = Math.round(
+                      Math.min(1, Math.max(gasSliderLevel, telemetry.throttlePressure)) * 100,
+                    );
+                    const hudClutchPct = Math.round(
+                      Math.min(1, Math.max(clutchSliderLevel, telemetry.clutchPressure)) * 100,
+                    );
+                    return (
+                      <div className="mt-0.5 flex items-center justify-end gap-1.5 border-t border-white/10 pt-[2px]">
+                        {telemetry.transmission === 'manual' && telemetry.hasClutch && (
+                          <div className="flex items-center gap-0.5">
+                            <span className="font-display text-[6.5px] sm:text-[8px] font-bold tracking-wider text-cyan-300/90">
+                              KLC {hudClutchPct}%
+                            </span>
+                            <div className="h-[3px] w-4 sm:h-1 sm:w-6 overflow-hidden rounded-full bg-slate-800">
+                              <div
+                                style={{ width: `${hudClutchPct}%` }}
+                                className="h-full rounded-full bg-cyan-400 transition-[width] duration-75 ease-out"
+                              />
+                            </div>
+                          </div>
+                        )}
+                        <div className="flex items-center gap-0.5">
+                          <span className="font-display text-[6.5px] sm:text-[8px] font-bold tracking-wider text-emerald-300/90">
+                            GAS {hudGasPct}%
+                          </span>
+                          <div className="h-[3px] w-4 sm:h-1 sm:w-6 overflow-hidden rounded-full bg-slate-800">
+                            <div
+                              style={{ width: `${hudGasPct}%` }}
+                              className="h-full rounded-full bg-emerald-400 transition-[width] duration-75 ease-out"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Compact Forza Component Health & Fuel Telemetry Strip */}
+                  <div className="mt-[2px] grid grid-cols-3 gap-x-1 sm:gap-x-1.5 gap-y-0 border-t border-white/10 pt-[2px] text-left font-mono-tabular text-[6.5px] sm:text-[8px] leading-tight">
+                    {[
+                      { label: 'ENJ', val: telemetry.engineHealth },
+                      { label: 'GBX', val: telemetry.gearboxHealth },
+                      ...(telemetry.transmission === 'manual'
+                        ? [{ label: 'KLC', val: telemetry.clutchHealth }]
+                        : []),
+                      { label: 'TYR', val: telemetry.tyreHealth },
+                      {
+                        label: telemetry.brakeTemp > 0.7 ? 'BRK!' : 'BRK',
+                        val: telemetry.brakeHealth,
+                        hot: telemetry.brakeTemp > 0.7,
+                      },
+                      { label: 'MIN', val: telemetry.fuelLevel, fuel: true },
+                    ].map((item) => {
+                      const color =
+                        item.val <= 25 || item.hot
+                          ? 'text-red-400'
+                          : item.val <= 55
+                            ? 'text-amber-300'
+                            : item.fuel
+                              ? 'text-sky-300'
+                              : 'text-emerald-300';
                       return (
-                        <span
-                          key={idx}
-                          className={`h-1 sm:h-1.5 w-[2.5px] sm:w-1.5 rounded-[1px] transition-shadow ${
-                            lit
-                              ? isRedline
-                                ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.9)]'
-                                : 'bg-amber-400'
-                              : 'bg-slate-800'
-                          }`}
-                        />
+                        <div key={item.label} className="flex items-center justify-between gap-0.5">
+                          <span className="text-slate-400 font-semibold">{item.label}</span>
+                          <span className={`font-bold ${color}`}>{item.val}%</span>
+                        </div>
                       );
                     })}
                   </div>
                 </div>
-
-                {!telemetry.engineRunning && (
-                  <div className="mt-0.5 font-display text-[8px] sm:text-[10px] font-black tracking-wide text-red-300">
-                    ENJIN MATI · KUNCI (E)
-                  </div>
-                )}
-                {telemetry.gearGrindActive && (
-                  <div className="mt-0.5 font-display text-[8px] sm:text-[10px] font-black tracking-wide text-red-300">
-                    GEAR GRIND! TEKAN KLAC
-                  </div>
-                )}
-                {!telemetry.gearGrindActive && isGearShiftAlert && (
-                  <div
-                    className={`mt-0.5 font-display text-[8px] sm:text-[10px] font-black tracking-wider ${
-                      isGearRedline
-                        ? 'text-red-300 drop-shadow-[0_0_8px_rgba(239,68,68,0.95)] animate-pulse'
-                        : 'text-amber-300 drop-shadow-[0_0_6px_rgba(245,158,11,0.75)]'
-                    }`}
-                  >
-                    {isGearRedline ? 'REDLINE! TUKAR GEAR' : 'HAMPIR REDLINE'}
-                  </div>
-                )}
-                {telemetry.transmission === 'manual' && telemetry.engineRunning && telemetry.lowRpmWarning && (
-                  <div className="mt-0.5 font-display text-[8px] sm:text-[10px] font-black tracking-wide text-amber-300 animate-pulse">
-                    RPM RENDAH · NAIKKAN KLAC!
-                  </div>
-                )}
-
-                {(() => {
-                  const hudGasPct = Math.round(
-                    Math.min(1, Math.max(gasSliderLevel, telemetry.throttlePressure)) * 100,
-                  );
-                  const hudClutchPct = Math.round(
-                    Math.min(1, Math.max(clutchSliderLevel, telemetry.clutchPressure)) * 100,
-                  );
-                  return (
-                    <div className="mt-0.5 flex items-center justify-end gap-1.5 border-t border-white/10 pt-0.5">
-                      {telemetry.transmission === 'manual' && telemetry.hasClutch && (
-                        <div className="flex items-center gap-1">
-                          <span className="font-display text-[7px] sm:text-[8px] font-bold tracking-wider text-cyan-300/90">
-                            KLC {hudClutchPct}%
-                          </span>
-                          <div className="h-1 w-5 sm:h-1.5 sm:w-7 overflow-hidden rounded-full bg-slate-800">
-                            <div
-                              style={{ width: `${hudClutchPct}%` }}
-                              className="h-full rounded-full bg-cyan-400 transition-[width] duration-75 ease-out"
-                            />
-                          </div>
-                        </div>
-                      )}
-                      <div className="flex items-center gap-1">
-                        <span className="font-display text-[7px] sm:text-[8px] font-bold tracking-wider text-emerald-300/90">
-                          GAS {hudGasPct}%
-                        </span>
-                        <div className="h-1 w-5 sm:h-1.5 sm:w-8 overflow-hidden rounded-full bg-slate-800">
-                          <div
-                            style={{ width: `${hudGasPct}%` }}
-                            className="h-full rounded-full bg-emerald-400 transition-[width] duration-75 ease-out"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Forza Component Health & Fuel Telemetry Strip */}
-                <div className="mt-0.5 grid grid-cols-3 gap-x-1.5 sm:gap-x-2 gap-y-0 border-t border-white/10 pt-0.5 text-left font-mono-tabular text-[7px] sm:text-[9px]">
-                  {[
-                    { label: 'ENJ', val: telemetry.engineHealth },
-                    { label: 'GBX', val: telemetry.gearboxHealth },
-                    ...(telemetry.transmission === 'manual'
-                      ? [{ label: 'KLC', val: telemetry.clutchHealth }]
-                      : []),
-                    { label: 'TYR', val: telemetry.tyreHealth },
-                    {
-                      label: telemetry.brakeTemp > 0.7 ? 'BRK!' : 'BRK',
-                      val: telemetry.brakeHealth,
-                      hot: telemetry.brakeTemp > 0.7,
-                    },
-                    { label: 'MIN', val: telemetry.fuelLevel, fuel: true },
-                  ].map((item) => {
-                    const color =
-                      item.val <= 25 || item.hot
-                        ? 'text-red-400'
-                        : item.val <= 55
-                          ? 'text-amber-300'
-                          : item.fuel
-                            ? 'text-sky-300'
-                            : 'text-emerald-300';
-                    return (
-                      <div key={item.label} className="flex items-center justify-between gap-0.5 sm:gap-1">
-                        <span className="text-slate-400 font-semibold">{item.label}</span>
-                        <span className={`font-bold ${color}`}>{item.val}%</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-end gap-1">
                 {telemetry.canRepair && (
                   <button
                     type="button"
                     onClick={onRepairAndRefuel}
-                    className={`flex items-center gap-0.5 sm:gap-1 rounded-md sm:rounded-lg border px-1.5 py-0.5 sm:px-2 sm:py-1 text-[9px] sm:text-[11px] font-bold cursor-pointer ${
+                    className={`flex items-center gap-0.5 sm:gap-1 rounded-md sm:rounded-lg border px-1.5 py-[2px] sm:px-2 sm:py-0.5 text-[8px] sm:text-[10px] font-bold cursor-pointer ${
                       telemetry.isBrokenDown
                         ? 'border-emerald-300 bg-emerald-400 text-slate-950 animate-pulse'
                         : 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
                     }`}
                     title="Baiki semua komponen & isi penuh tangki minyak (F)"
                   >
-                    <Wrench className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5" />
+                    <Wrench className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
                     <span>Baiki</span>
                   </button>
                 )}
@@ -2626,19 +2684,19 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                   <button
                     type="button"
                     onClick={onToggleParkBrake}
-                    className={`flex items-center gap-0.5 sm:gap-1 rounded-md sm:rounded-lg border px-1.5 py-0.5 sm:px-2 sm:py-1 text-[9px] sm:text-[11px] font-semibold cursor-pointer ${
+                    className={`flex items-center gap-0.5 sm:gap-1 rounded-md sm:rounded-lg border px-1.5 py-[2px] sm:px-2 sm:py-0.5 text-[8px] sm:text-[10px] font-semibold cursor-pointer ${
                       telemetry.isParked
                         ? 'border-amber-400/70 bg-amber-500/25 text-amber-200'
                         : 'border-white/15 bg-[#0a0d14]/90 text-slate-300 hover:bg-slate-800'
                     }`}
                   >
-                    <ParkingSquare className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5 text-amber-400" />
+                    <ParkingSquare className="h-2.5 w-2.5 sm:h-3 sm:w-3 text-amber-400" />
                     <span>Park</span>
                   </button>
                 )}
               </div>
               {canShowParkButton && telemetry.isParked && (
-                <div className="hidden sm:block rounded-lg border border-amber-400/40 bg-[#0a0d14]/90 px-2.5 py-1 text-[10px] font-medium text-amber-200">
+                <div className="hidden sm:block rounded-lg border border-amber-400/40 bg-[#0a0d14]/90 px-2 py-0.5 text-[9px] font-medium text-amber-200">
                   Seret skrin gerak kamera · Tatal/Cubit untuk zum
                 </div>
               )}
@@ -4724,7 +4782,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       steerSensitivityRight: 1.0,
                       clutchSensitivity: 1.0,
                       clutchShape: 'slider',
-                      clutchMode: 'sticky',
+                      clutchMode: 'spring',
                       graphicsQuality: 'medium',
                       autoGraphics: true,
                       fpsLimit: 120,
@@ -4897,8 +4955,8 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                           <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-0.5">
                             {(
                               [
-                                { id: 'sticky', label: 'Hold (Kekal)' },
                                 { id: 'spring', label: 'Auto Turun' },
+                                { id: 'sticky', label: 'Hold (Kekal)' },
                               ] as Array<{ id: ClutchMode; label: string }>
                             ).map((mode) => (
                               <button
