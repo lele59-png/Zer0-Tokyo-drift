@@ -459,26 +459,91 @@ const GameHudComponent: React.FC<GameHudProps> = ({
     if (isPortrait && viewport.w < 600) {
       const isLeftHanded = touchLayout.steering.x > 50;
       const portraitGear = isPresetGearDefault
-        ? { x: isLeftHanded ? 88 : 12, y: 42, scale: touchLayout.gear.scale }
+        ? {
+            x: isLeftHanded ? 88 : 12,
+            y: 42,
+            scale: touchLayout.gear.scale,
+            opacity: touchLayout.gear.opacity,
+          }
         : touchLayout.gear;
       if (isLeftHanded) {
         return {
-          steering: { x: 80, y: 78, scale: touchLayout.steering.scale },
-          clutch: { x: 42, y: 60, scale: touchLayout.clutch.scale },
-          brake: { x: 40, y: 82, scale: touchLayout.brake.scale },
-          throttle: { x: 15, y: 77, scale: touchLayout.throttle.scale },
-          handbrake: { x: 16, y: 56, scale: touchLayout.handbrake.scale },
-          ignition: { x: 26, y: 39, scale: touchLayout.ignition.scale },
+          steering: {
+            x: 80,
+            y: 78,
+            scale: touchLayout.steering.scale,
+            opacity: touchLayout.steering.opacity,
+          },
+          clutch: {
+            x: 42,
+            y: 60,
+            scale: touchLayout.clutch.scale,
+            opacity: touchLayout.clutch.opacity,
+          },
+          brake: {
+            x: 40,
+            y: 82,
+            scale: touchLayout.brake.scale,
+            opacity: touchLayout.brake.opacity,
+          },
+          throttle: {
+            x: 15,
+            y: 77,
+            scale: touchLayout.throttle.scale,
+            opacity: touchLayout.throttle.opacity,
+          },
+          handbrake: {
+            x: 16,
+            y: 56,
+            scale: touchLayout.handbrake.scale,
+            opacity: touchLayout.handbrake.opacity,
+          },
+          ignition: {
+            x: 26,
+            y: 39,
+            scale: touchLayout.ignition.scale,
+            opacity: touchLayout.ignition.opacity,
+          },
           gear: portraitGear,
         };
       }
       return {
-        steering: { x: 20, y: 78, scale: touchLayout.steering.scale },
-        clutch: { x: 58, y: 60, scale: touchLayout.clutch.scale },
-        brake: { x: 60, y: 82, scale: touchLayout.brake.scale },
-        throttle: { x: 85, y: 77, scale: touchLayout.throttle.scale },
-        handbrake: { x: 84, y: 56, scale: touchLayout.handbrake.scale },
-        ignition: { x: 74, y: 39, scale: touchLayout.ignition.scale },
+        steering: {
+          x: 20,
+          y: 78,
+          scale: touchLayout.steering.scale,
+          opacity: touchLayout.steering.opacity,
+        },
+        clutch: {
+          x: 58,
+          y: 60,
+          scale: touchLayout.clutch.scale,
+          opacity: touchLayout.clutch.opacity,
+        },
+        brake: {
+          x: 60,
+          y: 82,
+          scale: touchLayout.brake.scale,
+          opacity: touchLayout.brake.opacity,
+        },
+        throttle: {
+          x: 85,
+          y: 77,
+          scale: touchLayout.throttle.scale,
+          opacity: touchLayout.throttle.opacity,
+        },
+        handbrake: {
+          x: 84,
+          y: 56,
+          scale: touchLayout.handbrake.scale,
+          opacity: touchLayout.handbrake.opacity,
+        },
+        ignition: {
+          x: 74,
+          y: 39,
+          scale: touchLayout.ignition.scale,
+          opacity: touchLayout.ignition.opacity,
+        },
         gear: portraitGear,
       };
     }
@@ -496,7 +561,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
   }, [isPortrait, isShortLandscape, touchLayout, viewport.w]);
 
   const getClampedTouchStyle = (
-    pos: { x: number; y: number; scale: number },
+    pos: { x: number; y: number; scale: number; opacity?: number },
     baseHalfW: number,
     baseHalfTop: number,
     baseHalfBottom: number,
@@ -505,10 +570,12 @@ const GameHudComponent: React.FC<GameHudProps> = ({
     const padX = Math.max(24, Math.round(baseHalfW * finalScale));
     const padTop = Math.max(28, Math.round(baseHalfTop * finalScale));
     const padBottom = Math.max(24, Math.round(baseHalfBottom * finalScale));
+    const clampedOpacity = Math.min(1, Math.max(0.15, pos.opacity ?? 1));
     return {
       left: `clamp(calc(var(--safe-left) + ${padX}px), ${pos.x}%, calc(100% - var(--safe-right) - ${padX}px))`,
       top: `clamp(calc(var(--safe-top) + ${padTop}px), ${pos.y}%, calc(100% - var(--safe-bottom) - ${padBottom}px))`,
       transform: `translate(-50%, -50%) scale(${finalScale})`,
+      opacity: clampedOpacity,
     };
   };
 
@@ -1060,12 +1127,54 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       },
                     });
                   }}
-                  className="h-1.5 w-24 cursor-pointer accent-amber-400"
+                  className="h-1.5 w-20 cursor-pointer accent-amber-400"
                 />
                 <span className="font-mono-tabular w-10 text-right text-slate-100">
                   {touchLayout[selectedEditButton].scale.toFixed(2)}x
                 </span>
               </label>
+
+              <div className="flex items-center gap-1.5 text-slate-300">
+                <label className="flex items-center gap-1.5">
+                  <span>Tembus</span>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1}
+                    step={0.05}
+                    value={touchLayout[selectedEditButton].opacity ?? 1}
+                    onChange={(e) => {
+                      const nextOpacity = parseFloat(e.target.value);
+                      onUpdateTouchLayout({
+                        ...touchLayout,
+                        [selectedEditButton]: {
+                          ...touchLayout[selectedEditButton],
+                          opacity: nextOpacity,
+                        },
+                      });
+                    }}
+                    className="h-1.5 w-20 cursor-pointer accent-cyan-400"
+                  />
+                  <span className="font-mono-tabular w-9 text-right text-cyan-200">
+                    {Math.round((touchLayout[selectedEditButton].opacity ?? 1) * 100)}%
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  title="Guna tahap tembus pandang ini pada semua tombol"
+                  onClick={() => {
+                    const targetOpacity = touchLayout[selectedEditButton].opacity ?? 1;
+                    const updated = { ...touchLayout };
+                    (Object.keys(updated) as TouchButtonId[]).forEach((key) => {
+                      updated[key] = { ...updated[key], opacity: targetOpacity };
+                    });
+                    onUpdateTouchLayout(updated);
+                  }}
+                  className="rounded-md border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                >
+                  Semua
+                </button>
+              </div>
 
               {selectedEditButton === 'clutch' && (
                 <div className="flex items-center gap-1 rounded-lg border border-cyan-400/35 bg-slate-900 p-0.5">
@@ -4806,6 +4915,33 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                           <BookOpen className="h-3.5 w-3.5 text-cyan-300" />
                           <span>Panduan Klac</span>
                         </button>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-slate-900/70 px-2.5 py-1.5">
+                        <span className="text-[11px] font-medium text-slate-300">
+                          Tembus Pandang Semua Tombol
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={0.15}
+                            max={1}
+                            step={0.05}
+                            value={touchLayout.steering.opacity ?? 1}
+                            onChange={(e) => {
+                              const nextOpacity = parseFloat(e.target.value);
+                              const updated = { ...touchLayout };
+                              (Object.keys(updated) as TouchButtonId[]).forEach((key) => {
+                                updated[key] = { ...updated[key], opacity: nextOpacity };
+                              });
+                              onUpdateTouchLayout(updated);
+                            }}
+                            className="h-1.5 w-24 cursor-pointer accent-cyan-400"
+                          />
+                          <span className="font-mono-tabular w-9 text-right text-[11px] font-bold text-cyan-200">
+                            {Math.round((touchLayout.steering.opacity ?? 1) * 100)}%
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>

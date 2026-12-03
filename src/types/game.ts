@@ -1316,40 +1316,41 @@ export interface HudTelemetry {
 export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle' | 'ignition' | 'gear';
 
 export interface TouchButtonPosition {
-  x: number;     // percentage of viewport width (5..95)
-  y: number;     // percentage of viewport height (15..94)
-  scale: number; // 0.75..1.75
+  x: number;        // percentage of viewport width (5..95)
+  y: number;        // percentage of viewport height (15..94)
+  scale: number;    // 0.75..1.75
+  opacity?: number; // 0.15..1.0 (button transparency)
 }
 
 export type TouchLayoutMap = Record<TouchButtonId, TouchButtonPosition>;
 
 export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded', TouchLayoutMap> = {
   classic: {
-    steering: { x: 15, y: 69, scale: 1.08 },
-    clutch: { x: 64, y: 48, scale: 0.96 },
-    handbrake: { x: 64, y: 76, scale: 0.96 },
-    brake: { x: 77, y: 74, scale: 1.0 },
-    throttle: { x: 90, y: 70, scale: 1.08 },
-    ignition: { x: 50, y: 26, scale: 1.0 },
-    gear: { x: 46, y: 62, scale: 0.95 },
+    steering: { x: 15, y: 69, scale: 1.08, opacity: 1 },
+    clutch: { x: 64, y: 48, scale: 0.96, opacity: 1 },
+    handbrake: { x: 64, y: 76, scale: 0.96, opacity: 1 },
+    brake: { x: 77, y: 74, scale: 1.0, opacity: 1 },
+    throttle: { x: 90, y: 70, scale: 1.08, opacity: 1 },
+    ignition: { x: 50, y: 26, scale: 1.0, opacity: 1 },
+    gear: { x: 46, y: 62, scale: 0.95, opacity: 1 },
   },
   ergonomic: {
-    steering: { x: 16, y: 67, scale: 1.15 },
-    clutch: { x: 78, y: 46, scale: 0.96 },
-    handbrake: { x: 66, y: 66, scale: 0.96 },
-    brake: { x: 78, y: 76, scale: 1.0 },
-    throttle: { x: 91, y: 69, scale: 1.12 },
-    ignition: { x: 64, y: 38, scale: 1.0 },
-    gear: { x: 48, y: 62, scale: 0.95 },
+    steering: { x: 16, y: 67, scale: 1.15, opacity: 1 },
+    clutch: { x: 78, y: 46, scale: 0.96, opacity: 1 },
+    handbrake: { x: 66, y: 66, scale: 0.96, opacity: 1 },
+    brake: { x: 78, y: 76, scale: 1.0, opacity: 1 },
+    throttle: { x: 91, y: 69, scale: 1.12, opacity: 1 },
+    ignition: { x: 64, y: 38, scale: 1.0, opacity: 1 },
+    gear: { x: 48, y: 62, scale: 0.95, opacity: 1 },
   },
   lefthanded: {
-    throttle: { x: 10, y: 70, scale: 1.08 },
-    brake: { x: 23, y: 74, scale: 1.0 },
-    handbrake: { x: 36, y: 76, scale: 0.96 },
-    clutch: { x: 36, y: 48, scale: 0.96 },
-    steering: { x: 85, y: 69, scale: 1.08 },
-    ignition: { x: 50, y: 26, scale: 1.0 },
-    gear: { x: 54, y: 62, scale: 0.95 },
+    throttle: { x: 10, y: 70, scale: 1.08, opacity: 1 },
+    brake: { x: 23, y: 74, scale: 1.0, opacity: 1 },
+    handbrake: { x: 36, y: 76, scale: 0.96, opacity: 1 },
+    clutch: { x: 36, y: 48, scale: 0.96, opacity: 1 },
+    steering: { x: 85, y: 69, scale: 1.08, opacity: 1 },
+    ignition: { x: 50, y: 26, scale: 1.0, opacity: 1 },
+    gear: { x: 54, y: 62, scale: 0.95, opacity: 1 },
   },
 };
 

@@ -301,6 +301,10 @@ function loadSavedTouchLayout(): TouchLayoutMap {
           x: Math.min(95, Math.max(5, item.x)),
           y: Math.min(94, Math.max(15, item.y)),
           scale: Math.min(1.75, Math.max(0.75, item.scale)),
+          opacity:
+            typeof item.opacity === 'number' && !Number.isNaN(item.opacity)
+              ? Math.min(1, Math.max(0.15, item.opacity))
+              : base[key].opacity ?? 1,
         };
       }
     }
