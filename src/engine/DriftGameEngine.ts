@@ -3026,13 +3026,14 @@ export class DriftGameEngine {
         : 0;
 
     const prevLevel = this.clutchLevel;
-    const clutchDampLambda = isKeyClutch
-      ? 10.5 * clutchSens
-      : this.touchInputs.clutchAnalog !== undefined
-        ? requestedClutch <= 0.005
-          ? 38 * Math.max(0.85, clutchSens)
-          : 24 * Math.max(0.85, clutchSens)
-        : 4.5 * clutchSens;
+    const clutchDampLambda =
+      requestedClutch <= 0.005
+        ? 44 * Math.max(0.9, clutchSens)
+        : isKeyClutch
+          ? 12.5 * clutchSens
+          : this.touchInputs.clutchAnalog !== undefined
+            ? 24 * Math.max(0.85, clutchSens)
+            : 12.5 * clutchSens;
 
     this.clutchLevel = THREE.MathUtils.damp(
       this.clutchLevel,
@@ -3040,7 +3041,7 @@ export class DriftGameEngine {
       clutchDampLambda,
       dt,
     );
-    if (requestedClutch <= 0.005 && this.clutchLevel < 0.015) {
+    if (requestedClutch <= 0.005 && this.clutchLevel < 0.03) {
       this.clutchLevel = 0;
     }
 
@@ -6839,6 +6840,7 @@ export class DriftGameEngine {
     this.clutchPressure = 0;
     this.touchInputs = {
       throttle: false,
+      throttleAnalog: undefined,
       brake: false,
       left: false,
       right: false,

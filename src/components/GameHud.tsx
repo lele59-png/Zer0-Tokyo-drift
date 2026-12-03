@@ -643,7 +643,12 @@ const GameHudComponent: React.FC<GameHudProps> = ({
       setActiveBrake(false);
       setActiveDrift(false);
       const shouldResetClutch =
-        editingLayout || isReplay || isPhoto || isTributeCinematic || !activeSpec.hasClutch;
+        editingLayout ||
+        isReplay ||
+        isPhoto ||
+        isTributeCinematic ||
+        !activeSpec.hasClutch ||
+        (!isPlaying && settings.clutchMode === 'spring');
       if (shouldResetClutch) {
         pedalPointerRef.current.clutch = null;
         setActiveClutch(false);
@@ -666,6 +671,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
     isReplay,
     isTributeCinematic,
     onTouchInput,
+    settings.clutchMode,
     showTouchControls,
   ]);
 
@@ -701,6 +707,15 @@ const GameHudComponent: React.FC<GameHudProps> = ({
   }, [telemetry.isParked, activeClutch, clutchSliderLevel, onTouchInput]);
 
   useEffect(() => {
+    const releaseClutchNow = () => {
+      pedalPointerRef.current.clutch = null;
+      if (settings.clutchMode === 'spring') {
+        setActiveClutch(false);
+        setClutchSliderLevel(0);
+        onTouchInput({ clutch: false, clutchAnalog: 0 });
+      }
+    };
+
     const resetActivePedals = () => {
       pedalPointerRef.current = {
         throttle: null,
@@ -725,12 +740,56 @@ const GameHudComponent: React.FC<GameHudProps> = ({
         ...(settings.clutchMode === 'spring' ? { clutch: false, clutchAnalog: 0 } : {}),
       });
     };
+
+    const onWindowPointerEnd = (e: PointerEvent) => {
+      if (pedalPointerRef.current.clutch === e.pointerId) {
+        releaseClutchNow();
+      }
+      if (pedalPointerRef.current.throttle === e.pointerId) {
+        pedalPointerRef.current.throttle = null;
+        setActiveGas(false);
+        setGasSliderLevel(0);
+        onTouchInput({ throttle: false, throttleAnalog: 0 });
+      }
+      if (pedalPointerRef.current.brake === e.pointerId) {
+        pedalPointerRef.current.brake = null;
+        setActiveBrake(false);
+        onTouchInput({ brake: false });
+      }
+      if (pedalPointerRef.current.handbrake === e.pointerId) {
+        pedalPointerRef.current.handbrake = null;
+        setActiveDrift(false);
+        onTouchInput({ handbrake: false });
+      }
+    };
+
+    const onWindowTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        const hadAny =
+          pedalPointerRef.current.clutch !== null ||
+          pedalPointerRef.current.throttle !== null ||
+          pedalPointerRef.current.brake !== null ||
+          pedalPointerRef.current.handbrake !== null;
+        if (hadAny) {
+          resetActivePedals();
+        }
+      }
+    };
+
     const onVisibility = () => {
       if (document.hidden) resetActivePedals();
     };
+    window.addEventListener('pointerup', onWindowPointerEnd, true);
+    window.addEventListener('pointercancel', onWindowPointerEnd, true);
+    window.addEventListener('touchend', onWindowTouchEnd, true);
+    window.addEventListener('touchcancel', onWindowTouchEnd, true);
     window.addEventListener('blur', resetActivePedals);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('pointerup', onWindowPointerEnd, true);
+      window.removeEventListener('pointercancel', onWindowPointerEnd, true);
+      window.removeEventListener('touchend', onWindowTouchEnd, true);
+      window.removeEventListener('touchcancel', onWindowTouchEnd, true);
       window.removeEventListener('blur', resetActivePedals);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -4429,7 +4488,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       steerSensitivityRight: 1.0,
                       clutchSensitivity: 1.0,
                       clutchShape: 'slider',
-                      clutchMode: 'sticky',
+                      clutchMode: 'spring',
                       graphicsQuality: 'medium',
                       fpsLimit: 60,
                       tireSmokeEnabled: true,

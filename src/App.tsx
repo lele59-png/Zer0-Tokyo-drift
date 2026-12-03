@@ -239,7 +239,7 @@ function loadSavedSettings(): GameSettings {
           ? parsed.clutchShape
           : DEFAULT_GAME_SETTINGS.clutchShape,
       clutchMode: (() => {
-        const migratedKey = 'touge_drift_clutch_auto_return_v1';
+        const migratedKey = 'touge_drift_clutch_auto_return_v3';
         let alreadyMigrated = false;
         try {
           alreadyMigrated = localStorage.getItem(migratedKey) === '1';
