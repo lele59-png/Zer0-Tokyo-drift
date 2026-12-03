@@ -352,7 +352,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   steerSensitivityRight: 1.0,
   clutchSensitivity: 1.0,
   clutchShape: 'slider',
-  clutchMode: 'sticky',
+  clutchMode: 'spring',
   graphicsQuality: 'medium',
   fpsLimit: 60,
   tireSmokeEnabled: true,
@@ -1313,7 +1313,7 @@ export interface HudTelemetry {
   canRepair: boolean;
 }
 
-export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle' | 'ignition';
+export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle' | 'ignition' | 'gear';
 
 export interface TouchButtonPosition {
   x: number;     // percentage of viewport width (5..95)
@@ -1331,6 +1331,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
     brake: { x: 77, y: 74, scale: 1.0 },
     throttle: { x: 90, y: 70, scale: 1.08 },
     ignition: { x: 50, y: 26, scale: 1.0 },
+    gear: { x: 46, y: 62, scale: 0.95 },
   },
   ergonomic: {
     steering: { x: 16, y: 67, scale: 1.15 },
@@ -1339,6 +1340,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
     brake: { x: 78, y: 76, scale: 1.0 },
     throttle: { x: 91, y: 69, scale: 1.12 },
     ignition: { x: 64, y: 38, scale: 1.0 },
+    gear: { x: 48, y: 62, scale: 0.95 },
   },
   lefthanded: {
     throttle: { x: 10, y: 70, scale: 1.08 },
@@ -1347,6 +1349,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
     clutch: { x: 36, y: 48, scale: 0.96 },
     steering: { x: 85, y: 69, scale: 1.08 },
     ignition: { x: 50, y: 26, scale: 1.0 },
+    gear: { x: 54, y: 62, scale: 0.95 },
   },
 };
 

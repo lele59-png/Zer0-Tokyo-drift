@@ -238,10 +238,24 @@ function loadSavedSettings(): GameSettings {
         parsed.clutchShape === 'compact'
           ? parsed.clutchShape
           : DEFAULT_GAME_SETTINGS.clutchShape,
-      clutchMode:
-        parsed.clutchMode === 'sticky' || parsed.clutchMode === 'spring'
+      clutchMode: (() => {
+        const migratedKey = 'touge_drift_clutch_auto_return_v1';
+        let alreadyMigrated = false;
+        try {
+          alreadyMigrated = localStorage.getItem(migratedKey) === '1';
+          if (!alreadyMigrated) {
+            localStorage.setItem(migratedKey, '1');
+          }
+        } catch {
+          alreadyMigrated = true;
+        }
+        if (!alreadyMigrated) {
+          return DEFAULT_GAME_SETTINGS.clutchMode;
+        }
+        return parsed.clutchMode === 'sticky' || parsed.clutchMode === 'spring'
           ? parsed.clutchMode
-          : DEFAULT_GAME_SETTINGS.clutchMode,
+          : DEFAULT_GAME_SETTINGS.clutchMode;
+      })(),
       graphicsQuality:
         parsed.graphicsQuality === 'low' ||
         parsed.graphicsQuality === 'medium' ||

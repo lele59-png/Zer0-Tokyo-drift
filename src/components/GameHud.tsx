@@ -244,6 +244,11 @@ const TOUCH_BUTTON_META: Record<
     widthClass: 'h-16 w-24 rounded-xl',
     colorClass: 'border-amber-400/65 bg-[#1b1407]/92 text-amber-200',
   },
+  gear: {
+    label: 'Gear Vertikal',
+    widthClass: 'h-56 w-12 rounded-xl',
+    colorClass: 'border-cyan-400/55 bg-[#080d18]/92 text-cyan-200',
+  },
 };
 
 function formatLapTime(seconds: number): string {
@@ -441,8 +446,14 @@ const GameHudComponent: React.FC<GameHudProps> = ({
             : 1;
 
   const effectiveTouchLayout = useMemo<TouchLayoutMap>(() => {
+    const isPresetGearDefault =
+      (touchLayout.gear.x === 46 || touchLayout.gear.x === 48 || touchLayout.gear.x === 54) &&
+      touchLayout.gear.y === 62;
     if (isPortrait && viewport.w < 600) {
       const isLeftHanded = touchLayout.steering.x > 50;
+      const portraitGear = isPresetGearDefault
+        ? { x: isLeftHanded ? 88 : 12, y: 42, scale: touchLayout.gear.scale }
+        : touchLayout.gear;
       if (isLeftHanded) {
         return {
           steering: { x: 80, y: 78, scale: touchLayout.steering.scale },
@@ -451,6 +462,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
           throttle: { x: 15, y: 77, scale: touchLayout.throttle.scale },
           handbrake: { x: 16, y: 56, scale: touchLayout.handbrake.scale },
           ignition: { x: 26, y: 39, scale: touchLayout.ignition.scale },
+          gear: portraitGear,
         };
       }
       return {
@@ -460,6 +472,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
         throttle: { x: 85, y: 77, scale: touchLayout.throttle.scale },
         handbrake: { x: 84, y: 56, scale: touchLayout.handbrake.scale },
         ignition: { x: 74, y: 39, scale: touchLayout.ignition.scale },
+        gear: portraitGear,
       };
     }
 
@@ -646,6 +659,19 @@ const GameHudComponent: React.FC<GameHudProps> = ({
     onTouchInput,
     showTouchControls,
   ]);
+
+  useEffect(() => {
+    if (
+      isPlaying &&
+      settings.clutchMode === 'spring' &&
+      pedalPointerRef.current.clutch === null &&
+      clutchSliderLevel > 0
+    ) {
+      setActiveClutch(false);
+      setClutchSliderLevel(0);
+      onTouchInput({ clutch: false, clutchAnalog: 0 });
+    }
+  }, [isPlaying, settings.clutchMode, clutchSliderLevel, onTouchInput]);
 
   useEffect(() => {
     if (!activeSpec.hasClutch && (activeClutch || clutchSliderLevel > 0)) {
@@ -976,7 +1002,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          {/* Draggable Touch Controls (Stereng, Klac [Manual], Gas, Brek, Handbrake & Kunci) */}
+          {/* Draggable Touch Controls (Stereng, Klac [Manual], Gas, Brek, Handbrake, Kunci & Gear Vertikal) */}
           {(Object.keys(TOUCH_BUTTON_META) as TouchButtonId[])
             .filter((btnId) => btnId !== 'clutch' || activeSpec.hasClutch)
             .map((btnId) => {
@@ -990,7 +1016,11 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                   : settings.clutchShape === 'compact'
                     ? 'h-22 w-14 rounded-xl'
                     : 'h-28 w-16 rounded-xl'
-                : meta.widthClass;
+                : btnId === 'gear'
+                  ? activeSpec.transmission === 'manual'
+                    ? 'w-12 py-1.5 px-1 rounded-xl flex-col gap-0.5'
+                    : 'w-12 py-1.5 px-1 rounded-xl flex-col gap-1'
+                  : meta.widthClass;
             return (
               <div
                 key={btnId}
@@ -1002,9 +1032,9 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                 onPointerCancel={(e) => handleEditPointerUp(btnId, e)}
                 style={getClampedTouchStyle(
                   pos,
-                  btnId === 'steering' ? 60 : btnId === 'clutch' ? 42 : btnId === 'ignition' ? 54 : 38,
-                  btnId === 'steering' ? 62 : btnId === 'clutch' ? 58 : 48,
-                  btnId === 'steering' ? 60 : btnId === 'clutch' ? 58 : 44,
+                  btnId === 'steering' ? 60 : btnId === 'clutch' ? 42 : btnId === 'ignition' ? 54 : btnId === 'gear' ? 28 : 38,
+                  btnId === 'steering' ? 62 : btnId === 'clutch' ? 58 : btnId === 'gear' ? (activeSpec.transmission === 'manual' ? 124 : 78) : 48,
+                  btnId === 'steering' ? 60 : btnId === 'clutch' ? 58 : btnId === 'gear' ? (activeSpec.transmission === 'manual' ? 124 : 78) : 44,
                 )}
                 className={`pointer-events-auto fixed touch-none flex items-center justify-center font-display text-xs font-bold cursor-grab active:cursor-grabbing ${
                   btnId === 'steering'
@@ -1021,6 +1051,21 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                     disabled
                     onSteerChange={() => {}}
                   />
+                ) : btnId === 'gear' ? (
+                  <>
+                    <span className="text-[9px] text-amber-300">GEAR</span>
+                    {(activeSpec.transmission === 'manual'
+                      ? ['6', '5', '4', '3', '2', '1', 'N', 'R']
+                      : ['P', 'R', 'N', 'D']
+                    ).map((g) => (
+                      <span
+                        key={g}
+                        className="flex h-5 w-8 items-center justify-center rounded bg-slate-900/90 text-[10px] font-black text-slate-200"
+                      >
+                        {g}
+                      </span>
+                    ))}
+                  </>
                 ) : (
                   meta.label
                 )}
@@ -3534,48 +3579,103 @@ const GameHudComponent: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Forza-Style Transmission Selector Pod (Manual: R/N/1-6 vs Automatic: P/R/N/D) */}
+      {/* Draggable Vertical Transmission Selector Pod (Manual: 6..1/N/R vs Automatic: P/R/N/D) */}
       {isPlaying &&
         !editingLayout &&
         !isReplay &&
         !isPhoto &&
         !isTributeCinematic && (
-          <div className="pointer-events-none fixed inset-x-0 bottom-14 sm:bottom-16 z-20 flex justify-center px-2">
+          <div
+            style={getClampedTouchStyle(
+              effectiveTouchLayout.gear,
+              32,
+              activeSpec.transmission === 'manual' ? 138 : 82,
+              activeSpec.transmission === 'manual' ? 138 : 82,
+            )}
+            className={`pointer-events-auto fixed z-20 flex flex-col items-center gap-0.5 rounded-xl border-2 bg-[#080d18]/94 px-1.5 py-1.5 shadow-2xl ${
+              telemetry.gearGrindActive
+                ? 'border-red-500 ring-2 ring-red-400/70'
+                : activeSpec.transmission === 'manual'
+                  ? 'border-cyan-400/45'
+                  : 'border-amber-400/45'
+            }`}
+          >
+            {/* Direct Drag Handle so Vertical Gear Pod can be moved anywhere on screen */}
             <div
-              style={{ transform: `scale(${Math.min(1, compactTouchScale + 0.08)})` }}
-              className={`pointer-events-auto flex items-center gap-1 rounded-xl border-2 bg-[#080d18]/94 px-2 py-1.5 shadow-2xl ${
-                telemetry.gearGrindActive
-                  ? 'border-red-500 ring-2 ring-red-400/70'
-                  : activeSpec.transmission === 'manual'
-                    ? 'border-cyan-400/45'
-                    : 'border-amber-400/45'
-              }`}
+              role="button"
+              tabIndex={0}
+              aria-label="Seret untuk alih kedudukan Gear"
+              title="Seret untuk pindah kedudukan Gear"
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => handleEditPointerDown('gear', e)}
+              onPointerMove={(e) => handleEditPointerMove('gear', e)}
+              onPointerUp={(e) => handleEditPointerUp('gear', e)}
+              onPointerCancel={(e) => handleEditPointerUp('gear', e)}
+              className="touch-none flex w-full items-center justify-center gap-1 rounded-md border border-white/15 bg-slate-900/95 px-1.5 py-0.5 text-[9px] font-display font-bold text-cyan-300 cursor-grab active:cursor-grabbing hover:bg-slate-800"
             >
-              {activeSpec.transmission === 'manual' ? (
+              <Move className="h-2.5 w-2.5 shrink-0" />
+              <span>GEAR</span>
+            </div>
+
+            {activeSpec.transmission === 'manual' ? (() => {
+              const clutchHeldForShift =
+                telemetry.clutchPressure >= 0.35 ||
+                clutchSliderLevel >= 0.35 ||
+                telemetry.clutchPressed;
+              return (
                 <>
+                  <span
+                    className={`w-full rounded px-1 py-0.5 text-center font-display text-[8px] font-black tracking-wide ${
+                      clutchHeldForShift
+                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
+                        : 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/35'
+                    }`}
+                  >
+                    {clutchHeldForShift ? 'KLAC ✓' : 'BEBAS'}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => onShiftManualStep(-1)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-xs font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
-                    title="Turun Gear (X / [)"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onShiftManualStep(1);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onShiftManualStep(1);
+                      }
+                    }}
+                    className="flex h-5 w-9 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-[10px] font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
+                    title="Naik Gear (Z / ])"
                   >
-                    ▼
+                    ▲
                   </button>
-                  {(['R', 'N', '1', '2', '3', '4', '5', '6'] as ManualGear[]).map((g) => {
+                  {(['6', '5', '4', '3', '2', '1', 'N', 'R'] as ManualGear[]).map((g) => {
                     const active = telemetry.manualGear === g;
                     return (
                       <button
                         key={g}
                         type="button"
-                        onClick={() => onShiftManualGear(g)}
-                        className={`flex h-7 min-w-7 px-1.5 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onShiftManualGear(g);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onShiftManualGear(g);
+                          }
+                        }}
+                        className={`flex h-5.5 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
                           active
                             ? g === 'R'
                               ? 'bg-red-500 text-white'
                               : g === 'N'
                                 ? 'bg-sky-400 text-slate-950'
                                 : 'bg-amber-400 text-slate-950'
-                            : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+                            : 'bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-white'
                         }`}
                       >
                         {g}
@@ -3584,49 +3684,59 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                   })}
                   <button
                     type="button"
-                    onClick={() => onShiftManualStep(1)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-xs font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
-                    title="Naik Gear (Z / ])"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onShiftManualStep(-1);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onShiftManualStep(-1);
+                      }
+                    }}
+                    className="flex h-5 w-9 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-[10px] font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
+                    title="Turun Gear (X / [)"
                   >
-                    ▲
+                    ▼
                   </button>
                 </>
-              ) : (
-                <>
-                  <span className="px-1.5 font-display text-[10px] font-black text-amber-300">
-                    AUTO
+              );
+            })() : (
+              <>
+                <span className="py-0.5 font-display text-[9px] font-black text-amber-300">
+                  AUTO
+                </span>
+                {(['P', 'R', 'N', 'D'] as AutoGearMode[]).map((m) => {
+                  const active = telemetry.autoMode === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => onSetAutoMode(m)}
+                      className={`flex h-7 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
+                        active
+                          ? m === 'R'
+                            ? 'bg-red-500 text-white'
+                            : m === 'P'
+                              ? 'bg-amber-500 text-slate-950'
+                              : m === 'N'
+                                ? 'bg-sky-400 text-slate-950'
+                                : 'bg-emerald-400 text-slate-950'
+                          : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  );
+                })}
+                {telemetry.autoMode === 'D' && (
+                  <span className="mt-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-emerald-300">
+                    G{telemetry.effectiveGearNum}
                   </span>
-                  {(['P', 'R', 'N', 'D'] as AutoGearMode[]).map((m) => {
-                    const active = telemetry.autoMode === m;
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => onSetAutoMode(m)}
-                        className={`flex h-7 min-w-8 px-2 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
-                          active
-                            ? m === 'R'
-                              ? 'bg-red-500 text-white'
-                              : m === 'P'
-                                ? 'bg-amber-500 text-slate-950'
-                                : m === 'N'
-                                  ? 'bg-sky-400 text-slate-950'
-                                  : 'bg-emerald-400 text-slate-950'
-                            : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    );
-                  })}
-                  {telemetry.autoMode === 'D' && (
-                    <span className="ml-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-emerald-300">
-                      G{telemetry.effectiveGearNum}
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
+                )}
+              </>
+            )}
           </div>
         )}
 
@@ -4399,8 +4509,8 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                           <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-900 p-0.5">
                             {(
                               [
+                                { id: 'spring', label: 'Auto Turun' },
                                 { id: 'sticky', label: 'Kekal' },
-                                { id: 'spring', label: 'Pegas' },
                               ] as Array<{ id: ClutchMode; label: string }>
                             ).map((mode) => (
                               <button
