@@ -395,6 +395,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
   const [tributeFinaleDismissed, setTributeFinaleDismissed] = useState(false);
   const [selectedEditButton, setSelectedEditButton] = useState<TouchButtonId>('steering');
   const [activeGas, setActiveGas] = useState(false);
+  const [gasSliderLevel, setGasSliderLevel] = useState(0);
   const [activeBrake, setActiveBrake] = useState(false);
   const [activeDrift, setActiveDrift] = useState(false);
   const [activeClutch, setActiveClutch] = useState(false);
@@ -548,6 +549,12 @@ const GameHudComponent: React.FC<GameHudProps> = ({
   const isPhoto = telemetry.photo.active;
   const isTributeCinematic =
     gameMode === 'tribute' && telemetry.tribute.phase === 'cinematic';
+  const isGearActiveForGlow =
+    (isReplay || (telemetry.engineRunning && !telemetry.isParked)) &&
+    telemetry.gear !== 'P' &&
+    telemetry.gear !== 'OFF';
+  const isGearShiftAlert = isGearActiveForGlow && telemetry.rpmRatio >= 0.8;
+  const isGearRedline = isGearActiveForGlow && telemetry.rpmRatio >= 0.91;
   const canShowParkButton = telemetry.speedKmh <= 6 || telemetry.isParked;
   const totalAlbumCount = photoAlbum.length + replayAlbum.length;
 
@@ -632,6 +639,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
         handbrake: null,
       };
       setActiveGas(false);
+      setGasSliderLevel(0);
       setActiveBrake(false);
       setActiveDrift(false);
       const shouldResetClutch =
@@ -643,6 +651,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
       }
       onTouchInput({
         throttle: false,
+        throttleAnalog: 0,
         brake: false,
         handbrake: false,
         ...(shouldResetClutch ? { clutch: false, clutchAnalog: 0 } : {}),
@@ -701,6 +710,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
       };
       dragStateRef.current = null;
       setActiveGas(false);
+      setGasSliderLevel(0);
       setActiveBrake(false);
       setActiveDrift(false);
       if (settings.clutchMode === 'spring') {
@@ -709,6 +719,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
       }
       onTouchInput({
         throttle: false,
+        throttleAnalog: 0,
         brake: false,
         handbrake: false,
         ...(settings.clutchMode === 'spring' ? { clutch: false, clutchAnalog: 0 } : {}),
@@ -799,7 +810,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
     }
   };
 
-  const computeClutchFromPointer = (
+  const computeSliderFromPointer = (
     el: HTMLElement,
     clientY: number,
   ): number => {
@@ -808,6 +819,15 @@ const GameHudComponent: React.FC<GameHudProps> = ({
     const usableH = Math.max(12, rect.height - pad * 2);
     const raw = 1 - (clientY - (rect.top + pad)) / usableH;
     return Math.round(Math.min(1, Math.max(0, raw)) * 100) / 100;
+  };
+
+  const applyGasSliderValue = (nextVal: number) => {
+    setGasSliderLevel(nextVal);
+    setActiveGas(nextVal > 0.03);
+    onTouchInput({
+      throttleAnalog: nextVal,
+      throttle: nextVal > 0.03,
+    });
   };
 
   const applyClutchSliderValue = (nextVal: number) => {
@@ -833,8 +853,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
       // ignore release failure
     }
     if (pedal === 'throttle') {
-      setActiveGas(false);
-      onTouchInput({ throttle: false });
+      applyGasSliderValue(0);
     } else if (pedal === 'brake') {
       setActiveBrake(false);
       onTouchInput({ brake: false });
@@ -1456,7 +1475,15 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                     {telemetry.speedKmh}
                   </span>
                   <span className="text-[10px] font-semibold text-slate-400">KM/J</span>
-                  <span className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded border border-white/15 bg-slate-900 font-display text-xs font-bold text-amber-400">
+                  <span
+                    className={`ml-0.5 inline-flex h-5 min-w-6 px-1 items-center justify-center rounded border font-display text-xs font-black transition-all duration-100 ${
+                      isGearRedline
+                        ? 'border-red-200 bg-red-500 text-white ring-2 ring-red-400/85 shadow-[0_0_16px_rgba(239,68,68,0.95)] animate-pulse'
+                        : isGearShiftAlert
+                          ? 'border-amber-200 bg-amber-400 text-slate-950 ring-1 ring-amber-300/80 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
+                          : 'border-white/15 bg-slate-900 text-amber-400'
+                    }`}
+                  >
                     {telemetry.gear}
                   </span>
                 </div>
@@ -1986,31 +2013,9 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       {telemetry.engineStalled ? 'ENJIN MATI!' : 'ENJIN BELUM HIDUP'}
                     </span>
                     <span className="text-[9px] sm:text-[10px] font-medium text-slate-300">
-                      {activeSpec.transmission === 'manual'
-                        ? 'Tahan Klac (Q ≥45%) + Tekan KUNCI (E)'
-                        : telemetry.autoMode === 'P' || telemetry.autoMode === 'N'
-                          ? 'Gear di P/N · Tekan KUNCI (E) untuk hidupkan'
-                          : 'Tukar ke P / N dahulu + Tekan KUNCI (E)'}
+                      Terus tekan KUNCI (E) untuk hidupkan enjin tanpa perlu klac atau gas
                     </span>
                   </div>
-
-                  {activeSpec.transmission === 'manual' && (
-                    <button
-                      type="button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        applyClutchSliderValue(clutchSliderLevel >= 0.5 ? 0 : 0.65);
-                      }}
-                      className={`rounded-lg border px-2.5 py-1.5 font-display text-[10px] font-black cursor-pointer ${
-                        clutchSliderLevel >= 0.45
-                          ? 'border-cyan-300 bg-cyan-400 text-slate-950'
-                          : 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
-                      }`}
-                    >
-                      {clutchSliderLevel >= 0.45 ? 'KLAC DITEKAN ✓' : 'TAHAN KLAC'}
-                    </button>
-                  )}
 
                   <button
                     type="button"
@@ -2127,61 +2132,95 @@ const GameHudComponent: React.FC<GameHudProps> = ({
           ) : (
             <div className="pointer-events-auto flex flex-col items-end gap-1 sm:gap-1.5 shrink-0">
               <div
-                className={`rounded-xl border-2 bg-[#080d18]/92 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)] ${
+                className={`rounded-xl border-2 bg-[#080d18]/92 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-right transition-shadow duration-150 ${
                   telemetry.gearGrindActive || telemetry.isBrokenDown
-                    ? 'border-red-500/90 animate-pulse'
+                    ? 'border-red-500/90 animate-pulse shadow-[3px_3px_0_rgba(2,6,23,0.9)]'
                     : !telemetry.engineRunning
-                      ? 'border-red-500/70'
+                      ? 'border-red-500/70 shadow-[3px_3px_0_rgba(2,6,23,0.9)]'
                       : telemetry.lowRpmWarning
-                        ? 'border-amber-400/80 animate-pulse'
-                        : 'border-sky-400/30'
+                        ? 'border-amber-400/80 animate-pulse shadow-[3px_3px_0_rgba(2,6,23,0.9)]'
+                        : isGearRedline
+                          ? 'border-red-400/85 shadow-[0_0_24px_rgba(239,68,68,0.5)]'
+                          : isGearShiftAlert
+                            ? 'border-amber-400/75 shadow-[0_0_18px_rgba(245,158,11,0.35)]'
+                            : 'border-sky-400/30 shadow-[3px_3px_0_rgba(2,6,23,0.9)]'
                 }`}
               >
-                <div className="flex items-baseline justify-end gap-1.5 sm:gap-2">
-                  <span className="font-mono-tabular text-xl sm:text-3xl font-bold leading-none text-slate-100">
-                    {telemetry.speedKmh}
-                  </span>
-                  <span className="font-display text-[10px] sm:text-xs font-semibold text-slate-400">
-                    KM/J
-                  </span>
-                  <span
-                    className={`rounded border px-1 py-0.5 font-display text-[8px] sm:text-[9px] font-black tracking-wide ${
-                      telemetry.transmission === 'manual'
-                        ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300'
-                        : 'border-amber-400/45 bg-amber-500/15 text-amber-300'
-                    }`}
-                  >
-                    {telemetry.transmission === 'manual' ? 'MANUAL' : 'AUTO'}
-                  </span>
-                  {telemetry.transmission === 'manual' && telemetry.hasClutch && (
+                <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+                  <div className="flex items-baseline gap-1 sm:gap-1.5">
+                    <span className="font-mono-tabular text-xl sm:text-3xl font-bold leading-none text-slate-100">
+                      {telemetry.speedKmh}
+                    </span>
+                    <span className="font-display text-[10px] sm:text-xs font-semibold text-slate-400">
+                      KM/J
+                    </span>
                     <span
-                      className={`inline-flex h-5 sm:h-6 items-center justify-center rounded border px-1.5 font-display text-[9px] sm:text-[10px] font-black tracking-wide transition-colors ${
-                        telemetry.clutchPressed
-                          ? 'border-cyan-300 bg-cyan-400 text-slate-950'
-                          : 'border-cyan-400/40 bg-cyan-500/10 text-cyan-300'
+                      className={`rounded border px-1 py-0.5 font-display text-[8px] sm:text-[9px] font-black tracking-wide ${
+                        telemetry.transmission === 'manual'
+                          ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300'
+                          : 'border-amber-400/45 bg-amber-500/15 text-amber-300'
                       }`}
                     >
-                      KLAC
+                      {telemetry.transmission === 'manual' ? 'MANUAL' : 'AUTO'}
                     </span>
-                  )}
-                  <span
-                    className={`ml-0.5 sm:ml-1 inline-flex h-5 min-w-6 sm:h-7 sm:min-w-8 px-1.5 items-center justify-center rounded-md border font-display text-[10px] sm:text-xs font-bold ${
+                    {telemetry.transmission === 'manual' && telemetry.hasClutch && (
+                      <span
+                        className={`inline-flex h-5 sm:h-6 items-center justify-center rounded border px-1.5 font-display text-[9px] sm:text-[10px] font-black tracking-wide transition-colors ${
+                          telemetry.clutchPressed
+                            ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                            : 'border-cyan-400/40 bg-cyan-500/10 text-cyan-300'
+                        }`}
+                      >
+                        KLAC
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Current Gear Visual Indicator with Redline Glow */}
+                  <div
+                    aria-label={`Penunjuk Gear Semasa: ${telemetry.gear}`}
+                    className={`ml-0.5 sm:ml-1 flex min-w-8 sm:min-w-10 flex-col items-center justify-center rounded-lg border-2 px-1.5 py-0.5 sm:px-2 sm:py-1 transition-all duration-100 ${
                       telemetry.gearGrindActive
-                        ? 'border-red-400 bg-red-500 text-white'
+                        ? 'border-red-300 bg-red-600 text-white shadow-[0_0_16px_rgba(239,68,68,0.85)] animate-pulse'
                         : !telemetry.engineRunning && !telemetry.isParked
-                          ? 'border-red-500/80 bg-red-600/25 text-red-300'
+                          ? 'border-red-500/75 bg-red-950/60 text-red-300'
                           : telemetry.isParked || telemetry.gear === 'P'
                             ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
-                            : 'border-white/15 bg-slate-900 text-amber-400'
+                            : isGearRedline
+                              ? 'border-red-200 bg-gradient-to-b from-red-500 to-rose-700 text-white ring-2 ring-red-400/90 shadow-[0_0_22px_rgba(239,68,68,0.95)] animate-pulse'
+                              : isGearShiftAlert
+                                ? 'border-amber-200 bg-gradient-to-b from-amber-400 to-orange-600 text-slate-950 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(245,158,11,0.85)]'
+                                : 'border-sky-400/35 bg-slate-900/95 text-amber-300'
                     }`}
                   >
-                    {telemetry.gear}
-                  </span>
+                    <span
+                      className={`font-display text-[7px] font-black tracking-widest leading-none ${
+                        isGearRedline
+                          ? 'text-red-100'
+                          : isGearShiftAlert
+                            ? 'text-slate-950'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {isGearRedline ? 'RED' : isGearShiftAlert ? 'SHIFT' : 'GEAR'}
+                    </span>
+                    <span className="font-display text-sm sm:text-lg font-black leading-none tracking-tight">
+                      {telemetry.gear}
+                    </span>
+                  </div>
                 </div>
 
                 {/* RPM Tachometer Strip + Exact RPM Readout */}
                 <div className="mt-1 sm:mt-1.5 flex items-center justify-end gap-1.5">
-                  <span className="font-mono-tabular text-[9px] sm:text-[10px] font-bold text-slate-300">
+                  <span
+                    className={`font-mono-tabular text-[9px] sm:text-[10px] font-bold transition-colors ${
+                      isGearRedline
+                        ? 'text-red-300 drop-shadow-[0_0_6px_rgba(239,68,68,0.8)]'
+                        : isGearShiftAlert
+                          ? 'text-amber-300'
+                          : 'text-slate-300'
+                    }`}
+                  >
                     {telemetry.rpmActual.toLocaleString()} RPM
                   </span>
                   <div className="flex items-center gap-0.5">
@@ -2191,10 +2230,10 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       return (
                         <span
                           key={idx}
-                          className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-[1px] ${
+                          className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-[1px] transition-shadow ${
                             lit
                               ? isRedline
-                                ? 'bg-red-500'
+                                ? 'bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.9)]'
                                 : 'bg-amber-400'
                               : 'bg-slate-800'
                           }`}
@@ -2214,6 +2253,17 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                     GEAR GRIND! TEKAN KLAC DAHULU
                   </div>
                 )}
+                {!telemetry.gearGrindActive && isGearShiftAlert && (
+                  <div
+                    className={`mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wider ${
+                      isGearRedline
+                        ? 'text-red-300 drop-shadow-[0_0_8px_rgba(239,68,68,0.95)] animate-pulse'
+                        : 'text-amber-300 drop-shadow-[0_0_6px_rgba(245,158,11,0.75)]'
+                    }`}
+                  >
+                    {isGearRedline ? 'REDLINE! TUKAR GEAR' : 'HAMPIR REDLINE · TUKAR GEAR'}
+                  </div>
+                )}
                 {telemetry.transmission === 'manual' && telemetry.engineRunning && telemetry.lowRpmWarning && (
                   <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-amber-300 animate-pulse">
                     RPM RENDAH · NAIKKAN KLAC!
@@ -2222,7 +2272,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
 
                 {(() => {
                   const hudGasPct = Math.round(
-                    Math.min(1, Math.max(activeGas ? 1 : 0, telemetry.throttlePressure)) * 100,
+                    Math.min(1, Math.max(gasSliderLevel, telemetry.throttlePressure)) * 100,
                   );
                   const hudClutchPct = Math.round(
                     Math.min(1, Math.max(clutchSliderLevel, telemetry.clutchPressure)) * 100,
@@ -2855,19 +2905,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
               </div>
             ) : (
               <div className="flex w-full flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-amber-400/45 bg-amber-950/35 px-2.5 py-1.5">
-                {activeSpec.transmission === 'manual' ? (
-                  <button
-                    type="button"
-                    onClick={() => applyClutchSliderValue(clutchSliderLevel >= 0.5 ? 0 : 0.7)}
-                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-display text-[11px] font-black cursor-pointer ${
-                      clutchSliderLevel >= 0.45
-                        ? 'border-cyan-300 bg-cyan-400 text-slate-950'
-                        : 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-                    }`}
-                  >
-                    <span>{clutchSliderLevel >= 0.45 ? 'KLAC DITEKAN (70%) ✓' : '1. TEKAN KLAC (Q)'}</span>
-                  </button>
-                ) : (
+                {activeSpec.transmission === 'automatic' && (
                   <div className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-slate-900/90 p-0.5">
                     {(['P', 'R', 'N', 'D'] as AutoGearMode[]).map((m) => (
                       <button
@@ -2902,9 +2940,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                   className="flex items-center gap-1.5 rounded-lg border-2 border-amber-200 bg-amber-400 px-3.5 py-1.5 font-display text-xs font-black tracking-wide text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.6)] animate-pulse cursor-pointer"
                 >
                   <KeyRound className="h-4 w-4 rotate-45" />
-                  <span>
-                    {activeSpec.transmission === 'manual' ? '2. KUNCI (E) · HIDUPKAN' : 'KUNCI (E) · HIDUPKAN'}
-                  </span>
+                  <span>KUNCI (E) · HIDUPKAN ENJIN</span>
                 </button>
 
                 <button
@@ -3108,99 +3144,148 @@ const GameHudComponent: React.FC<GameHudProps> = ({
             />
           </div>
 
-          {/* Gas / Accelerator Pedal with Real-Time Pressure Animation */}
+          {/* Variable Leveling Gas / Accelerator Slider (0% bottom -> 100% top, auto-returns to 0%) */}
           {(() => {
-            const gasPressed = activeGas || telemetry.throttlePressed;
-            const gasPressure = Math.min(
+            const displayGasLevel = Math.min(
               1,
-              Math.max(activeGas ? 1 : 0, telemetry.throttlePressure),
+              Math.max(gasSliderLevel, telemetry.throttlePressure),
             );
-            const gasFillPct = Math.round(gasPressure * 100);
+            const gasPressed = activeGas || gasSliderLevel > 0.03 || telemetry.throttlePressed;
+            const gasFillPct = Math.round(displayGasLevel * 100);
             const litGasBars = Math.round((gasFillPct / 100) * 4);
             const engineBlocked = !telemetry.engineRunning || telemetry.isBrokenDown;
 
             return (
-              <button
-                type="button"
-                aria-label="Pedal Pemecut (Gas)"
-                onContextMenu={(e) => e.preventDefault()}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  pedalPointerRef.current.throttle = e.pointerId;
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // ignore capture failure
-                  }
-                  setActiveGas(true);
-                  onTouchInput({ throttle: true });
-                }}
-                onPointerUp={(e) => releasePedal('throttle', e)}
-                onPointerCancel={(e) => releasePedal('throttle', e)}
-                onLostPointerCapture={(e) => releasePedal('throttle', e)}
-                style={getClampedTouchStyle(effectiveTouchLayout.throttle, 36, 52, 48)}
-                className="pointer-events-auto fixed touch-none select-none h-24 w-16 bg-transparent p-0 cursor-pointer"
+              <div
+                style={getClampedTouchStyle(effectiveTouchLayout.throttle, 40, 68, 66)}
+                className="pointer-events-auto fixed touch-none select-none"
               >
-                <div
-                  className={`relative flex h-full w-full flex-col items-center justify-between overflow-hidden rounded-xl border-2 py-2 px-2.5 font-display text-xs font-bold transition-all duration-100 ease-out ${
-                    gasPressed
-                      ? engineBlocked
-                        ? 'translate-y-[3px] scale-[0.93] border-amber-300 bg-[#221608]/95 text-amber-100 ring-2 ring-amber-400/70 shadow-[0_0_16px_rgba(245,158,11,0.5)]'
-                        : 'translate-y-[3px] scale-[0.93] border-emerald-200 bg-emerald-950/90 text-white ring-2 ring-emerald-400/80 shadow-[0_0_22px_rgba(16,185,129,0.65)]'
-                      : 'border-emerald-400/55 bg-[#091912]/92 text-emerald-200 shadow-lg'
-                  }`}
-                >
-                  {/* Rising real-time pedal pressure fill */}
+                <div className="relative">
                   <div
-                    aria-hidden="true"
-                    style={{ height: `${gasFillPct}%` }}
-                    className={`pointer-events-none absolute inset-x-0 bottom-0 transition-[height,opacity] duration-100 ease-out ${
-                      engineBlocked
-                        ? 'bg-gradient-to-t from-amber-500/70 via-amber-400/35 to-amber-300/15'
-                        : 'bg-gradient-to-t from-emerald-500/80 via-emerald-400/45 to-emerald-300/15'
-                    } ${gasFillPct > 4 ? 'border-t-2 border-emerald-200/90' : ''}`}
-                  />
+                    role="slider"
+                    tabIndex={0}
+                    aria-label="Gelangsar Gas Pemecut Boleh Ubah (0% bawah = Lepas, 100% atas = Penuh)"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={gasFillPct}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      pedalPointerRef.current.throttle = e.pointerId;
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore capture failure
+                      }
+                      const nextVal = computeSliderFromPointer(e.currentTarget, e.clientY);
+                      applyGasSliderValue(nextVal);
+                    }}
+                    onPointerMove={(e) => {
+                      if (pedalPointerRef.current.throttle !== e.pointerId) return;
+                      e.preventDefault();
+                      const nextVal = computeSliderFromPointer(e.currentTarget, e.clientY);
+                      applyGasSliderValue(nextVal);
+                    }}
+                    onPointerUp={(e) => releasePedal('throttle', e)}
+                    onPointerCancel={(e) => releasePedal('throttle', e)}
+                    onLostPointerCapture={(e) => releasePedal('throttle', e)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        applyGasSliderValue(Math.min(1, gasSliderLevel + 0.1));
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        applyGasSliderValue(Math.max(0, gasSliderLevel - 0.1));
+                      }
+                    }}
+                    className={`relative flex h-32 w-18 flex-col items-center justify-between overflow-hidden rounded-xl border-2 py-1.5 px-1.5 font-display text-xs font-bold transition-colors duration-100 cursor-ns-resize shadow-xl ${
+                      gasPressed
+                        ? engineBlocked
+                          ? 'border-amber-300 bg-[#221608]/95 text-amber-100 ring-2 ring-amber-400/70 shadow-[0_0_16px_rgba(245,158,11,0.5)]'
+                          : 'border-emerald-200 bg-emerald-950/92 text-white ring-2 ring-emerald-400/80 shadow-[0_0_20px_rgba(16,185,129,0.65)]'
+                        : 'border-emerald-400/55 bg-[#091912]/92 text-emerald-200'
+                    }`}
+                  >
+                    {/* Rising real-time leveling gas fill */}
+                    <div
+                      aria-hidden="true"
+                      style={{ height: `${gasFillPct}%` }}
+                      className={`pointer-events-none absolute inset-x-0 bottom-0 transition-[height] duration-75 ease-out ${
+                        engineBlocked
+                          ? 'bg-gradient-to-t from-amber-500/75 via-amber-400/40 to-amber-300/15'
+                          : 'bg-gradient-to-t from-emerald-500/80 via-emerald-400/45 to-lime-300/20'
+                      } ${gasFillPct > 4 ? 'border-t-2 border-emerald-200' : ''}`}
+                    />
 
-                  {/* Segmented travel / pressure grip bars */}
-                  <div className="relative z-10 flex w-full flex-col-reverse gap-1">
-                    {[0, 1, 2, 3].map((barIdx) => {
-                      const activeBar = barIdx < litGasBars;
-                      const isPeakBar = barIdx === 3 && telemetry.rpmRatio > 0.78;
-                      return (
-                        <span
-                          key={barIdx}
-                          className={`h-1 w-full rounded-full transition-all duration-100 ${
-                            activeBar
-                              ? engineBlocked
-                                ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.85)]'
-                                : isPeakBar
-                                  ? 'bg-lime-200 shadow-[0_0_8px_rgba(190,242,100,0.95)]'
-                                  : 'bg-emerald-200 shadow-[0_0_7px_rgba(110,231,183,0.9)]'
-                              : 'bg-emerald-300/35'
-                          }`}
-                        />
-                      );
-                    })}
-                  </div>
+                    {/* Top label + live percentage */}
+                    <div className="relative z-10 flex w-full items-center justify-between px-0.5 text-[8px] font-bold tracking-wider text-emerald-200/95">
+                      <span>GAS</span>
+                      <span className="font-mono-tabular">
+                        {gasPressed && engineBlocked ? 'MATI' : `${gasFillPct}%`}
+                      </span>
+                    </div>
 
-                  {/* Pedal label + live pressure percentage */}
-                  <div className="relative z-10 flex flex-col items-center leading-tight">
-                    <span className="tracking-wider">GAS</span>
-                    <span
-                      className={`font-mono-tabular text-[9px] font-bold transition-colors ${
+                    {/* Segmented throttle power bars */}
+                    <div className="relative z-10 flex w-full flex-col-reverse gap-1 px-1 pointer-events-none">
+                      {[0, 1, 2, 3].map((barIdx) => {
+                        const activeBar = barIdx < litGasBars;
+                        const isPeakBar = barIdx === 3 && telemetry.rpmRatio > 0.78;
+                        return (
+                          <span
+                            key={barIdx}
+                            className={`h-1 w-full rounded-full transition-all duration-100 ${
+                              activeBar
+                                ? engineBlocked
+                                  ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.85)]'
+                                  : isPeakBar
+                                    ? 'bg-lime-200 shadow-[0_0_8px_rgba(190,242,100,0.95)]'
+                                    : 'bg-emerald-200 shadow-[0_0_7px_rgba(110,231,183,0.9)]'
+                                : 'bg-emerald-300/30'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    {/* Bottom 0% release marker */}
+                    <div className="relative z-10 flex w-full items-center justify-center rounded bg-slate-950/70 px-1 py-0.5 text-[8px] font-black tracking-wider text-slate-200 pointer-events-none">
+                      {gasFillPct <= 4 ? 'LEPAS (0%)' : '▲▼ LEVEL'}
+                    </div>
+
+                    {/* Draggable Thumb Indicator Bar */}
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        bottom: `calc(${Math.min(92, Math.max(8, gasFillPct))}% - 5px)`,
+                      }}
+                      className={`pointer-events-none absolute inset-x-1 h-2.5 rounded-full border shadow-md transition-[bottom] duration-75 ${
                         gasPressed
                           ? engineBlocked
-                            ? 'text-amber-200'
-                            : 'text-emerald-100'
-                          : 'text-emerald-300/75'
+                            ? 'border-white bg-amber-300'
+                            : 'border-white bg-emerald-300'
+                          : 'border-emerald-200/70 bg-slate-200/85'
                       }`}
-                    >
-                      {gasPressed && engineBlocked ? 'MATI' : `${gasFillPct}%`}
-                    </span>
+                    />
+                  </div>
+
+                  {/* Direct Drag Handle to reposition Gas widget freely */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Seret untuk alih widget Gas"
+                    title="Seret untuk gerakkan widget Gas"
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => handleEditPointerDown('throttle', e)}
+                    onPointerMove={(e) => handleEditPointerMove('throttle', e)}
+                    onPointerUp={(e) => handleEditPointerUp('throttle', e)}
+                    onPointerCancel={(e) => handleEditPointerUp('throttle', e)}
+                    className="absolute -top-2.5 -right-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-emerald-300/75 bg-[#071912] text-emerald-300 shadow-md cursor-grab active:cursor-grabbing hover:bg-slate-800"
+                  >
+                    <Move className="h-3 w-3" />
                   </div>
                 </div>
-              </button>
+              </div>
             );
           })()}
 
@@ -3251,13 +3336,13 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       } catch {
                         // ignore capture failure
                       }
-                      const nextVal = computeClutchFromPointer(e.currentTarget, e.clientY);
+                      const nextVal = computeSliderFromPointer(e.currentTarget, e.clientY);
                       applyClutchSliderValue(nextVal);
                     }}
                     onPointerMove={(e) => {
                       if (pedalPointerRef.current.clutch !== e.pointerId) return;
                       e.preventDefault();
-                      const nextVal = computeClutchFromPointer(e.currentTarget, e.clientY);
+                      const nextVal = computeSliderFromPointer(e.currentTarget, e.clientY);
                       applyClutchSliderValue(nextVal);
                     }}
                     onPointerUp={(e) => releasePedal('clutch', e)}
@@ -3536,10 +3621,10 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                           ? 'TEKAN MATI'
                           : 'HIDUP ✓'
                         : isManual
-                          ? 'KLAC + KUNCI'
+                          ? 'TEKAN HIDUP'
                           : autoReady
                             ? 'GEAR P/N ✓ ON'
-                            : 'TUKAR KE P/N'}
+                            : 'TEKAN HIDUP'}
                     </span>
                   </button>
 
@@ -3619,9 +3704,8 @@ const GameHudComponent: React.FC<GameHudProps> = ({
 
             {activeSpec.transmission === 'manual' ? (() => {
               const clutchHeldForShift =
-                telemetry.clutchPressure >= 0.35 ||
                 clutchSliderLevel >= 0.35 ||
-                telemetry.clutchPressed;
+                (telemetry.clutchPressed && telemetry.clutchPressure >= 0.35);
               return (
                 <>
                   <span
@@ -3668,13 +3752,17 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                             onShiftManualGear(g);
                           }
                         }}
-                        className={`flex h-5.5 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
+                        className={`flex h-5.5 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-all cursor-pointer ${
                           active
                             ? g === 'R'
                               ? 'bg-red-500 text-white'
                               : g === 'N'
                                 ? 'bg-sky-400 text-slate-950'
-                                : 'bg-amber-400 text-slate-950'
+                                : isGearRedline
+                                  ? 'bg-red-500 text-white ring-2 ring-red-300 shadow-[0_0_14px_rgba(239,68,68,0.95)] animate-pulse'
+                                  : isGearShiftAlert
+                                    ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
+                                    : 'bg-amber-400 text-slate-950'
                             : 'bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-white'
                         }`}
                       >
@@ -3714,7 +3802,7 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                       key={m}
                       type="button"
                       onClick={() => onSetAutoMode(m)}
-                      className={`flex h-7 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
+                      className={`flex h-7 w-9 items-center justify-center rounded-md font-display text-xs font-black transition-all cursor-pointer ${
                         active
                           ? m === 'R'
                             ? 'bg-red-500 text-white'
@@ -3722,7 +3810,11 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                               ? 'bg-amber-500 text-slate-950'
                               : m === 'N'
                                 ? 'bg-sky-400 text-slate-950'
-                                : 'bg-emerald-400 text-slate-950'
+                                : isGearRedline
+                                  ? 'bg-red-500 text-white ring-2 ring-red-300 shadow-[0_0_14px_rgba(239,68,68,0.95)] animate-pulse'
+                                  : isGearShiftAlert
+                                    ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.85)]'
+                                    : 'bg-emerald-400 text-slate-950'
                           : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
                     >
@@ -4921,12 +5013,11 @@ const GameHudComponent: React.FC<GameHudProps> = ({
                     <span>Hidupkan Enjin (Manual vs Automatik)</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    • <strong className="text-cyan-300">Manual:</strong> Tekan &amp; tahan{' '}
-                    <strong className="text-white">Klac ≥45% (Q)</strong> sambil menekan{' '}
-                    <strong className="text-amber-300">KUNCI (E)</strong>.<br />
-                    • <strong className="text-amber-200">Automatik:</strong> Pastikan gear di{' '}
-                    <strong className="text-white">P atau N</strong>, lalu tekan{' '}
-                    <strong className="text-amber-300">KUNCI (E)</strong>.
+                    • <strong className="text-cyan-300">Manual &amp; Automatik:</strong> Terus tekan{' '}
+                    <strong className="text-amber-300">KUNCI (E)</strong> untuk hidupkan enjin
+                    tanpa perlu tekan klac atau gas.<br />
+                    • <strong className="text-emerald-300">Gelangsar Gas &amp; Klac:</strong> Leret ke atas
+                    untuk kawal tahap <strong className="text-white">0%–100%</strong>, dan dilepaskan akan kembali ke <strong className="text-white">0%</strong>.
                   </p>
                 </div>
 

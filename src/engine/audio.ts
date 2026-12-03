@@ -353,7 +353,7 @@ export class DriftAudioEngine {
 
   public update(
     rpmRatio: number,
-    throttle: boolean,
+    throttle: boolean | number,
     slipIntensity: number,
     weather: WeatherMode = 'clear',
     engineRunning = true,
@@ -361,6 +361,13 @@ export class DriftAudioEngine {
   ): void {
     if (!this.initialized || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    const throttleAmt =
+      typeof throttle === 'number'
+        ? Math.min(1, Math.max(0, throttle))
+        : throttle
+          ? 1
+          : 0;
+    const throttleActive = throttleAmt > 0.04;
 
     if (this.backgrounded || (!this.engineActive && !previewIdle) || this.muted) {
       if (this.engineGain) {
@@ -386,23 +393,28 @@ export class DriftAudioEngine {
       if (!engineRunning) {
         this.engineGain.gain.setTargetAtTime(0, now, 0.03);
       } else {
-        const baseFreq = 46 + rpmRatio * 145;
-        this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
-        this.engineOsc2.frequency.setTargetAtTime(baseFreq * 2.02, now, 0.04);
+        const clampedRpm = Math.min(1.08, Math.max(0.05, rpmRatio));
+        const baseFreq = 38 + Math.pow(clampedRpm, 1.08) * 205;
+        this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.018);
+        this.engineOsc2.frequency.setTargetAtTime(baseFreq * 2.02, now, 0.018);
         this.engineFilter.frequency.setTargetAtTime(
-          260 + rpmRatio * 1400 + (throttle ? 420 : 0),
+          220 + clampedRpm * 1850 + throttleAmt * 620,
           now,
-          0.05,
+          0.025,
         );
-        this.engineGain.gain.setTargetAtTime((throttle ? 0.24 : 0.14) * engDuck, now, 0.06);
+        this.engineGain.gain.setTargetAtTime(
+          (0.11 + clampedRpm * 0.06 + throttleAmt * 0.13) * engDuck,
+          now,
+          0.03,
+        );
       }
     }
 
     // Turbo blow-off flutter on lift-off at high RPM (only while engine running)
-    if (engineRunning && this.prevThrottle && !throttle && rpmRatio > 0.62) {
+    if (engineRunning && this.prevThrottle && !throttleActive && rpmRatio > 0.62) {
       this.playBlowOff();
     }
-    this.prevThrottle = engineRunning ? throttle : false;
+    this.prevThrottle = engineRunning ? throttleActive : false;
 
     if (this.screechGain && this.screechFilter) {
       const screechScale = (weather === 'snow' ? 0.16 : weather === 'rain' ? 0.21 : 0.28) * engDuck;

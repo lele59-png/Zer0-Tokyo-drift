@@ -1485,6 +1485,7 @@ export class DriftGameEngine {
     }
     if (
       inputs.throttle ||
+      (inputs.throttleAnalog !== undefined && inputs.throttleAnalog > 0.03) ||
       inputs.brake ||
       inputs.handbrake ||
       inputs.clutch ||
@@ -1493,6 +1494,16 @@ export class DriftGameEngine {
     ) {
       this.audio.unlock();
     }
+  }
+
+  private getRequestedThrottleLevel(): number {
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) {
+      return 1;
+    }
+    if (this.touchInputs.throttleAnalog !== undefined) {
+      return THREE.MathUtils.clamp(this.touchInputs.throttleAnalog, 0, 1);
+    }
+    return this.touchInputs.throttle ? 1 : 0;
   }
 
   private getRequestedClutchLevel(): number {
@@ -1562,17 +1573,11 @@ export class DriftGameEngine {
 
     this.audio.unlock();
 
-    const clutchIn = Boolean(
-      this.clutchLevel >= 0.35 ||
-        (this.touchInputs.clutchAnalog ?? 0) >= 0.35 ||
-        this.keysDown.has('KeyQ') ||
-        this.keysDown.has('KeyK') ||
-        this.touchInputs.clutch,
-    );
+    const clutchIn = this.getRequestedClutchLevel() >= 0.35;
 
     if (!clutchIn) {
       this.audio.playIgnitionFail();
-      this.triggerEvent('TAHAN KLAC DAHULU BARU BOLEH TUKAR GEAR!', 'amber');
+      this.triggerEvent('TAHAN KLAC (≥35%) DAHULU BARU BOLEH TUKAR GEAR!', 'amber');
       this.hudEmitTimer = 1;
       return;
     }
@@ -1728,35 +1733,13 @@ export class DriftGameEngine {
       return false;
     }
 
-    if (this.carSpec.transmission === 'manual') {
-      const clutchHeldForStart =
-        this.clutchLevel >= 0.42 ||
-        (this.touchInputs.clutchAnalog ?? 0) >= 0.42 ||
-        this.keysDown.has('KeyQ') ||
-        this.keysDown.has('KeyK') ||
-        this.touchInputs.clutch;
-      if (!clutchHeldForStart) {
-        this.audio.playIgnitionFail();
-        this.triggerEvent('MANUAL: TEKAN KLAC (≥45%) SAMBIL TEKAN KUNCI (E)!', 'amber');
-        this.hudEmitTimer = 1;
-        return false;
-      }
-    } else {
-      if (this.autoMode !== 'P' && this.autoMode !== 'N') {
-        this.audio.playIgnitionFail();
-        this.triggerEvent('AUTOMATIK: TUKAR GEAR KE P ATAU N UNTUK HIDUPKAN ENJIN!', 'amber');
-        this.hudEmitTimer = 1;
-        return false;
-      }
-    }
-
     this.engineRunning = true;
     this.engineStalled = false;
     this.lastClutchHeldAtMs = 0;
     this.lowRpmStallTimer = 0;
     this.lowRpmWarning = false;
     this.wasCruisingInGear = false;
-    this.clutchLaunchPrimed = this.carSpec.transmission === 'manual';
+    this.clutchLaunchPrimed = false;
     this.clutchBiteZonePeak = 0;
     this.postIgnitionGraceTimer = 1.25;
     this.fastBrakeNoClutchTimer = 0;
@@ -1772,7 +1755,7 @@ export class DriftGameEngine {
     this.audio.playStarterStart();
     this.triggerEvent(
       this.carSpec.transmission === 'manual'
-        ? `ENJIN HIDUP! MASUK GEAR ${this.manualGear === 'N' ? '1' : this.manualGear} · LEPAS KLAC PELAN² + GAS`
+        ? `ENJIN HIDUP! TAHAN KLAC + GEAR (${this.manualGear === 'N' ? '1' : this.manualGear}), GAS & LEPAS KLAC PELAN²`
         : 'ENJIN HIDUP! TUKAR GEAR KE D UNTUK MEMANDU',
       'cyan',
     );
@@ -2885,11 +2868,10 @@ export class DriftGameEngine {
   }
 
   private readInputs(): ControlInputs {
+    const throttleAnalog = this.getRequestedThrottleLevel();
     return {
-      throttle:
-        this.keysDown.has('KeyW') ||
-        this.keysDown.has('ArrowUp') ||
-        this.touchInputs.throttle,
+      throttle: throttleAnalog > 0.03,
+      throttleAnalog,
       brake:
         this.keysDown.has('KeyS') ||
         this.keysDown.has('ArrowDown') ||
@@ -2925,6 +2907,7 @@ export class DriftGameEngine {
       ? this.readInputs()
       : {
           throttle: false,
+          throttleAnalog: 0,
           brake: false,
           left: false,
           right: false,
@@ -3088,17 +3071,25 @@ export class DriftGameEngine {
           ? 1.0
           : THREE.MathUtils.clamp((0.72 - this.clutchLevel) / 0.64, 0, 1);
 
-    this.clutchPressed = clutchHeld || (!this.isPlaying && this.isClutchHeldNow());
+    const throttleAmt = THREE.MathUtils.clamp(
+      inputs.throttleAnalog ?? (inputs.throttle ? 1 : 0),
+      0,
+      1,
+    );
+    this.clutchPressed = this.isClutchHeldNow();
     if (this.isClutchHeldNow()) {
       this.lastClutchHeldAtMs = performance.now();
     }
-    this.throttlePressed = inputs.throttle;
+    this.throttlePressed = throttleAmt > 0.03;
     this.throttlePressure = THREE.MathUtils.damp(
       this.throttlePressure,
-      inputs.throttle ? 1 : 0,
-      inputs.throttle ? 18 : 12,
+      throttleAmt,
+      throttleAmt > 0.02 ? 24 : 18,
       dt,
     );
+    if (throttleAmt <= 0.005 && this.throttlePressure < 0.015) {
+      this.throttlePressure = 0;
+    }
     this.clutchPressure = this.clutchLevel;
 
     // Reset standstill takeoff priming whenever the car stops with clutch down at 0%
@@ -3178,7 +3169,10 @@ export class DriftGameEngine {
       this.clutchHeldDuration += dt;
       if (this.engineRunning) {
         this.clutchRevCharge = THREE.MathUtils.clamp(
-          this.clutchRevCharge + (inputs.throttle ? dt * 2.1 * Math.max(0.75, clutchSens) : -dt * 1.2),
+          this.clutchRevCharge +
+            (inputs.throttle
+              ? dt * (0.9 + 1.45 * throttleAmt) * Math.max(0.75, clutchSens)
+              : -dt * 1.2),
           0,
           1,
         );
@@ -3369,6 +3363,7 @@ export class DriftGameEngine {
           this.stallEngine('ENJIN MATI · KLAC & GAS TIDAK SEIMBANG!');
         }
       } else if (
+        !needsStandstillClutch &&
         speedKmh < 22 &&
         this.clutchLevel < 0.56 &&
         !inputs.throttle &&
@@ -3449,6 +3444,7 @@ export class DriftGameEngine {
         const revSpeedFactor = Math.max(0.15, 1 - Math.abs(Math.min(0, vForward)) / 16.5);
         rawDriveAccel =
           -18.5 *
+          throttleAmt *
           revSpeedFactor *
           wSpec.accelMultiplier *
           engineHealthFactor *
@@ -3476,6 +3472,7 @@ export class DriftGameEngine {
         const shiftCut = this.shiftDelayTimer > 0 ? 0.22 : 1.0;
         rawDriveAccel =
           (this.carSpec.accel / (0.85 + 0.15 * massFactor)) *
+          throttleAmt *
           gearStrength *
           torqueCurve *
           limiterScale *
@@ -3498,8 +3495,11 @@ export class DriftGameEngine {
       this.triggerEvent('GEAR N (NEUTRAL) · PILIH D UNTUK MEMANDU', 'amber');
     }
 
-    // Drivetrain rotational inertia smoothing (heavier cars build & hold momentum smoothly)
-    const torqueResponse = (rawDriveAccel !== 0 ? 12.0 : 16.5) / massFactor;
+    // Drivetrain rotational inertia smoothing (snappy full hookup once clutch is released)
+    const clutchLockedIn = !clutchHeld && !isNeutralGear && biteCoupling >= 0.92;
+    const torqueResponse =
+      (rawDriveAccel !== 0 ? (clutchLockedIn ? 18.0 : 12.0) : clutchLockedIn ? 20.0 : 16.5) /
+      massFactor;
     this.drivetrainTorque = THREE.MathUtils.damp(
       this.drivetrainTorque,
       rawDriveAccel,
@@ -3588,16 +3588,24 @@ export class DriftGameEngine {
       !isReverseGear &&
       !clutchFullyDisengaged &&
       biteCoupling > 0.35 &&
-      inputs.throttle &&
-      Math.abs(rawSteerDir) > 0.32 &&
-      speedKmh > 28;
+      speedKmh > 38 &&
+      ((throttleAmt >= 0.78 && Math.abs(rawSteerDir) >= 0.72) ||
+        (slipAngleDeg >= 16 && throttleAmt >= 0.45 && Math.abs(rawSteerDir) > 0.35));
     const isClutchKicking = this.clutchKickTimer > 0 && speed > 4.0;
     const lateralInertiaFactor = 1 / ((0.88 + 0.12 * massFactor) * (1 + THREE.MathUtils.clamp(speedKmh / 240, 0, 0.18)));
 
-    // Handbrake / Clutch-kick drops rear lateral grip sharply; rain/snow & worn tyres lower tire bite
+    // Full planted grip once clutch is released in gear (unless handbrake / clutch-kick / aggressive power-oversteer)
     let lateralGrip: number;
     if ((inputs.handbrake || isClutchKicking) && speed > 4.0) {
       lateralGrip = this.carSpec.driftGrip * 0.54 * wSpec.gripMultiplier * tyreHealthFactor * lateralInertiaFactor;
+    } else if (!clutchHeld && !isNeutralGear && biteCoupling >= 0.92 && !isPowerOversteer) {
+      const engagedSlide = Math.max(0, Math.min(1, (slipAngleDeg - 10) / 18));
+      const engagedTarget = this.carSpec.driftGrip * 1.15;
+      lateralGrip =
+        THREE.MathUtils.lerp(12.8, engagedTarget, engagedSlide) *
+        wSpec.gripMultiplier *
+        tyreHealthFactor *
+        lateralInertiaFactor;
     } else {
       const baseSlide = Math.min(1, slipAngleDeg / 22);
       const slidingFactor = isPowerOversteer ? Math.max(baseSlide, 0.72) : baseSlide;
@@ -3605,7 +3613,7 @@ export class DriftGameEngine {
         ? this.carSpec.driftGrip * 0.88
         : this.carSpec.driftGrip;
       lateralGrip =
-        THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor) *
+        THREE.MathUtils.lerp(7.6, targetGrip, slidingFactor) *
         wSpec.gripMultiplier *
         tyreHealthFactor *
         lateralInertiaFactor *
@@ -4403,7 +4411,7 @@ export class DriftGameEngine {
     if (this.isPlaying && !this.isParked && !isAutoParkLocked && !isCountingDown) {
       if (this.engineRunning) {
         const fuelBurn =
-          dt * (0.042 + (inputs.throttle ? 0.175 : 0) + (speedKmh / 240) * 0.13);
+          dt * (0.042 + throttleAmt * 0.175 + (speedKmh / 240) * 0.13);
         this.fuelLevel = Math.max(0, this.fuelLevel - fuelBurn);
         if (this.fuelLevel <= 0) {
           this.stallEngine('MINYAK HABIS! TEKAN BAIKI & ISI MINYAK');
@@ -4479,8 +4487,9 @@ export class DriftGameEngine {
     );
 
     // Compute realistic gearbox & RPM telemetry + rev-limiter damage check
+    const idleRatio = Math.max(0.11, this.carSpec.idleRpm / this.carSpec.redlineRpm);
     let gear = '1';
-    let rpmRatio = 0.16;
+    let rpmRatio = idleRatio;
     if (!this.engineRunning) {
       gear = this.isParked || isAutoParkLocked ? 'P' : 'OFF';
       rpmRatio = 0;
@@ -4488,66 +4497,79 @@ export class DriftGameEngine {
       this.parkedRevRpm = 0;
     } else if (this.isParked || isAutoParkLocked) {
       gear = 'P';
+      const parkedTarget = inputs.throttle ? idleRatio + throttleAmt * (0.95 - idleRatio) : idleRatio;
       this.parkedRevRpm = THREE.MathUtils.damp(
         this.parkedRevRpm,
-        inputs.throttle ? 0.94 : 0.16,
-        inputs.throttle ? 9 : 5,
+        parkedTarget,
+        inputs.throttle ? 14 : 7,
         dt,
       );
       rpmRatio = this.parkedRevRpm;
     } else if (isCountingDown) {
       gear = isManual ? this.manualGear : this.autoMode;
+      const countdownMax = clutchHeld || isNeutralGear ? 0.94 : 0.48;
       const countdownRevTarget = inputs.throttle
-        ? clutchHeld || isNeutralGear
-          ? 0.92
-          : 0.48
-        : 0.16;
+        ? idleRatio + throttleAmt * (countdownMax - idleRatio)
+        : idleRatio;
       this.parkedRevRpm = THREE.MathUtils.damp(
         this.parkedRevRpm,
         countdownRevTarget,
-        inputs.throttle ? 10 : 5,
+        inputs.throttle ? 14 : 7,
         dt,
       );
       rpmRatio = this.parkedRevRpm;
     } else if (isNeutralGear || clutchHeld) {
-      gear = isManual
-        ? this.manualGear
-        : this.autoMode;
-      const freeRevTarget = inputs.throttle
-        ? clutchHeld
-          ? 0.44 + (1 - biteCoupling) * 0.52
-          : 0.94
-        : 0.16;
+      gear = isManual ? this.manualGear : this.autoMode;
+      const freeMax = clutchHeld ? 0.46 + (1 - biteCoupling) * 0.5 : 0.96;
+      const freeRev = inputs.throttle
+        ? idleRatio + throttleAmt * (freeMax - idleRatio)
+        : idleRatio;
+      const coupledGearRpm = THREE.MathUtils.clamp(
+        idleRatio + gearRpmNorm * (0.98 - idleRatio) + throttleAmt * 0.04,
+        idleRatio,
+        1.0,
+      );
+      const blendedTarget =
+        clutchHeld && !isNeutralGear && !isReverseGear && biteCoupling > 0.05
+          ? THREE.MathUtils.lerp(freeRev, coupledGearRpm, biteCoupling)
+          : freeRev;
       this.clutchFreeRevRpm = THREE.MathUtils.damp(
         this.clutchFreeRevRpm,
-        freeRevTarget,
-        inputs.throttle ? 10.5 : 5.5,
+        blendedTarget,
+        inputs.throttle ? 16 : 9,
         dt,
       );
       rpmRatio = this.clutchFreeRevRpm;
     } else if (isReverseGear) {
       gear = 'R';
-      rpmRatio = THREE.MathUtils.clamp(
-        0.18 + gearRpmNorm * 0.72 + (inputs.throttle ? 0.06 : 0),
-        0.16,
+      const revTarget = THREE.MathUtils.clamp(
+        idleRatio + gearRpmNorm * 0.78 + throttleAmt * 0.06,
+        idleRatio,
         0.96,
       );
+      this.clutchFreeRevRpm = THREE.MathUtils.damp(this.clutchFreeRevRpm, revTarget, 22, dt);
+      rpmRatio = this.clutchFreeRevRpm;
     } else {
       gear = isManual ? this.manualGear : `D${activeGearNum}`;
       const lowRpmDip = this.lowRpmWarning ? 0.12 : 0;
-      const wheelspinSpike = isDrifting && inputs.throttle ? 0.08 : 0;
-      const launchSpike = this.clutchLaunchTimer > 0 ? 0.1 : 0;
+      const wheelspinSpike = isDrifting && inputs.throttle ? 0.08 * throttleAmt : 0;
+      const launchSpike = this.clutchLaunchTimer > 0 ? 0.08 : 0;
       const targetRpm = THREE.MathUtils.clamp(
-        0.16 + gearRpmNorm * 0.8 + wheelspinSpike + launchSpike - lowRpmDip,
+        idleRatio +
+          gearRpmNorm * (0.98 - idleRatio) +
+          throttleAmt * 0.03 +
+          wheelspinSpike +
+          launchSpike -
+          lowRpmDip,
         0.09,
         1.0,
       );
-      this.clutchFreeRevRpm = THREE.MathUtils.damp(this.clutchFreeRevRpm, targetRpm, 12, dt);
+      this.clutchFreeRevRpm = THREE.MathUtils.damp(this.clutchFreeRevRpm, targetRpm, 24, dt);
       rpmRatio = this.clutchFreeRevRpm;
     }
 
     if (this.engineRunning && this.isPlaying && rpmRatio >= 0.94 && inputs.throttle) {
-      this.engineHealth = Math.max(0, this.engineHealth - dt * 0.85);
+      this.engineHealth = Math.max(0, this.engineHealth - dt * 0.85 * throttleAmt);
       if (this.revLimiterTimer <= 0) {
         this.revLimiterTimer = 0.22;
         this.audio.playRevLimiter();
@@ -4566,7 +4588,7 @@ export class DriftGameEngine {
     const previewIdle = !this.isPlaying && this.engineRunning;
     this.audio.update(
       rpmRatio,
-      this.engineRunning && inputs.throttle,
+      this.engineRunning ? throttleAmt : 0,
       isSmokeDrifting ? smokeIntensity : 0,
       this.weather,
       this.engineRunning,

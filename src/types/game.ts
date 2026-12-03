@@ -1355,6 +1355,7 @@ export const TOUCH_LAYOUT_PRESETS: Record<'classic' | 'ergonomic' | 'lefthanded'
 
 export interface ControlInputs {
   throttle: boolean;
+  throttleAnalog?: number; // 0 (released) .. 1 (full throttle)
   brake: boolean;
   left: boolean;
   right: boolean;
