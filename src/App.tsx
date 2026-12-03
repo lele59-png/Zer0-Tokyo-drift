@@ -3,6 +3,7 @@ import { DriftGameEngine } from './engine/DriftGameEngine';
 import { GameHud } from './components/GameHud';
 import {
   AtmosphereMode,
+  AutoGearMode,
   BOT_TIERS,
   BotLevel,
   CameraMode,
@@ -15,6 +16,7 @@ import {
   HudTelemetry,
   JAPANESE_CARS,
   LiveryId,
+  ManualGear,
   PHOTO_FILTERS,
   PhotoAlbumEntry,
   PhotoModeState,
@@ -161,7 +163,13 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   dailyChallenge: loadDailyChallengeManagerState().state,
   carSkinId: 'default',
   playerSkinId: 'takumi_hoodie',
-  hasClutch: false,
+  transmission: 'manual',
+  manualGear: '1',
+  autoMode: 'P',
+  effectiveGearNum: 1,
+  rpmActual: 0,
+  redlineRpm: 8200,
+  hasClutch: true,
   clutchPressed: false,
   clutchPrimed: false,
   clutchPressure: 0,
@@ -170,9 +178,20 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   clutchHopActive: false,
   throttlePressed: false,
   throttlePressure: 0,
-  engineRunning: true,
+  engineRunning: false,
   engineStalled: false,
   lowRpmWarning: false,
+  engineHealth: 100,
+  gearboxHealth: 100,
+  clutchHealth: 100,
+  tyreHealth: 100,
+  brakeHealth: 100,
+  fuelLevel: 100,
+  brakeTemp: 0,
+  clutchTemp: 0,
+  gearGrindActive: false,
+  isBrokenDown: false,
+  canRepair: false,
 };
 
 function detectMobileDefaultSettings(): GameSettings {
@@ -492,7 +511,15 @@ export default function App() {
         if (telemetry.photo.active) return;
         setCameraMode((prev) => {
           const next: CameraMode =
-            prev === 'chase' ? 'drift' : prev === 'drift' ? 'hood' : 'chase';
+            prev === 'chase'
+              ? 'drift'
+              : prev === 'drift'
+                ? 'hood'
+                : prev === 'hood'
+                  ? 'cockpit'
+                  : prev === 'cockpit'
+                    ? 'dashboard'
+                    : 'chase';
           engineRef.current?.setCameraMode(next);
           return next;
         });
@@ -520,6 +547,45 @@ export default function App() {
         if (!telemetry.photo.active && !telemetry.replay.active) {
           engineRef.current?.turnIgnition();
         }
+      } else if (e.code === 'KeyF') {
+        if (!telemetry.photo.active && !telemetry.replay.active) {
+          engineRef.current?.repairAndRefuelCar();
+        }
+      } else if (
+        e.code === 'Digit1' ||
+        e.code === 'Digit2' ||
+        e.code === 'Digit3' ||
+        e.code === 'Digit4' ||
+        e.code === 'Digit5' ||
+        e.code === 'Digit6'
+      ) {
+        if (!telemetry.photo.active && !telemetry.replay.active) {
+          engineRef.current?.shiftManualGear(e.code.replace('Digit', '') as ManualGear);
+        }
+      } else if (e.code === 'Digit0' || e.code === 'KeyN') {
+        if (!telemetry.photo.active && !telemetry.replay.active) {
+          if (telemetry.transmission === 'automatic') {
+            engineRef.current?.setAutoMode('N');
+          } else {
+            engineRef.current?.shiftManualGear('N');
+          }
+        }
+      } else if (e.code === 'KeyB') {
+        if (!telemetry.photo.active && !telemetry.replay.active) {
+          if (telemetry.transmission === 'automatic') {
+            engineRef.current?.setAutoMode('R');
+          } else {
+            engineRef.current?.shiftManualGear('R');
+          }
+        }
+      } else if (e.code === 'BracketRight' || e.code === 'KeyZ') {
+        if (!telemetry.photo.active && !telemetry.replay.active) {
+          engineRef.current?.shiftManualStep(1);
+        }
+      } else if (e.code === 'BracketLeft' || e.code === 'KeyX') {
+        if (!telemetry.photo.active && !telemetry.replay.active) {
+          engineRef.current?.shiftManualStep(-1);
+        }
       } else if (e.code === 'KeyV') {
         if (telemetry.photo.active) return;
         if (telemetry.replay.active) {
@@ -546,6 +612,7 @@ export default function App() {
     telemetry.photo.active,
     telemetry.replay.active,
     telemetry.replay.hasBestDrift,
+    telemetry.transmission,
   ]);
 
   const handleStartGame = useCallback(() => {
@@ -649,6 +716,22 @@ export default function App() {
 
   const handleTurnIgnition = useCallback(() => {
     engineRef.current?.turnIgnition();
+  }, []);
+
+  const handleShiftManualGear = useCallback((gear: ManualGear) => {
+    engineRef.current?.shiftManualGear(gear);
+  }, []);
+
+  const handleShiftManualStep = useCallback((delta: 1 | -1) => {
+    engineRef.current?.shiftManualStep(delta);
+  }, []);
+
+  const handleSetAutoMode = useCallback((mode: AutoGearMode) => {
+    engineRef.current?.setAutoMode(mode);
+  }, []);
+
+  const handleRepairAndRefuel = useCallback(() => {
+    engineRef.current?.repairAndRefuelCar();
   }, []);
 
   const handleUpdateSettings = useCallback((next: GameSettings) => {
@@ -1221,6 +1304,10 @@ export default function App() {
           onTouchInput={handleTouchInput}
           onToggleParkBrake={handleToggleParkBrake}
           onTurnIgnition={handleTurnIgnition}
+          onShiftManualGear={handleShiftManualGear}
+          onShiftManualStep={handleShiftManualStep}
+          onSetAutoMode={handleSetAutoMode}
+          onRepairAndRefuel={handleRepairAndRefuel}
           onStartReplay={handleStartReplay}
           onStopReplay={handleStopReplay}
           onToggleReplayPause={handleToggleReplayPause}

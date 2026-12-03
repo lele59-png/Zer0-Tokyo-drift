@@ -77,7 +77,13 @@ export const TRACK_MAPS: TrackMapSpec[] = [
   },
 ];
 
-export type CameraMode = 'chase' | 'drift' | 'hood';
+export type CameraMode = 'chase' | 'drift' | 'hood' | 'cockpit' | 'dashboard';
+
+export type TransmissionType = 'manual' | 'automatic';
+
+export type ManualGear = 'R' | 'N' | '1' | '2' | '3' | '4' | '5' | '6';
+
+export type AutoGearMode = 'P' | 'R' | 'N' | 'D';
 
 export type AtmosphereMode = 'night' | 'sakura';
 
@@ -155,7 +161,12 @@ export interface CarSpec {
   shortLabel: string;
   jpName: string;
   chassis: string;
-  hasClutch?: boolean;
+  transmission: TransmissionType;
+  hasClutch: boolean;
+  idleRpm: number;
+  redlineRpm: number;
+  gearRatios: [number, number, number, number, number, number];
+  reverseRatio: number;
   primaryColor: number;
   secondaryColor: number;
   rimColor: number;
@@ -175,7 +186,13 @@ export const JAPANESE_CARS: CarSpec[] = [
     name: 'Sprinter Trueno AE86',
     shortLabel: 'AE86',
     jpName: 'スプリンタートレノ',
-    chassis: 'Panda Two-Tone · 1.6L 4A-GE',
+    chassis: '6-Speed Manual · 1.6L 4A-GE',
+    transmission: 'manual',
+    hasClutch: true,
+    idleRpm: 950,
+    redlineRpm: 8200,
+    gearRatios: [3.58, 2.24, 1.56, 1.18, 0.94, 0.78],
+    reverseRatio: 3.4,
     primaryColor: 0xf4f5f7,
     secondaryColor: 0x16181d,
     rimColor: 0x2a2d35,
@@ -193,7 +210,13 @@ export const JAPANESE_CARS: CarSpec[] = [
     name: 'Silvia Spec-R S15',
     shortLabel: 'Silvia S15',
     jpName: 'シルビア S15',
-    chassis: 'Pearl Blue · 2.0L SR20DET',
+    chassis: 'Automatik Sport · 2.0L SR20DET',
+    transmission: 'automatic',
+    hasClutch: false,
+    idleRpm: 820,
+    redlineRpm: 7500,
+    gearRatios: [3.32, 2.05, 1.44, 1.09, 0.87, 0.72],
+    reverseRatio: 3.1,
     primaryColor: 0x1d6fd8,
     secondaryColor: 0x12151c,
     rimColor: 0xc29b61,
@@ -211,7 +234,13 @@ export const JAPANESE_CARS: CarSpec[] = [
     name: 'RX-7 Type RS FD3S',
     shortLabel: 'RX-7 FD3S',
     jpName: 'マツダ RX-7',
-    chassis: 'Sunburst Yellow · 13B-REW Rotary',
+    chassis: '6-Speed Manual · 13B-REW Rotary',
+    transmission: 'manual',
+    hasClutch: true,
+    idleRpm: 1050,
+    redlineRpm: 8600,
+    gearRatios: [3.48, 2.16, 1.5, 1.13, 0.89, 0.74],
+    reverseRatio: 3.3,
     primaryColor: 0xfacc15,
     secondaryColor: 0x18181b,
     rimColor: 0x1f242d,
@@ -229,7 +258,13 @@ export const JAPANESE_CARS: CarSpec[] = [
     name: 'Skyline GT-R R34',
     shortLabel: 'GT-R R34',
     jpName: 'スカイライン GT-R',
-    chassis: 'Bayside Blue · 2.6L RB26DETT',
+    chassis: 'Automatik DCT · 2.6L RB26DETT',
+    transmission: 'automatic',
+    hasClutch: false,
+    idleRpm: 850,
+    redlineRpm: 8000,
+    gearRatios: [3.4, 2.1, 1.47, 1.11, 0.88, 0.71],
+    reverseRatio: 3.2,
     primaryColor: 0x0f4ec9,
     secondaryColor: 0x111318,
     rimColor: 0xd4af37,
@@ -248,7 +283,12 @@ export const JAPANESE_CARS: CarSpec[] = [
     shortLabel: 'Supra RZ',
     jpName: 'トヨタ スープラ RZ',
     chassis: '6-Speed Manual Clutch · 3.0L 2JZ-GTE',
+    transmission: 'manual',
     hasClutch: true,
+    idleRpm: 900,
+    redlineRpm: 7800,
+    gearRatios: [3.52, 2.18, 1.52, 1.14, 0.9, 0.72],
+    reverseRatio: 3.35,
     primaryColor: 0xf8fafc,
     secondaryColor: 0x111827,
     rimColor: 0xe2e8f0,
@@ -266,8 +306,13 @@ export const JAPANESE_CARS: CarSpec[] = [
     name: '180SX Type-X RPS13',
     shortLabel: '180SX',
     jpName: 'ニッサン 180SX',
-    chassis: '5-Speed Manual Clutch · 2.0L SR20DET',
+    chassis: '6-Speed Manual Clutch · 2.0L SR20DET',
+    transmission: 'manual',
     hasClutch: true,
+    idleRpm: 920,
+    redlineRpm: 7600,
+    gearRatios: [3.46, 2.14, 1.49, 1.12, 0.89, 0.74],
+    reverseRatio: 3.25,
     primaryColor: 0xe11d48,
     secondaryColor: 0x111827,
     rimColor: 0xfacc15,
@@ -1237,6 +1282,12 @@ export interface HudTelemetry {
   dailyChallenge: DailyChallengeState;
   carSkinId: CarSkinId;
   playerSkinId: PlayerSkinId;
+  transmission: TransmissionType;
+  manualGear: ManualGear;
+  autoMode: AutoGearMode;
+  effectiveGearNum: number;
+  rpmActual: number;
+  redlineRpm: number;
   hasClutch: boolean;
   clutchPressed: boolean;
   clutchPrimed: boolean;
@@ -1249,6 +1300,17 @@ export interface HudTelemetry {
   engineRunning: boolean;
   engineStalled: boolean;
   lowRpmWarning: boolean;
+  engineHealth: number;     // 0..100
+  gearboxHealth: number;    // 0..100
+  clutchHealth: number;     // 0..100
+  tyreHealth: number;       // 0..100
+  brakeHealth: number;      // 0..100
+  fuelLevel: number;        // 0..100
+  brakeTemp: number;        // 0..1
+  clutchTemp: number;       // 0..1
+  gearGrindActive: boolean;
+  isBrokenDown: boolean;
+  canRepair: boolean;
 }
 
 export type TouchButtonId = 'steering' | 'clutch' | 'brake' | 'handbrake' | 'throttle' | 'ignition';

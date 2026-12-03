@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { TougeTrack } from './track';
 import { ProceduralTextures } from './textures';
-import { attachAnimeOutline } from './animeToon';
 
 interface TrafficCarSpec {
   style: 'sedan' | 'coupe' | 'kei' | 'van';
@@ -73,10 +72,10 @@ export class TrafficManager {
     const wheelGeo = trackItem(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 10));
     wheelGeo.rotateZ(Math.PI / 2);
     const wheelMat = trackItem(
-      new THREE.MeshToonMaterial({ color: 0x0f172a, gradientMap: textures.toonGradientMap }),
+      new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.82, metalness: 0.1 }),
     );
     const glassMat = trackItem(
-      new THREE.MeshToonMaterial({ color: 0x0f2136, gradientMap: textures.toonGradientMap }),
+      new THREE.MeshStandardMaterial({ color: 0x0f2136, roughness: 0.08, metalness: 0.6, envMapIntensity: 1.4 }),
     );
     const shadowGeo = trackItem(new THREE.PlaneGeometry(2.3, 4.6));
     shadowGeo.rotateX(-Math.PI / 2);
@@ -102,9 +101,13 @@ export class TrafficManager {
       const root = new THREE.Group();
 
       const bodyMat = trackItem(
-        new THREE.MeshToonMaterial({
+        new THREE.MeshPhysicalMaterial({
           color: spec.bodyColor,
-          gradientMap: textures.toonGradientMap,
+          metalness: 0.36,
+          roughness: 0.24,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.12,
+          envMapIntensity: 1.25,
         }),
       );
       const brakeMat = trackItem(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
@@ -119,7 +122,6 @@ export class TrafficManager {
       const lowerGeo = trackItem(new THREE.BoxGeometry(spec.width, lowerH, spec.length));
       const lowerMesh = new THREE.Mesh(lowerGeo, bodyMat);
       lowerMesh.position.y = 0.32 + lowerH * 0.5;
-      attachAnimeOutline(lowerMesh, 0.025, this.disposables);
       root.add(lowerMesh);
 
       // Cabin greenhouse

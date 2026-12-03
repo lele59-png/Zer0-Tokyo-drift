@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AtmosphereMode,
+  AutoGearMode,
   BOT_TIERS,
   BotLevel,
   BotTierSpec,
@@ -22,6 +23,7 @@ import {
   HudTelemetry,
   JAPANESE_CARS,
   LiveryId,
+  ManualGear,
   PHOTO_FILTERS,
   PhotoFilterId,
   PhotoModeState,
@@ -334,7 +336,7 @@ export class DriftGameEngine {
   private clutchKickTimer = 0;
   private clutchLaunchTimer = 0;
   private clutchFreeRevRpm = 0.2;
-  private engineRunning = true;
+  private engineRunning = false;
   private engineStalled = false;
   private lowRpmStallTimer = 0;
   private lowRpmWarning = false;
@@ -348,6 +350,24 @@ export class DriftGameEngine {
   private throttlePressure = 0;
   private clutchPressure = 0;
   private lastClutchHeldAtMs = 0;
+
+  // Forza Realistic Transmission, Wear, Thermal & Fuel State
+  private manualGear: ManualGear = '1';
+  private autoMode: AutoGearMode = 'P';
+  private effectiveAutoGear = 1;
+  private actualRpm = 950;
+  private engineHealth = 100;
+  private gearboxHealth = 100;
+  private clutchHealth = 100;
+  private tyreHealth = 100;
+  private brakeHealth = 100;
+  private fuelLevel = 100;
+  private brakeTemp = 0;
+  private clutchTemp = 0;
+  private gearGrindTimer = 0;
+  private revLimiterTimer = 0;
+  private shiftDelayTimer = 0;
+  private autoShiftCooldown = 0;
 
   // Replay recording & playback state
   private readonly replayRecorder = new ReplayRecorder();
@@ -803,8 +823,13 @@ export class DriftGameEngine {
       this.audio.setBackgrounded(document.hidden);
       this.audio.setEngineActive(!document.hidden && !this.photoModeActive && !this.replayActive);
       this.audio.unlock();
-      if (this.carSpec.hasClutch && !this.engineRunning) {
-        this.triggerEvent('TEKAN KLAC (Q) + KUNCI (E) HIDUPKAN ENJIN', 'amber');
+      if (!this.engineRunning) {
+        this.triggerEvent(
+          this.carSpec.transmission === 'manual'
+            ? 'TEKAN KLAC (≥45%) + KUNCI (E) HIDUPKAN ENJIN'
+            : 'GEAR P/N + TEKAN KUNCI (E) HIDUPKAN ENJIN',
+          'amber',
+        );
       }
       if (this.gameMode === 'race' && this.racePhase === 'idle') {
         this.racePhase = 'countdown';
@@ -906,8 +931,6 @@ export class DriftGameEngine {
   public startRace(): void {
     if (this.photoModeActive) this.exitPhotoMode();
     if (this.replayActive) this.stopReplay();
-    const wasPlaying = this.isPlaying;
-    const wasEngineRunning = this.engineRunning;
     this.gameMode = 'race';
     this.tributePhase = 'idle';
     this.audio.stopTributeMusic();
@@ -915,8 +938,16 @@ export class DriftGameEngine {
     if (this.friendRig) this.friendRig.root.visible = false;
     if (!this.botRig) this.rebuildBotRig();
     this.resetCarToStart();
-    if (!wasPlaying && this.carSpec.hasClutch) {
-      this.engineRunning = wasEngineRunning;
+    if (this.isBrokenDown()) {
+      this.repairAndRefuelCar();
+    }
+    this.engineRunning = true;
+    this.engineStalled = false;
+    if (this.carSpec.transmission === 'automatic') {
+      this.autoMode = 'D';
+      this.effectiveAutoGear = 1;
+    } else {
+      this.manualGear = '1';
     }
     this.isPlaying = true;
     this.audio.unlock();
@@ -924,16 +955,12 @@ export class DriftGameEngine {
     this.raceCountdownTimer = 3.0;
     this.raceGoTimer = 0;
     this.raceLastBeep = 4;
-    if (this.carSpec.hasClutch && !this.engineRunning) {
-      this.triggerEvent('TEKAN KLAC (Q) + KUNCI (E) HIDUPKAN ENJIN', 'amber');
-    }
+    this.hudEmitTimer = 1;
   }
 
   public restartTributeScene(): void {
     if (this.photoModeActive) this.exitPhotoMode();
     if (this.replayActive) this.stopReplay();
-    const wasPlaying = this.isPlaying;
-    const wasEngineRunning = this.engineRunning;
     this.gameMode = 'tribute';
     if (this.mapId !== 'crossroads') {
       this.swapTrackMap('crossroads');
@@ -942,8 +969,16 @@ export class DriftGameEngine {
     if (!this.friendRig) this.rebuildFriendRig();
     this.isPlaying = true;
     this.resetCarToStart();
-    if (!wasPlaying && this.carSpec.hasClutch) {
-      this.engineRunning = wasEngineRunning;
+    if (this.isBrokenDown()) {
+      this.repairAndRefuelCar();
+    }
+    this.engineRunning = true;
+    this.engineStalled = false;
+    if (this.carSpec.transmission === 'automatic') {
+      this.autoMode = 'D';
+      this.effectiveAutoGear = 1;
+    } else {
+      this.manualGear = '1';
     }
     this.tributePhase = 'oneway';
     this.audio.setTributeMusicEmphasis('cruise');
@@ -959,6 +994,13 @@ export class DriftGameEngine {
       this.setGameMode('tribute');
     }
     this.isPlaying = true;
+    this.engineRunning = true;
+    this.engineStalled = false;
+    if (this.carSpec.transmission === 'automatic') {
+      this.autoMode = 'D';
+    } else {
+      this.manualGear = '3';
+    }
     this.audio.unlock();
     if (!this.audio.isTributeMusicPlaying()) {
       this.audio.startTributeMusic(false);
@@ -1200,7 +1242,23 @@ export class DriftGameEngine {
     this.clutchKickTimer = 0;
     this.clutchLaunchTimer = 0;
     this.clutchFreeRevRpm = 0.2;
-    this.engineRunning = !this.carSpec.hasClutch;
+    this.manualGear = this.carSpec.transmission === 'manual' ? '1' : 'N';
+    this.autoMode = this.carSpec.transmission === 'automatic' ? 'P' : 'N';
+    this.effectiveAutoGear = 1;
+    this.actualRpm = 0;
+    this.engineHealth = 100;
+    this.gearboxHealth = 100;
+    this.clutchHealth = 100;
+    this.tyreHealth = 100;
+    this.brakeHealth = 100;
+    this.fuelLevel = 100;
+    this.brakeTemp = 0;
+    this.clutchTemp = 0;
+    this.gearGrindTimer = 0;
+    this.revLimiterTimer = 0;
+    this.shiftDelayTimer = 0;
+    this.autoShiftCooldown = 0;
+    this.engineRunning = false;
     this.engineStalled = false;
     this.lowRpmStallTimer = 0;
     this.lowRpmWarning = false;
@@ -1268,6 +1326,13 @@ export class DriftGameEngine {
       !this.replayActive &&
       (!this.isPlaying || (this.isParked && this.tributePhase !== 'cinematic'));
     this.carRig.driver.setMode(showOutside ? 'outside' : 'inside');
+    const isInteriorCam =
+      this.isPlaying &&
+      !this.isParked &&
+      !this.replayActive &&
+      !this.photoModeActive &&
+      (this.cameraMode === 'cockpit' || this.cameraMode === 'dashboard');
+    this.carRig.driver.seatedHead.visible = !isInteriorCam;
     this.carRig.driver.updateIdle(
       this.animTime,
       this.steerAngle,
@@ -1372,11 +1437,206 @@ export class DriftGameEngine {
     return this.lastClutchHeldAtMs > 0 && performance.now() - this.lastClutchHeldAtMs <= 2500;
   }
 
+  private isBrokenDown(): boolean {
+    return (
+      this.engineHealth <= 0 ||
+      this.fuelLevel <= 0 ||
+      this.gearboxHealth <= 0 ||
+      (this.carSpec.transmission === 'manual' && this.clutchHealth <= 0)
+    );
+  }
+
+  private canRepairNow(): boolean {
+    return (
+      this.engineHealth < 98 ||
+      this.gearboxHealth < 98 ||
+      (this.carSpec.transmission === 'manual' && this.clutchHealth < 98) ||
+      this.tyreHealth < 98 ||
+      this.brakeHealth < 98 ||
+      this.fuelLevel < 95
+    );
+  }
+
+  public repairAndRefuelCar(): void {
+    if (this.replayActive || this.photoModeActive) return;
+    this.engineHealth = 100;
+    this.gearboxHealth = 100;
+    this.clutchHealth = 100;
+    this.tyreHealth = 100;
+    this.brakeHealth = 100;
+    this.fuelLevel = 100;
+    this.brakeTemp = 0;
+    this.clutchTemp = 0;
+    this.gearGrindTimer = 0;
+    this.engineStalled = false;
+    this.carRig.brakeDiscMaterial.emissiveIntensity = 0;
+    this.audio.unlock();
+    this.audio.playGearShift(false);
+    this.triggerEvent('KERETA DIBAIKI & TANGKI MINYAK PENUH (100%)!', 'cyan');
+    this.hudEmitTimer = 1;
+  }
+
+  public shiftManualGear(gear: ManualGear): void {
+    if (this.replayActive || this.photoModeActive) return;
+    if (this.carSpec.transmission !== 'manual') return;
+    if (gear === this.manualGear) return;
+
+    this.audio.unlock();
+
+    if (this.gearboxHealth <= 0) {
+      this.audio.playGearGrind();
+      this.gearGrindTimer = 0.55;
+      this.triggerEvent('GEARBOX ROSAK TERUK! TEKAN BAIKI KERETA', 'red');
+      this.hudEmitTimer = 1;
+      return;
+    }
+
+    const clutchIn =
+      this.clutchLevel >= 0.48 ||
+      (this.touchInputs.clutchAnalog ?? 0) >= 0.48 ||
+      this.keysDown.has('KeyQ') ||
+      this.keysDown.has('KeyK') ||
+      this.touchInputs.clutch;
+
+    if (!clutchIn) {
+      this.gearboxHealth = Math.max(0, this.gearboxHealth - 9);
+      this.gearGrindTimer = 0.55;
+      this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.35);
+      this.audio.playGearGrind();
+      this.triggerEvent(
+        `TUKAR GEAR TANPA KLAC! GEARBOX ROSAK (${Math.round(this.gearboxHealth)}%)`,
+        'red',
+      );
+      this.hudEmitTimer = 1;
+      return;
+    }
+
+    // Damaged gearbox (<45%) resists smooth shifting
+    if (this.gearboxHealth < 45 && Math.random() < (45 - this.gearboxHealth) / 55) {
+      this.gearGrindTimer = 0.42;
+      this.audio.playGearGrind();
+      this.triggerEvent('GEAR SUKAR MASUK · GEARBOX HAUS!', 'amber');
+      this.hudEmitTimer = 1;
+      return;
+    }
+
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const vForward = this.vel.x * _vFwd.x + this.vel.z * _vFwd.z;
+    const speedKmh = Math.abs(vForward) * 3.6;
+
+    if (gear === 'R' && vForward > 2.2) {
+      this.gearboxHealth = Math.max(0, this.gearboxHealth - 14);
+      this.gearGrindTimer = 0.65;
+      this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.42);
+      this.audio.playGearGrind();
+      this.triggerEvent('BAHAYA! TIDAK BOLEH MASUK R SEMASA MAJU', 'red');
+      this.hudEmitTimer = 1;
+      return;
+    }
+
+    if (gear !== 'N' && gear !== 'R' && vForward < -2.2) {
+      this.gearboxHealth = Math.max(0, this.gearboxHealth - 12);
+      this.gearGrindTimer = 0.55;
+      this.audio.playGearGrind();
+      this.triggerEvent('BERHENTI DAHULU SEBELUM TUKAR DARI REVERSE', 'red');
+      this.hudEmitTimer = 1;
+      return;
+    }
+
+    // Check gear vs road speed mismatch (over-rev warning / money shift)
+    if (gear !== 'N' && gear !== 'R') {
+      const gNum = parseInt(gear, 10);
+      const gearRatio = this.carSpec.gearRatios[gNum - 1];
+      const topRatio = this.carSpec.gearRatios[5];
+      const gearTopSpeed = this.carSpec.maxSpeed * (topRatio / gearRatio);
+      const predictedRpmNorm = Math.max(0, vForward) / Math.max(4, gearTopSpeed);
+      if (predictedRpmNorm > 1.18) {
+        this.engineHealth = Math.max(0, this.engineHealth - 8);
+        this.gearboxHealth = Math.max(0, this.gearboxHealth - 6);
+        this.gearGrindTimer = 0.5;
+        this.audio.playGearGrind();
+        this.audio.playRevLimiter();
+        this.triggerEvent(`OVER-REV! KELAJUAN TERLALU TINGGI UNTUK GEAR ${gear}`, 'red');
+      } else if (speedKmh < 8 && gNum >= 4) {
+        this.triggerEvent(`GEAR ${gear} TERLALU TINGGI · MUDAH MATI`, 'amber');
+      }
+    }
+
+    this.manualGear = gear;
+    this.shiftDelayTimer = 0.12;
+    this.audio.playGearShift(true);
+    this.hudEmitTimer = 1;
+  }
+
+  public shiftManualStep(delta: 1 | -1): void {
+    if (this.replayActive || this.photoModeActive) return;
+    if (this.carSpec.transmission === 'automatic') {
+      const autoOrder: AutoGearMode[] = ['P', 'R', 'N', 'D'];
+      const curIdx = autoOrder.indexOf(this.autoMode);
+      const nextIdx = THREE.MathUtils.clamp(curIdx + delta, 0, autoOrder.length - 1);
+      this.setAutoMode(autoOrder[nextIdx]);
+      return;
+    }
+    const order: ManualGear[] = ['R', 'N', '1', '2', '3', '4', '5', '6'];
+    const curIdx = order.indexOf(this.manualGear);
+    const nextIdx = THREE.MathUtils.clamp(curIdx + delta, 0, order.length - 1);
+    this.shiftManualGear(order[nextIdx]);
+  }
+
+  public setAutoMode(mode: AutoGearMode): void {
+    if (this.replayActive || this.photoModeActive) return;
+    if (this.carSpec.transmission !== 'automatic') return;
+    if (mode === this.autoMode) return;
+
+    this.audio.unlock();
+    _vFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const vForward = this.vel.x * _vFwd.x + this.vel.z * _vFwd.z;
+    const speedKmh = this.vel.length() * 3.6;
+
+    if (mode === 'P' && speedKmh > 6) {
+      this.audio.playGearGrind();
+      this.triggerEvent('PERLAHANKAN KERETA (<6 KM/J) UNTUK MASUK P', 'amber');
+      this.hudEmitTimer = 1;
+      return;
+    }
+    if (mode === 'R' && vForward > 2.5) {
+      this.audio.playGearGrind();
+      this.triggerEvent('BERHENTI DAHULU UNTUK TUKAR KE R', 'red');
+      this.hudEmitTimer = 1;
+      return;
+    }
+    if (mode === 'D' && vForward < -2.5) {
+      this.audio.playGearGrind();
+      this.triggerEvent('BERHENTI DAHULU UNTUK TUKAR KE D', 'red');
+      this.hudEmitTimer = 1;
+      return;
+    }
+
+    this.autoMode = mode;
+    if (mode === 'D') {
+      this.effectiveAutoGear = Math.max(1, this.effectiveAutoGear);
+    }
+    this.shiftDelayTimer = 0.08;
+    this.audio.playGearShift(false);
+    this.triggerEvent(
+      mode === 'P'
+        ? 'TRANSMISI: P (PARKING)'
+        : mode === 'R'
+          ? 'TRANSMISI: R (REVERSE)'
+          : mode === 'N'
+            ? 'TRANSMISI: N (NEUTRAL)'
+            : 'TRANSMISI: D (DRIVE)',
+      'cyan',
+    );
+    this.hudEmitTimer = 1;
+  }
+
   public turnIgnition(): boolean {
-    if (!this.carSpec.hasClutch || this.replayActive || this.photoModeActive) {
+    if (this.replayActive || this.photoModeActive) {
       return false;
     }
     this.audio.unlock();
+
     if (this.engineRunning) {
       const speedKmh = this.vel.length() * 3.6;
       if (speedKmh < 4) {
@@ -1386,6 +1646,7 @@ export class DriftGameEngine {
         this.lowRpmStallTimer = 0;
         this.clutchFreeRevRpm = 0;
         this.parkedRevRpm = 0;
+        this.actualRpm = 0;
         this.exhaustFlameTimer = 0;
         this.audio.playEngineStall();
         this.triggerEvent('ENJIN DIMATIKAN · TEKAN KUNCI UNTUK HIDUPKAN', 'amber');
@@ -1397,21 +1658,60 @@ export class DriftGameEngine {
       return true;
     }
 
-    // Kunci kini boleh ON terus tanpa perlu tekan klac!
+    if (this.engineHealth <= 0 || this.fuelLevel <= 0) {
+      this.audio.playIgnitionFail();
+      this.triggerEvent(
+        this.fuelLevel <= 0
+          ? 'MINYAK HABIS! TEKAN BAIKI & ISI MINYAK'
+          : 'ENJIN ROSAK TERUK! TEKAN BAIKI KERETA',
+        'red',
+      );
+      this.hudEmitTimer = 1;
+      return false;
+    }
+
+    if (this.carSpec.transmission === 'manual') {
+      const clutchHeldForStart =
+        this.clutchLevel >= 0.42 ||
+        (this.touchInputs.clutchAnalog ?? 0) >= 0.42 ||
+        this.keysDown.has('KeyQ') ||
+        this.keysDown.has('KeyK') ||
+        this.touchInputs.clutch;
+      if (!clutchHeldForStart) {
+        this.audio.playIgnitionFail();
+        this.triggerEvent('MANUAL: TEKAN KLAC (≥45%) SAMBIL TEKAN KUNCI (E)!', 'amber');
+        this.hudEmitTimer = 1;
+        return false;
+      }
+    } else {
+      if (this.autoMode !== 'P' && this.autoMode !== 'N') {
+        this.audio.playIgnitionFail();
+        this.triggerEvent('AUTOMATIK: TUKAR GEAR KE P ATAU N UNTUK HIDUPKAN ENJIN!', 'amber');
+        this.hudEmitTimer = 1;
+        return false;
+      }
+    }
+
     this.engineRunning = true;
     this.engineStalled = false;
     this.lastClutchHeldAtMs = 0;
     this.lowRpmStallTimer = 0;
     this.lowRpmWarning = false;
     this.wasCruisingInGear = false;
-    this.clutchLaunchPrimed = false;
+    this.clutchLaunchPrimed = this.carSpec.transmission === 'manual';
     this.clutchBiteZonePeak = 0;
     this.postIgnitionGraceTimer = 1.65;
     this.clutchFreeRevRpm = 0.44;
+    this.actualRpm = this.carSpec.idleRpm * 1.45;
     this.exhaustFlameTimer = 0.14;
     this.audio.setEngineActive(!document.hidden && !this.photoModeActive && !this.replayActive);
     this.audio.playStarterStart();
-    this.triggerEvent('ENJIN HIDUP! NAIKKAN KLAC SEDIKIT + GAS UNTUK JALAN', 'cyan');
+    this.triggerEvent(
+      this.carSpec.transmission === 'manual'
+        ? `ENJIN HIDUP! MASUK GEAR ${this.manualGear === 'N' ? '1' : this.manualGear} · LEPAS KLAC PELAN² + GAS`
+        : 'ENJIN HIDUP! TUKAR GEAR KE D UNTUK MEMANDU',
+      'cyan',
+    );
     this.hudEmitTimer = 1;
     return true;
   }
@@ -1433,6 +1733,7 @@ export class DriftGameEngine {
     this.shiftBogTimer = 0;
     this.clutchFreeRevRpm = 0;
     this.parkedRevRpm = 0;
+    this.actualRpm = 0;
     this.exhaustFlameTimer = 0;
     this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.24);
     this.audio.playEngineStall();
@@ -2288,6 +2589,15 @@ export class DriftGameEngine {
     this.clutchKickTimer = 0;
     this.clutchLaunchTimer = 0;
     this.clutchFreeRevRpm = 0.2;
+    this.manualGear = this.carSpec.transmission === 'manual' ? '1' : 'N';
+    this.autoMode = this.carSpec.transmission === 'automatic' ? 'P' : 'N';
+    this.effectiveAutoGear = 1;
+    this.brakeTemp = 0;
+    this.clutchTemp = 0;
+    this.gearGrindTimer = 0;
+    this.revLimiterTimer = 0;
+    this.shiftDelayTimer = 0;
+    this.autoShiftCooldown = 0;
     this.lowRpmStallTimer = 0;
     this.lowRpmWarning = false;
     this.wasCruisingInGear = false;
@@ -2298,11 +2608,15 @@ export class DriftGameEngine {
     this.lastShiftGearNum = 1;
     this.carRig.chassisGroup.position.y = 0;
     if (!this.isPlaying) {
-      this.engineRunning = !this.carSpec.hasClutch;
+      this.engineRunning = false;
       this.engineStalled = false;
+      this.actualRpm = 0;
     } else if (this.gameMode === 'race' || this.gameMode === 'tribute') {
       this.engineRunning = true;
       this.engineStalled = false;
+      if (this.carSpec.transmission === 'automatic') {
+        this.autoMode = 'D';
+      }
     }
     this.cameraShakeIntensity = 0;
     this.cameraShakeImpact = 0;
@@ -2454,6 +2768,23 @@ export class DriftGameEngine {
           : groundHex;
     this.track.groundMaterial.color.setHex(finalGroundHex);
     this.track.roadMaterial.color.setHex(roadHex);
+    if (weather === 'rain') {
+      this.track.roadMaterial.roughness = 0.24;
+      this.track.roadMaterial.metalness = 0.28;
+      this.track.roadMaterial.envMapIntensity = 1.65;
+    } else if (weather === 'snow') {
+      this.track.roadMaterial.roughness = 0.38;
+      this.track.roadMaterial.metalness = 0.14;
+      this.track.roadMaterial.envMapIntensity = 1.1;
+    } else if (weather === 'fog') {
+      this.track.roadMaterial.roughness = 0.58;
+      this.track.roadMaterial.metalness = 0.12;
+      this.track.roadMaterial.envMapIntensity = 0.85;
+    } else {
+      this.track.roadMaterial.roughness = 0.86;
+      this.track.roadMaterial.metalness = 0.08;
+      this.track.roadMaterial.envMapIntensity = 0.6;
+    }
     this.track.fujiSnowMaterial.emissiveIntensity = fujiSnowEmissive;
     this.carHeadlight.intensity = headlightSpot;
     this.carRig.headlightMaterial.emissiveIntensity = headlightMatIntensity;
@@ -2600,6 +2931,8 @@ export class DriftGameEngine {
 
     // Weather grip & surface traction modifiers
     const wSpec = WEATHER_SPECS[this.weather];
+    const isManual = this.carSpec.transmission === 'manual';
+    const brokenDown = this.isBrokenDown();
 
     // Manual Variable Clutch, Progressive Bite Zone, Sudden Drop Jump/Stall & Gear Shift logic
     const clutchSens = THREE.MathUtils.clamp(this.settings.clutchSensitivity ?? 1.0, 0.4, 2.0);
@@ -2610,6 +2943,10 @@ export class DriftGameEngine {
     this.shiftBogTimer = Math.max(0, this.shiftBogTimer - dt);
     this.clutchHopTimer = Math.max(0, this.clutchHopTimer - dt);
     this.standstillGasWarnCooldown = Math.max(0, this.standstillGasWarnCooldown - dt);
+    this.gearGrindTimer = Math.max(0, this.gearGrindTimer - dt);
+    this.revLimiterTimer = Math.max(0, this.revLimiterTimer - dt);
+    this.shiftDelayTimer = Math.max(0, this.shiftDelayTimer - dt);
+    this.autoShiftCooldown = Math.max(0, this.autoShiftCooldown - dt);
 
     const isKeyClutch =
       Boolean(this.carSpec.hasClutch) &&
@@ -2681,18 +3018,74 @@ export class DriftGameEngine {
       this.clutchLaunchPrimed = false;
     }
 
-    const currentGearBandNum = Math.min(
-      6,
-      Math.max(1, Math.floor(THREE.MathUtils.clamp(speed / this.carSpec.maxSpeed, 0, 1) * 5.6) + 1),
-    );
-    if (this.carSpec.hasClutch && this.engineRunning && !clutchHeld && this.isPlaying) {
-      if (currentGearBandNum > this.lastShiftGearNum && speedKmh > 22) {
-        this.shiftBogTimer = 0.24;
+    // Automatic transmission 6-speed adaptive shifting in D mode
+    if (!isManual && this.autoMode === 'D' && this.engineRunning && !this.isParked && !isCountingDown && this.isPlaying) {
+      if (this.autoShiftCooldown <= 0) {
+        const g = THREE.MathUtils.clamp(this.effectiveAutoGear, 1, 6);
+        const topRatio = this.carSpec.gearRatios[5];
+        const curTopSpeed = this.carSpec.maxSpeed * (topRatio / this.carSpec.gearRatios[g - 1]);
+        const rpmNorm = Math.max(0, vForward) / Math.max(4, curTopSpeed);
+        const upshiftThresh = inputs.throttle ? 0.9 : 0.72;
+        if (g < 6 && rpmNorm > upshiftThresh && vForward > 3) {
+          this.effectiveAutoGear = g + 1;
+          this.autoShiftCooldown = 0.28;
+          this.shiftDelayTimer = 0.08;
+          this.audio.playGearShift(false);
+        } else if (g > 1) {
+          const prevTopSpeed = this.carSpec.maxSpeed * (topRatio / this.carSpec.gearRatios[g - 2]);
+          const prevRpmNorm = Math.max(0, vForward) / Math.max(4, prevTopSpeed);
+          const downshiftThresh = inputs.throttle ? 0.76 : 0.6;
+          if (vForward < 1.2) {
+            this.effectiveAutoGear = 1;
+            this.autoShiftCooldown = 0.22;
+          } else if (prevRpmNorm < downshiftThresh) {
+            this.effectiveAutoGear = g - 1;
+            this.autoShiftCooldown = 0.26;
+            this.shiftDelayTimer = 0.07;
+            this.audio.playGearShift(false);
+          }
+        }
       }
-      this.lastShiftGearNum = currentGearBandNum;
+    } else if (!isManual && this.autoMode !== 'D') {
+      this.effectiveAutoGear = 1;
     }
 
-    // Track partial/full clutch lift and evaluate release behavior
+    // Damaged Manual Gearbox (<35%) can pop out of gear under hard load
+    if (
+      isManual &&
+      this.isPlaying &&
+      this.gearboxHealth < 35 &&
+      this.manualGear !== 'N' &&
+      this.manualGear !== 'R' &&
+      inputs.throttle &&
+      !clutchHeld &&
+      Math.random() < dt * ((35 - this.gearboxHealth) / 35) * 0.45
+    ) {
+      this.manualGear = 'N';
+      this.gearGrindTimer = 0.48;
+      this.audio.playGearGrind();
+      this.triggerEvent('GEAR TERLEPAS KE N · GEARBOX ROSAK!', 'red');
+    }
+
+    const isNeutralGear = isManual
+      ? this.manualGear === 'N'
+      : this.autoMode === 'P' || this.autoMode === 'N';
+    const isReverseGear = isManual ? this.manualGear === 'R' : this.autoMode === 'R';
+    const activeGearNum = isManual
+      ? this.manualGear >= '1' && this.manualGear <= '6'
+        ? parseInt(this.manualGear, 10)
+        : 1
+      : this.effectiveAutoGear;
+    const isAutoParkLocked = !isManual && this.autoMode === 'P';
+
+    if (isManual && this.engineRunning && !clutchHeld && this.isPlaying) {
+      if (activeGearNum > this.lastShiftGearNum && speedKmh > 18) {
+        this.shiftBogTimer = 0.16;
+      }
+      this.lastShiftGearNum = activeGearNum;
+    }
+
+    // Track partial/full clutch lift and evaluate release behavior (Manual cars only, active in gear)
     if (this.carSpec.hasClutch && this.clutchLevel >= 0.14 && !this.isParked && !isCountingDown) {
       this.clutchLaunchPrimed = true;
       this.clutchBiteZonePeak = Math.max(this.clutchBiteZonePeak, this.clutchLevel);
@@ -2716,7 +3109,7 @@ export class DriftGameEngine {
       !isCountingDown
     ) {
       // Clutch was raised ("sedikit" or full) and just released down to 0%
-      if (this.engineRunning && this.isPlaying) {
+      if (this.engineRunning && this.isPlaying && !isNeutralGear) {
         const justStartedAtRest =
           this.postIgnitionGraceTimer > 0 && speedKmh < 3.5 && !inputs.brake && !inputs.throttle && this.clutchDropRate < 2.2;
         const suddenThreshold = 2.15 / Math.sqrt(clutchSens);
@@ -2738,12 +3131,14 @@ export class DriftGameEngine {
                   : 'ENJIN MATI · TEKAN GAS BILA LEPAS KLAC!',
               );
             } else if (isSuddenDrop && this.clutchBiteZonePeak >= 0.22) {
-              // Released clutch suddenly WITH GAS -> car jumps/lurches forward suddenly!
+              // Released clutch suddenly WITH GAS -> car jumps/lurches forward or backward suddenly!
+              const jumpDir = isReverseGear ? -1 : 1;
               const jumpImpulse =
-                (4.3 + this.clutchBiteZonePeak * 3.5) * THREE.MathUtils.clamp(clutchSens, 0.75, 1.35);
+                jumpDir * (4.3 + this.clutchBiteZonePeak * 3.5) * THREE.MathUtils.clamp(clutchSens, 0.75, 1.35);
               vForward += jumpImpulse;
+              this.clutchHealth = Math.max(0, this.clutchHealth - 1.4);
               this.clutchHopTimer = this.clutchHopDuration;
-              this.bodyPitch = -0.068;
+              this.bodyPitch = isReverseGear ? 0.068 : -0.068;
               this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.36);
               this.exhaustFlameTimer = 0.18;
               this.clutchLaunchTimer = 0.36;
@@ -2763,8 +3158,8 @@ export class DriftGameEngine {
           } else if (inputs.throttle && this.clutchHeldDuration >= 0.08) {
             this.gearShiftBoostTimer = 0.62;
             this.shiftBogTimer = 0;
-            this.lastShiftGearNum = currentGearBandNum;
-            this.triggerEvent(`GEAR ${currentGearBandNum} · KLAC LANCAR`, 'cyan');
+            this.lastShiftGearNum = activeGearNum;
+            this.triggerEvent(`GEAR ${this.manualGear} · KLAC LANCAR`, 'cyan');
           }
         }
       }
@@ -2781,6 +3176,7 @@ export class DriftGameEngine {
       this.carSpec.hasClutch &&
       this.engineRunning &&
       this.isPlaying &&
+      !isNeutralGear &&
       inputs.throttle &&
       this.clutchLevel >= 0.08 &&
       this.clutchLevel < 0.72 &&
@@ -2794,6 +3190,7 @@ export class DriftGameEngine {
     // Low RPM Engine Stall check when clutch is fully engaged in gear at very low speed
     if (
       this.carSpec.hasClutch &&
+      !isNeutralGear &&
       this.engineRunning &&
       this.isPlaying &&
       !this.isParked &&
@@ -2804,16 +3201,22 @@ export class DriftGameEngine {
       if (speedKmh >= 14) {
         this.wasCruisingInGear = true;
       }
-      const brakingToStopInGear = inputs.brake && vForward > 0.4 && speedKmh < 12;
+      const wrongHighGearFromStop =
+        !isReverseGear && activeGearNum >= 4 && speedKmh < 12 && inputs.throttle;
+      const brakingToStopInGear = inputs.brake && Math.abs(vForward) > 0.4 && speedKmh < 12;
       const luggingInGear = this.wasCruisingInGear && speedKmh < 10 && !inputs.throttle;
       const handbrakeDragInGear =
         this.wasCruisingInGear && inputs.handbrake && speedKmh < 11 && !inputs.throttle;
 
-      if (brakingToStopInGear || luggingInGear || handbrakeDragInGear) {
-        this.lowRpmStallTimer += dt;
+      if (brakingToStopInGear || luggingInGear || handbrakeDragInGear || wrongHighGearFromStop) {
+        this.lowRpmStallTimer += dt * (wrongHighGearFromStop ? 1.35 : 1.0);
         this.lowRpmWarning = this.lowRpmStallTimer > 0.08;
         if (this.lowRpmStallTimer >= 0.48) {
-          this.stallEngine('ENJIN MATI · RPM TERLALU RENDAH');
+          this.stallEngine(
+            wrongHighGearFromStop
+              ? `ENJIN MATI · GEAR ${this.manualGear} TERLALU TINGGI!`
+              : 'ENJIN MATI · RPM TERLALU RENDAH',
+          );
         }
       } else {
         this.lowRpmStallTimer = Math.max(0, this.lowRpmStallTimer - dt * 2.5);
@@ -2824,69 +3227,113 @@ export class DriftGameEngine {
       this.lowRpmWarning = false;
     }
 
-    // Standstill launch guard: to move off from stop, must raise clutch slightly + gas + lower slowly
+    // Standstill launch guard (Manual in gear only; Neutral never forces launch guard)
     const needsStandstillClutch =
       Boolean(this.carSpec.hasClutch) &&
+      !isNeutralGear &&
       speedKmh < 5.0 &&
       !this.wasCruisingInGear &&
       !this.clutchLaunchPrimed &&
       this.clutchLevel < 0.12;
 
-    // Acceleration & Braking / Reverse (biteCoupling scales torque in Bite Zone; standstill requires priming clutch)
+    // Component health & thermal modifiers
+    const engineHealthFactor = 0.42 + 0.58 * (this.engineHealth / 100);
+    const clutchHealthFactor = isManual ? 0.45 + 0.55 * (this.clutchHealth / 100) : 1.0;
+    const brakeHealthFactor = 0.45 + 0.55 * (this.brakeHealth / 100);
+    const brakeFadeFactor =
+      this.brakeTemp > 0.75 ? Math.max(0.45, 1 - (this.brakeTemp - 0.75) * 1.45) : 1.0;
+    const tyreHealthFactor = 0.52 + 0.48 * (this.tyreHealth / 100);
+    const effectiveBrakeMult = wSpec.brakeMultiplier * brakeHealthFactor * brakeFadeFactor;
+
+    const gearRatioIdx = THREE.MathUtils.clamp(activeGearNum - 1, 0, 5);
+    const gearRatio = this.carSpec.gearRatios[gearRatioIdx];
+    const topGearRatio = this.carSpec.gearRatios[5];
+    const gearTopSpeed = this.carSpec.maxSpeed * (topGearRatio / gearRatio);
+    const gearRpmNorm =
+      isReverseGear
+        ? THREE.MathUtils.clamp(Math.abs(Math.min(0, vForward)) / 15.5, 0, 1.15)
+        : THREE.MathUtils.clamp(Math.max(0, vForward) / Math.max(5, gearTopSpeed), 0, 1.15);
+
+    // Realistic Gear-Ratio Torque Curve, Reverse Gear & Foot Braking
     let accelForce = 0;
-    if (this.engineRunning && inputs.throttle && !clutchFullyDisengaged) {
+    if (this.engineRunning && !brokenDown && inputs.throttle && !clutchFullyDisengaged && !isNeutralGear) {
       if (needsStandstillClutch) {
         accelForce = 0;
         if (this.isPlaying && !this.isParked && !isCountingDown && this.standstillGasWarnCooldown <= 0) {
           this.standstillGasWarnCooldown = 1.75;
           this.triggerEvent('NAIKKAN KLAC SEDIKIT (~30%) + GAS, LALU LEPAS PELAN²!', 'amber');
         }
+      } else if (isReverseGear) {
+        const revSpeedFactor = Math.max(0.15, 1 - Math.abs(Math.min(0, vForward)) / 16.5);
+        accelForce =
+          -18.5 *
+          revSpeedFactor *
+          wSpec.accelMultiplier *
+          engineHealthFactor *
+          clutchHealthFactor *
+          biteCoupling *
+          (this.shiftDelayTimer > 0 ? 0.25 : 1.0);
       } else {
-        const speedFactor = Math.max(0.25, 1 - Math.abs(vForward) / (this.carSpec.maxSpeed * 1.15));
+        const torqueCurve = 0.7 + 0.38 * Math.sin(Math.min(1, gearRpmNorm) * Math.PI * 0.85);
+        const gearTorqueScale = THREE.MathUtils.clamp(gearRatio / 1.85, 0.56, 1.52);
+        const limiterScale =
+          gearRpmNorm >= 1.04 ? 0 : gearRpmNorm > 0.96 ? (1.04 - gearRpmNorm) / 0.08 : 1.0;
         const launchMult =
           this.clutchLaunchTimer > 0
-            ? 1.38
+            ? 1.34
             : this.gearShiftBoostTimer > 0
-              ? 1.16
+              ? 1.15
               : this.shiftBogTimer > 0
-                ? 0.64
+                ? 0.68
                 : 1.0;
+        const shiftCut = this.shiftDelayTimer > 0 ? 0.22 : 1.0;
         accelForce =
           this.carSpec.accel *
-          speedFactor *
+          gearTorqueScale *
+          torqueCurve *
+          limiterScale *
           wSpec.accelMultiplier *
+          engineHealthFactor *
+          clutchHealthFactor *
           launchMult *
+          shiftCut *
           biteCoupling;
       }
+    } else if (brokenDown && inputs.throttle && !this.prevThrottle && this.isPlaying) {
+      this.audio.playIgnitionFail();
+      this.triggerEvent('KERETA ROSAK / MINYAK HABIS! TEKAN BAIKI & ISI MINYAK', 'red');
     } else if (!this.engineRunning && inputs.throttle && !this.prevThrottle && this.isPlaying) {
       this.audio.playIgnitionFail();
       this.triggerEvent('ENJIN MATI! TEKAN KUNCI (E) UNTUK HIDUPKAN', 'red');
+    } else if (isManual && this.manualGear === 'N' && inputs.throttle && !this.prevThrottle && this.isPlaying && !this.isParked) {
+      this.triggerEvent('GEAR N (NEUTRAL) · TEKAN KLAC + PILIH GEAR 1', 'amber');
+    } else if (!isManual && this.autoMode === 'N' && inputs.throttle && !this.prevThrottle && this.isPlaying) {
+      this.triggerEvent('GEAR N (NEUTRAL) · PILIH D UNTUK MEMANDU', 'amber');
     }
 
     if (inputs.brake) {
-      if (vForward > 1.5) {
-        accelForce = -38 * wSpec.brakeMultiplier; // longer braking distance in rain/snow
-      } else if (this.engineRunning && !clutchFullyDisengaged && !needsStandstillClutch) {
-        accelForce = -16 * wSpec.accelMultiplier * biteCoupling; // reverse gear (requires running engine & bite)
-      } else if (vForward > 0.08) {
-        accelForce = -22 * wSpec.brakeMultiplier; // bring creeping car to full stop even when stalled
+      if (vForward > 0.45) {
+        accelForce = -38 * effectiveBrakeMult;
+      } else if (vForward < -0.45) {
+        accelForce = 36 * effectiveBrakeMult;
       }
     }
 
-    if (inputs.handbrake && !this.isParked) {
+    if (inputs.handbrake && !this.isParked && !isAutoParkLocked) {
       // Clutch-kick / e-brake initiation: keep momentum if throttle is held, scrub speed if coasting
-      const handbrakeDrag = inputs.throttle && this.engineRunning ? 2.2 : 6.4 * wSpec.brakeMultiplier;
+      const handbrakeDrag = inputs.throttle && this.engineRunning && !isNeutralGear ? 2.2 : 6.4 * effectiveBrakeMult;
       accelForce -= Math.sign(vForward) * handbrakeDrag;
     }
 
     vForward += accelForce * dt;
-    // Aerodynamic + rolling drag (free-rolling low engine braking when clutch is pressed)
-    const dragRate = clutchFullyDisengaged
-      ? 0.14
-      : inputs.throttle && this.engineRunning && !needsStandstillClutch
-        ? 0.2
-        : 0.65;
-    vForward *= Math.max(0, 1 - dragRate * dt);
+    // Aerodynamic + rolling + engine compression drag
+    const engineBraking =
+      clutchFullyDisengaged || isNeutralGear || !this.engineRunning
+        ? 0.15
+        : inputs.throttle && !needsStandstillClutch
+          ? 0.19
+          : 0.58 + (activeGearNum <= 2 ? 0.25 : 0);
+    vForward *= Math.max(0, 1 - engineBraking * dt);
     vForward = THREE.MathUtils.clamp(vForward, -16, this.carSpec.maxSpeed);
 
     // Drift lateral grip & yaw dynamics
@@ -2894,6 +3341,9 @@ export class DriftGameEngine {
     const slipAngleDeg = Math.abs(THREE.MathUtils.radToDeg(slipAngleRad));
     const isPowerOversteer =
       this.engineRunning &&
+      !brokenDown &&
+      !isNeutralGear &&
+      !isReverseGear &&
       !clutchFullyDisengaged &&
       biteCoupling > 0.35 &&
       inputs.throttle &&
@@ -2901,10 +3351,10 @@ export class DriftGameEngine {
       speedKmh > 28;
     const isClutchKicking = this.clutchKickTimer > 0 && speed > 4.0;
 
-    // Handbrake / Clutch-kick drops rear lateral grip sharply; rain/snow lowers lateral tire bite
+    // Handbrake / Clutch-kick drops rear lateral grip sharply; rain/snow & worn tyres lower tire bite
     let lateralGrip: number;
     if ((inputs.handbrake || isClutchKicking) && speed > 4.0) {
-      lateralGrip = this.carSpec.driftGrip * 0.54 * wSpec.gripMultiplier;
+      lateralGrip = this.carSpec.driftGrip * 0.54 * wSpec.gripMultiplier * tyreHealthFactor;
     } else {
       const baseSlide = Math.min(1, slipAngleDeg / 22);
       const slidingFactor = isPowerOversteer ? Math.max(baseSlide, 0.72) : baseSlide;
@@ -2914,7 +3364,8 @@ export class DriftGameEngine {
       lateralGrip =
         THREE.MathUtils.lerp(7.2, targetGrip, slidingFactor) *
         wSpec.gripMultiplier *
-        (clutchFullyDisengaged ? 0.86 : 1.0);
+        tyreHealthFactor *
+        (clutchFullyDisengaged || isNeutralGear ? 0.86 : 1.0);
     }
 
     // Yaw rate: crisp turn-in authority + realistic sensitivity scaling + handbrake/clutch kick
@@ -2959,8 +3410,8 @@ export class DriftGameEngine {
     // Reduce lateral slip according to lateral grip
     vLateral = THREE.MathUtils.damp(vLateral, 0, lateralGrip, dt);
 
-    // Parking Brake Lock OR Start-Line Countdown Lock
-    if (this.isParked || isCountingDown) {
+    // Parking Brake Lock OR Automatic P Lock OR Start-Line Countdown Lock
+    if (this.isParked || isAutoParkLocked || isCountingDown) {
       this.vel.set(0, 0, 0);
       this.angularVel = 0;
       vForward = 0;
@@ -2969,12 +3420,17 @@ export class DriftGameEngine {
       speedKmh = 0;
       accelForce = 0;
 
-      if (this.isParked) {
+      if (this.isParked || isAutoParkLocked) {
         if (inputs.throttle) {
           this.parkThrottleHintTimer += dt;
           if (this.parkThrottleHintTimer > 0.55) {
             this.parkThrottleHintTimer = -2.0;
-            this.triggerEvent('HANDBRAKE PARK AKTIF · TEKAN P UNTUK LEPAS', 'amber');
+            this.triggerEvent(
+              isAutoParkLocked && !this.isParked
+                ? 'GEAR DI P (PARKING) · TUKAR KE D UNTUK MEMANDU'
+                : 'HANDBRAKE PARK AKTIF · TEKAN P UNTUK LEPAS',
+              'amber',
+            );
           }
         } else {
           this.parkThrottleHintTimer = 0;
@@ -3065,6 +3521,11 @@ export class DriftGameEngine {
             }
             if (impactMag > 3.5) {
               this.audio.playImpact();
+              this.effects.spawnSparks(this.pos.x, this.pos.y + 0.45, this.pos.z, nx, nz, 12);
+              this.engineHealth = Math.max(0, this.engineHealth - Math.min(10, (impactMag - 2.5) * 0.85));
+              if (this.engineHealth <= 0 && this.engineRunning) {
+                this.stallEngine('ENJIN ROSAK TERUK! TEKAN BAIKI KERETA');
+              }
             }
           }
         }
@@ -3086,6 +3547,14 @@ export class DriftGameEngine {
             THREE.MathUtils.clamp((trafficHit.impactSpeed - 2.0) / 14, 0.2, 0.95),
           );
           this.audio.playImpact();
+          this.effects.spawnSparks(this.pos.x, this.pos.y + 0.45, this.pos.z, -_vFwd.x, -_vFwd.z, 14);
+          this.engineHealth = Math.max(
+            0,
+            this.engineHealth - Math.min(16, (trafficHit.impactSpeed - 2.0) * 1.2),
+          );
+          if (this.engineHealth <= 0 && this.engineRunning) {
+            this.stallEngine('ENJIN ROSAK AKIBAT PELANGGARAN! TEKAN BAIKI');
+          }
           if (this.activeDriftPoints > 80) {
             this.activeDriftPoints = 0;
             this.comboMultiplier = 1;
@@ -3149,6 +3618,11 @@ export class DriftGameEngine {
           }
           if (impact > 4.2) {
             this.audio.playImpact();
+            this.effects.spawnSparks(this.pos.x, this.pos.y + 0.42, this.pos.z, nx, nz, 12);
+            this.engineHealth = Math.max(0, this.engineHealth - Math.min(10, (impact - 3.5) * 0.9));
+            if (this.engineHealth <= 0 && this.engineRunning) {
+              this.stallEngine('ENJIN ROSAK AKIBAT PELANGGARAN! TEKAN BAIKI');
+            }
           }
         }
       }
@@ -3181,6 +3655,18 @@ export class DriftGameEngine {
         }
         if (vOut > 5.5) {
           this.audio.playImpact();
+          this.effects.spawnSparks(
+            this.pos.x,
+            this.pos.y + 0.42,
+            this.pos.z,
+            -closest.sample.right.x * sign,
+            -closest.sample.right.z * sign,
+            14,
+          );
+          this.engineHealth = Math.max(0, this.engineHealth - Math.min(12, (vOut - 4.0) * 0.95));
+          if (this.engineHealth <= 0 && this.engineRunning) {
+            this.stallEngine('ENJIN ROSAK AKIBAT PELANGGARAN! TEKAN BAIKI');
+          }
           if (this.activeDriftPoints > 80) {
             this.activeDriftPoints = 0;
             this.comboMultiplier = 1;
@@ -3669,71 +4155,157 @@ export class DriftGameEngine {
       this.smokeEmitAccum = 0;
     }
 
-    // Compute simulated 6-speed gearbox & RPM for HUD & Audio
-    const ratio = THREE.MathUtils.clamp(speed / this.carSpec.maxSpeed, 0, 1);
+    // Component Wear, Thermal Heating, Fuel Depletion & Visual Hardware Polish
+    if (this.isPlaying && !this.isParked && !isAutoParkLocked && !isCountingDown) {
+      if (this.engineRunning) {
+        const fuelBurn =
+          dt * (0.042 + (inputs.throttle ? 0.175 : 0) + (speedKmh / 240) * 0.13);
+        this.fuelLevel = Math.max(0, this.fuelLevel - fuelBurn);
+        if (this.fuelLevel <= 0) {
+          this.stallEngine('MINYAK HABIS! TEKAN BAIKI & ISI MINYAK');
+        }
+      }
+
+      const isBrakingNow =
+        (inputs.brake && speed > 1.2) || (inputs.handbrake && speed > 3.0);
+      if (isBrakingNow) {
+        this.brakeTemp = Math.min(1, this.brakeTemp + dt * 0.24);
+        this.brakeHealth = Math.max(
+          0,
+          this.brakeHealth - dt * (0.34 + (this.brakeTemp > 0.72 ? 0.85 : 0)),
+        );
+      } else {
+        this.brakeTemp = Math.max(0, this.brakeTemp - dt * (0.09 + (speedKmh / 220) * 0.18));
+      }
+
+      if (isSmokeDrifting || isLaunchWheelspin || isHardBrakeLockup) {
+        this.tyreHealth = Math.max(
+          0,
+          this.tyreHealth - dt * (0.48 + smokeIntensity * 0.82),
+        );
+      }
+
+      if (isManual) {
+        const isClutchSlipping =
+          this.engineRunning &&
+          this.clutchLevel > 0.12 &&
+          this.clutchLevel < 0.72 &&
+          inputs.throttle;
+        if (isClutchSlipping) {
+          this.clutchTemp = Math.min(1, this.clutchTemp + dt * 0.3);
+          this.clutchHealth = Math.max(
+            0,
+            this.clutchHealth - dt * (0.45 + (this.clutchTemp > 0.7 ? 1.15 : 0)),
+          );
+          if (this.clutchHealth <= 0) {
+            this.stallEngine('KLAC ROSAK TERUK! TEKAN BAIKI KERETA');
+          }
+        } else {
+          this.clutchTemp = Math.max(0, this.clutchTemp - dt * 0.14);
+        }
+      }
+    } else {
+      this.brakeTemp = Math.max(0, this.brakeTemp - dt * 0.18);
+      this.clutchTemp = Math.max(0, this.clutchTemp - dt * 0.18);
+    }
+
+    // Glowing brake rotors + dynamic headlight volumetric beams + interior shifter lever
+    this.carRig.brakeDiscMaterial.emissiveIntensity = Math.max(
+      0,
+      (this.brakeTemp - 0.32) * 3.8,
+    );
+    this.carRig.headlightBeamGroup.visible =
+      this.atmosphere === 'night' || this.weather === 'fog' || this.weather === 'rain';
+    const shifterTilt = isReverseGear
+      ? -0.24
+      : isNeutralGear
+        ? 0
+        : isManual
+          ? activeGearNum % 2 === 1
+            ? 0.22
+            : -0.2
+          : this.autoMode === 'D'
+            ? -0.18
+            : 0;
+    this.carRig.cabinShifterStick.rotation.x = THREE.MathUtils.damp(
+      this.carRig.cabinShifterStick.rotation.x,
+      shifterTilt,
+      16,
+      dt,
+    );
+
+    // Compute realistic gearbox & RPM telemetry + rev-limiter damage check
     let gear = '1';
-    let rpmRatio = 0.18;
+    let rpmRatio = 0.16;
     if (!this.engineRunning) {
-      gear = this.isParked ? 'P' : 'OFF';
+      gear = this.isParked || isAutoParkLocked ? 'P' : 'OFF';
       rpmRatio = 0;
       this.clutchFreeRevRpm = 0;
       this.parkedRevRpm = 0;
-    } else if (this.isParked || isCountingDown) {
-      gear = this.isParked ? 'P' : 'N';
+    } else if (this.isParked || isAutoParkLocked || isCountingDown) {
+      gear = this.isParked || isAutoParkLocked ? 'P' : 'N';
       this.parkedRevRpm = THREE.MathUtils.damp(
         this.parkedRevRpm,
-        inputs.throttle ? 0.88 : 0.18,
-        inputs.throttle ? 8 : 5,
+        inputs.throttle ? 0.94 : 0.16,
+        inputs.throttle ? 9 : 5,
         dt,
       );
       rpmRatio = this.parkedRevRpm;
-    } else if (needsStandstillClutch) {
-      gear = 'N';
+    } else if (isNeutralGear || clutchHeld) {
+      gear = isManual
+        ? this.manualGear
+        : this.autoMode;
+      const freeRevTarget = inputs.throttle
+        ? clutchHeld
+          ? 0.44 + (1 - biteCoupling) * 0.52
+          : 0.94
+        : 0.16;
       this.clutchFreeRevRpm = THREE.MathUtils.damp(
         this.clutchFreeRevRpm,
-        inputs.throttle ? 0.34 : 0.16,
-        inputs.throttle ? 7 : 5,
-        dt,
-      );
-      rpmRatio = this.clutchFreeRevRpm;
-    } else if (clutchHeld) {
-      gear = speedKmh < 3 && this.clutchLevel > 0.65
-        ? 'N'
-        : String(Math.min(6, Math.max(1, Math.floor(ratio * 5.6) + 1)));
-      const clutchFreeTarget = inputs.throttle
-        ? 0.42 + (1 - biteCoupling) * 0.52
-        : 0.18;
-      this.clutchFreeRevRpm = THREE.MathUtils.damp(
-        this.clutchFreeRevRpm,
-        clutchFreeTarget,
+        freeRevTarget,
         inputs.throttle ? 10.5 : 5.5,
         dt,
       );
       rpmRatio = this.clutchFreeRevRpm;
-    } else if (vForward < -0.5) {
+    } else if (isReverseGear) {
       gear = 'R';
-      rpmRatio = THREE.MathUtils.clamp(Math.abs(vForward) / 14, 0.25, 0.85);
-    } else if (speedKmh < 3 && !inputs.throttle) {
-      gear = 'N';
-      rpmRatio = 0.16;
-    } else {
-      const gearNum = Math.min(6, Math.max(1, Math.floor(ratio * 5.6) + 1));
-      gear = String(gearNum);
-      const gearBand = (ratio * 5.6) % 1;
-      const lowRpmDip = this.lowRpmWarning ? 0.14 : 0;
       rpmRatio = THREE.MathUtils.clamp(
-        0.32 +
-          gearBand * 0.62 +
-          (isDrifting ? 0.12 : 0) +
-          (this.clutchLaunchTimer > 0 ? 0.14 : 0) -
-          lowRpmDip,
-        0.08,
-        0.98,
+        0.18 + gearRpmNorm * 0.72 + (inputs.throttle ? 0.06 : 0),
+        0.16,
+        0.96,
       );
-      this.clutchFreeRevRpm = rpmRatio;
+    } else {
+      gear = isManual ? this.manualGear : `D${activeGearNum}`;
+      const lowRpmDip = this.lowRpmWarning ? 0.12 : 0;
+      const wheelspinSpike = isDrifting && inputs.throttle ? 0.08 : 0;
+      const launchSpike = this.clutchLaunchTimer > 0 ? 0.1 : 0;
+      const targetRpm = THREE.MathUtils.clamp(
+        0.16 + gearRpmNorm * 0.8 + wheelspinSpike + launchSpike - lowRpmDip,
+        0.09,
+        1.0,
+      );
+      this.clutchFreeRevRpm = THREE.MathUtils.damp(this.clutchFreeRevRpm, targetRpm, 12, dt);
+      rpmRatio = this.clutchFreeRevRpm;
     }
 
-    const previewIdle = !this.isPlaying && Boolean(this.carSpec.hasClutch) && this.engineRunning;
+    if (this.engineRunning && this.isPlaying && rpmRatio >= 0.94 && inputs.throttle) {
+      this.engineHealth = Math.max(0, this.engineHealth - dt * 0.85);
+      if (this.revLimiterTimer <= 0) {
+        this.revLimiterTimer = 0.22;
+        this.audio.playRevLimiter();
+      }
+      if (this.engineHealth <= 0) {
+        this.stallEngine('ENJIN OVER-REV ROSAK! TEKAN BAIKI KERETA');
+      }
+    }
+
+    this.actualRpm = this.engineRunning
+      ? Math.round(
+          THREE.MathUtils.clamp(rpmRatio, 0.08, 1.0) * this.carSpec.redlineRpm,
+        )
+      : 0;
+
+    const previewIdle = !this.isPlaying && this.engineRunning;
     this.audio.update(
       rpmRatio,
       this.engineRunning && inputs.throttle,
@@ -3918,6 +4490,30 @@ export class DriftGameEngine {
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
       const nextFov = THREE.MathUtils.damp(this.camera.fov, this.getResponsiveFov(54), 5, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
+
+    if (this.cameraMode === 'cockpit' || this.cameraMode === 'dashboard') {
+      const isDash = this.cameraMode === 'dashboard';
+      const apexOffset = THREE.MathUtils.clamp(slipAngleDeg / 45, 0, 1) * (this.angularVel >= 0 ? 1.8 : -1.8);
+      _vCamTarget
+        .set(isDash ? -0.34 : -0.34, isDash ? 0.92 : 1.04, isDash ? 0.28 : 0.04)
+        .applyEuler(this.carRig.root.rotation)
+        .add(this.pos);
+      _vLookTarget
+        .set(-0.28 + apexOffset, isDash ? 0.86 : 0.96, 22)
+        .applyEuler(this.carRig.root.rotation)
+        .add(this.pos);
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.copy(_vCamTarget);
+      this.camera.lookAt(_vLookTarget);
+      this.applyCameraShake(dt, speedKmh, slipAngleDeg, isDash ? 0.34 : 0.42);
+      const targetFov = this.getResponsiveFov((isDash ? 66 : 72) + Math.min(10, speedKmh * 0.055));
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
       if (Math.abs(nextFov - this.camera.fov) > 0.02) {
         this.camera.fov = nextFov;
         this.camera.updateProjectionMatrix();
@@ -4431,7 +5027,7 @@ export class DriftGameEngine {
       !document.hidden &&
       !this.photoModeActive &&
       (this.isPlaying ||
-        (!this.isPlaying && Boolean(this.carSpec.hasClutch) && this.engineRunning) ||
+        (!this.isPlaying && this.engineRunning) ||
         (this.replayActive && !this.replayPaused));
     this.audio.setEngineActive(engineShouldBeActive);
 
@@ -4635,6 +5231,19 @@ export class DriftGameEngine {
         dailyChallenge: this.refreshDailyTimerAndRollover(),
         carSkinId: this.carSkinId,
         playerSkinId: this.playerSkinId,
+        transmission: this.carSpec.transmission,
+        manualGear: this.manualGear,
+        autoMode: this.autoMode,
+        effectiveGearNum:
+          this.carSpec.transmission === 'manual'
+            ? this.manualGear >= '1' && this.manualGear <= '6'
+              ? parseInt(this.manualGear, 10)
+              : 0
+            : this.autoMode === 'D'
+              ? this.effectiveAutoGear
+              : 0,
+        rpmActual: this.actualRpm,
+        redlineRpm: this.carSpec.redlineRpm,
         hasClutch: Boolean(this.carSpec.hasClutch),
         clutchPressed: this.clutchPressed || (!this.isPlaying && this.isClutchHeldNow()),
         clutchPrimed: this.isClutchPrimedForIgnition(),
@@ -4653,6 +5262,17 @@ export class DriftGameEngine {
         engineRunning: this.engineRunning,
         engineStalled: this.engineStalled,
         lowRpmWarning: this.lowRpmWarning,
+        engineHealth: Math.round(this.engineHealth),
+        gearboxHealth: Math.round(this.gearboxHealth),
+        clutchHealth: Math.round(this.clutchHealth),
+        tyreHealth: Math.round(this.tyreHealth),
+        brakeHealth: Math.round(this.brakeHealth),
+        fuelLevel: Math.round(this.fuelLevel),
+        brakeTemp: Math.round(this.brakeTemp * 100) / 100,
+        clutchTemp: Math.round(this.clutchTemp * 100) / 100,
+        gearGrindActive: this.gearGrindTimer > 0,
+        isBrokenDown: this.isBrokenDown(),
+        canRepair: this.canRepairNow(),
       });
     }
 

@@ -287,6 +287,8 @@ export interface ProceduralTextures {
   highwaySignMap: THREE.CanvasTexture;
   oneWayAsphaltMap: THREE.CanvasTexture;
   crossroadsSignMap: THREE.CanvasTexture;
+  cloudLayerMap: THREE.CanvasTexture;
+  dashboardGaugeMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -1091,6 +1093,126 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   crossroadsSignMap.colorSpace = THREE.SRGBColorSpace;
   crossroadsSignMap.anisotropy = maxAnisotropy;
 
+  // 30. Drifting Atmospheric Cloud Layer Texture (Seamless Radial Soft Cloud Wisps)
+  const cloudCanvas = document.createElement('canvas');
+  cloudCanvas.width = 512;
+  cloudCanvas.height = 512;
+  const clctx = cloudCanvas.getContext('2d')!;
+  clctx.clearRect(0, 0, 512, 512);
+  let cSeed = 4242;
+  const cRand = () => {
+    cSeed = (cSeed * 1664525 + 1013904223) % 4294967296;
+    return cSeed / 4294967296;
+  };
+  for (let i = 0; i < 42; i++) {
+    const cx = cRand() * 512;
+    const cy = cRand() * 512;
+    const rx = 44 + cRand() * 88;
+    const ry = 26 + cRand() * 52;
+    for (const ox of [-512, 0, 512]) {
+      for (const oy of [-512, 0, 512]) {
+        const px = cx + ox;
+        const py = cy + oy;
+        if (px + rx < 0 || px - rx > 512 || py + ry < 0 || py - ry > 512) continue;
+        clctx.save();
+        clctx.translate(px, py);
+        clctx.scale(1, ry / rx);
+        const cg = clctx.createRadialGradient(0, 0, 4, 0, 0, rx);
+        cg.addColorStop(0, 'rgba(226, 232, 240, 0.34)');
+        cg.addColorStop(0.45, 'rgba(148, 163, 184, 0.16)');
+        cg.addColorStop(1, 'rgba(148, 163, 184, 0)');
+        clctx.fillStyle = cg;
+        clctx.beginPath();
+        clctx.arc(0, 0, rx, 0, Math.PI * 2);
+        clctx.fill();
+        clctx.restore();
+      }
+    }
+  }
+  const cloudLayerMap = new THREE.CanvasTexture(cloudCanvas);
+  cloudLayerMap.colorSpace = THREE.SRGBColorSpace;
+  cloudLayerMap.wrapS = THREE.RepeatWrapping;
+  cloudLayerMap.wrapT = THREE.RepeatWrapping;
+  cloudLayerMap.repeat.set(3, 2);
+
+  // 31. Illuminated 3D Cockpit Instrument Cluster Pod Texture (Forza Twin Dial + Boost Pod)
+  const dashCanvas = document.createElement('canvas');
+  dashCanvas.width = 512;
+  dashCanvas.height = 192;
+  const dctx = dashCanvas.getContext('2d')!;
+  dctx.fillStyle = '#070b14';
+  dctx.fillRect(0, 0, 512, 192);
+  dctx.strokeStyle = '#1e293b';
+  dctx.lineWidth = 6;
+  dctx.strokeRect(4, 4, 504, 184);
+
+  // Twin backlit JDM gauges (Tachometer & Speedometer)
+  const drawDial = (cx: number, cy: number, r: number, label: string, accent: string) => {
+    dctx.fillStyle = '#0f172a';
+    dctx.beginPath();
+    dctx.arc(cx, cy, r, 0, Math.PI * 2);
+    dctx.fill();
+    dctx.strokeStyle = accent;
+    dctx.lineWidth = 4;
+    dctx.beginPath();
+    dctx.arc(cx, cy, r - 3, Math.PI * 0.78, Math.PI * 2.22);
+    dctx.stroke();
+
+    // Redline zone
+    dctx.strokeStyle = '#ef4444';
+    dctx.lineWidth = 5;
+    dctx.beginPath();
+    dctx.arc(cx, cy, r - 8, Math.PI * 1.9, Math.PI * 2.22);
+    dctx.stroke();
+
+    // Ticks
+    dctx.strokeStyle = '#e2e8f0';
+    dctx.lineWidth = 2;
+    for (let t = 0; t <= 8; t++) {
+      const a = Math.PI * 0.78 + (t / 8) * (Math.PI * 1.44);
+      dctx.beginPath();
+      dctx.moveTo(cx + Math.cos(a) * (r - 16), cy + Math.sin(a) * (r - 16));
+      dctx.lineTo(cx + Math.cos(a) * (r - 5), cy + Math.sin(a) * (r - 5));
+      dctx.stroke();
+    }
+
+    // Glowing needle & center cap
+    dctx.strokeStyle = '#f97316';
+    dctx.lineWidth = 4;
+    dctx.beginPath();
+    dctx.moveTo(cx, cy);
+    dctx.lineTo(cx + Math.cos(Math.PI * 1.35) * (r - 14), cy + Math.sin(Math.PI * 1.35) * (r - 14));
+    dctx.stroke();
+    dctx.fillStyle = '#94a3b8';
+    dctx.font = 'bold 15px monospace';
+    dctx.textAlign = 'center';
+    dctx.fillText(label, cx, cy + r * 0.55);
+  };
+
+  drawDial(142, 98, 72, 'RPM x1000', '#38bdf8');
+  drawDial(370, 98, 72, 'KM/J', '#fbbf24');
+
+  // Center digital telemetry MFD
+  dctx.fillStyle = '#091526';
+  dctx.fillRect(222, 42, 68, 108);
+  dctx.strokeStyle = '#22d3ee';
+  dctx.lineWidth = 2;
+  dctx.strokeRect(222, 42, 68, 108);
+  dctx.fillStyle = '#22d3ee';
+  dctx.font = 'bold 12px monospace';
+  dctx.textAlign = 'center';
+  dctx.fillText('TURBO', 256, 62);
+  dctx.fillStyle = '#34d399';
+  dctx.fillText('1.4 BAR', 256, 82);
+  dctx.fillStyle = '#fbbf24';
+  dctx.fillText('OIL OK', 256, 112);
+  dctx.fillStyle = '#f8fafc';
+  dctx.fillText('TOUGE', 256, 134);
+
+  const dashboardGaugeMap = new THREE.CanvasTexture(dashCanvas);
+  dashboardGaugeMap.colorSpace = THREE.SRGBColorSpace;
+  dashboardGaugeMap.anisotropy = maxAnisotropy;
+
   return {
     maxAnisotropy,
     asphaltMap,
@@ -1124,6 +1246,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     highwaySignMap,
     oneWayAsphaltMap,
     crossroadsSignMap,
+    cloudLayerMap,
+    dashboardGaugeMap,
     dispose: () => {
       asphaltMap.dispose();
       asphaltNormalMap.dispose();
@@ -1156,6 +1280,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       highwaySignMap.dispose();
       oneWayAsphaltMap.dispose();
       crossroadsSignMap.dispose();
+      cloudLayerMap.dispose();
+      dashboardGaugeMap.dispose();
     },
   };
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Aperture,
   ArrowLeft,
   Award,
@@ -14,6 +15,7 @@ import {
   Clock,
   CloudFog,
   CloudRain,
+  Cog,
   Crown,
   Download,
   Eye,
@@ -22,6 +24,7 @@ import {
   Film,
   Flag,
   Flame,
+  Fuel,
   Gamepad2,
   Gauge,
   GitFork,
@@ -56,11 +59,13 @@ import {
   Volume2,
   VolumeX,
   Wind,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import {
   AtmosphereMode,
+  AutoGearMode,
   BOT_TIERS,
   BotLevel,
   CameraMode,
@@ -78,6 +83,7 @@ import {
   HudTelemetry,
   JAPANESE_CARS,
   LiveryId,
+  ManualGear,
   PHOTO_FILTERS,
   PhotoAlbumEntry,
   PhotoModeState,
@@ -166,6 +172,10 @@ interface GameHudProps {
   onTouchInput: (inputs: Partial<ControlInputs>) => void;
   onToggleParkBrake: () => void;
   onTurnIgnition: () => void;
+  onShiftManualGear: (gear: ManualGear) => void;
+  onShiftManualStep: (delta: 1 | -1) => void;
+  onSetAutoMode: (mode: AutoGearMode) => void;
+  onRepairAndRefuel: () => void;
   onStartReplay: (source: ReplayClipSource) => void;
   onStopReplay: () => void;
   onToggleReplayPause: () => void;
@@ -309,6 +319,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTouchInput,
   onToggleParkBrake,
   onTurnIgnition,
+  onShiftManualGear,
+  onShiftManualStep,
+  onSetAutoMode,
+  onRepairAndRefuel,
   onStartReplay,
   onStopReplay,
   onToggleReplayPause,
@@ -677,6 +691,10 @@ export const GameHud: React.FC<GameHudProps> = ({
           ? Math.min(0.42, ((telemetry.speedKmh - 95) / 110) * 0.42)
           : 0
       : 0;
+  const motionBlurOpacity =
+    !editingLayout && !isPhoto && !telemetry.isParked && (isPlaying || isReplay)
+      ? Math.max(0, Math.min(0.7, (telemetry.speedKmh - 85) / 135))
+      : 0;
 
   if (contextLost) {
     return (
@@ -799,6 +817,19 @@ export const GameHud: React.FC<GameHudProps> = ({
       className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden hud-safe-area"
     >
       <OfflineIndicator />
+      {/* Forza-Style Peripheral Motion Blur Vignette at High Speed (GPU-safe gradient) */}
+      {motionBlurOpacity > 0.01 && (
+        <div
+          aria-hidden="true"
+          style={{
+            opacity: motionBlurOpacity,
+            background:
+              'radial-gradient(ellipse at center, rgba(0,0,0,0) 56%, rgba(14,23,42,0.38) 84%, rgba(2,6,23,0.72) 100%)',
+          }}
+          className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-150"
+        />
+      )}
+
       {/* Anime Radial Manga Speed-Lines Overlay at high speed or active drift */}
       {speedLinesOpacity > 0.01 && (
         <svg
@@ -938,8 +969,10 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          {/* Draggable Touch Controls (Stereng, Klac, Gas, Brek, Handbrake & Kunci) */}
-          {(Object.keys(TOUCH_BUTTON_META) as TouchButtonId[]).map((btnId) => {
+          {/* Draggable Touch Controls (Stereng, Klac [Manual], Gas, Brek, Handbrake & Kunci) */}
+          {(Object.keys(TOUCH_BUTTON_META) as TouchButtonId[])
+            .filter((btnId) => btnId !== 'clutch' || activeSpec.hasClutch)
+            .map((btnId) => {
             const pos = touchLayout[btnId];
             const meta = TOUCH_BUTTON_META[btnId];
             const selected = selectedEditButton === btnId;
@@ -1560,28 +1593,26 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </span>
                   </>
                 )}
-                {activeSpec.hasClutch && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (settingsOpen) onToggleSettings();
-                        setAtmosphereOpen(false);
-                        setCareerOpen(false);
-                        setDailyOpen(false);
-                        setSkinOpen(false);
-                        setAlbumOpen(false);
-                        setClutchTutorialOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1 rounded border border-cyan-400/45 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
-                      title="Buka Panduan Klac & Kunci"
-                    >
-                      <HelpCircle className="h-2.5 w-2.5 text-cyan-300" />
-                      <span>Panduan Klac</span>
-                    </button>
-                  </>
-                )}
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (settingsOpen) onToggleSettings();
+                      setAtmosphereOpen(false);
+                      setCareerOpen(false);
+                      setDailyOpen(false);
+                      setSkinOpen(false);
+                      setAlbumOpen(false);
+                      setClutchTutorialOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-cyan-400/45 bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer whitespace-nowrap"
+                    title="Buka Panduan Transmisi, Klac & Kunci"
+                  >
+                    <HelpCircle className="h-2.5 w-2.5 text-cyan-300" />
+                    <span>{activeSpec.transmission === 'manual' ? 'Panduan Klac & Gear' : 'Panduan Auto'}</span>
+                  </button>
+                </>
               </div>
             </div>
 
@@ -1895,7 +1926,6 @@ export const GameHud: React.FC<GameHudProps> = ({
             {/* In-Game Ignition Key Alert Banner when Touch Widgets are hidden (Keyboard mode) */}
             {isPlaying &&
               !isTributeCinematic &&
-              activeSpec.hasClutch &&
               !telemetry.engineRunning &&
               !showTouchControls && (
                 <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border-2 border-amber-400/75 bg-[#0c0d16]/95 px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-[0_6px_22px_rgba(0,0,0,0.75)]">
@@ -1904,9 +1934,31 @@ export const GameHud: React.FC<GameHudProps> = ({
                       {telemetry.engineStalled ? 'ENJIN MATI!' : 'ENJIN BELUM HIDUP'}
                     </span>
                     <span className="text-[9px] sm:text-[10px] font-medium text-slate-300">
-                      Tekan KUNCI (E) terus · Tak perlu klac
+                      {activeSpec.transmission === 'manual'
+                        ? 'Tahan Klac (Q ≥45%) + Tekan KUNCI (E)'
+                        : telemetry.autoMode === 'P' || telemetry.autoMode === 'N'
+                          ? 'Gear di P/N · Tekan KUNCI (E) untuk hidupkan'
+                          : 'Tukar ke P / N dahulu + Tekan KUNCI (E)'}
                     </span>
                   </div>
+
+                  {activeSpec.transmission === 'manual' && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        applyClutchSliderValue(clutchSliderLevel >= 0.5 ? 0 : 0.65);
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 font-display text-[10px] font-black cursor-pointer ${
+                        clutchSliderLevel >= 0.45
+                          ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                          : 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                      }`}
+                    >
+                      {clutchSliderLevel >= 0.45 ? 'KLAC DITEKAN ✓' : 'TAHAN KLAC'}
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1937,9 +1989,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </button>
                 </div>
               )}
+
+            {/* Breakdown / Empty Fuel Urgent Repair Alert */}
+            {isPlaying && !isTributeCinematic && telemetry.isBrokenDown && (
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border-2 border-red-400/85 bg-[#20090c]/96 px-3 py-2 shadow-xl">
+                <AlertTriangle className="h-4 w-4 text-red-400 animate-pulse shrink-0" />
+                <span className="font-display text-xs font-black text-red-200">
+                  {telemetry.fuelLevel <= 0
+                    ? 'MINYAK HABIS! KERETA BERHENTI'
+                    : 'KEROSAKAN KRITIKAL! TIDAK BOLEH DIPANDU'}
+                </span>
+                <button
+                  type="button"
+                  onClick={onRepairAndRefuel}
+                  className="flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1 font-display text-xs font-black text-slate-950 hover:bg-emerald-300 cursor-pointer"
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  <span>Baiki &amp; Isi Minyak (F)</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Top-Right: Car Spec (Idle) or Speedometer (Driving) */}
+          {/* Top-Right: Car Spec (Idle) or Forza Telemetry & Health Dashboard (Driving) */}
           {!isPlaying ? (
             <div className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0">
               {canFullscreen && (
@@ -1959,11 +2031,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
               <div className="hidden md:block rounded-xl border-2 border-sky-400/30 bg-[#080d18]/92 px-4 py-3 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)]">
                 <div className="flex items-center justify-end gap-2 font-display text-sm font-bold text-slate-100">
-                  {activeSpec.hasClutch && (
-                    <span className="rounded border border-cyan-400/55 bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-black text-cyan-200">
-                      KLAC MANUAL
-                    </span>
-                  )}
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-black ${
+                      activeSpec.transmission === 'manual'
+                        ? 'border-cyan-400/55 bg-cyan-500/20 text-cyan-200'
+                        : 'border-amber-400/55 bg-amber-500/20 text-amber-200'
+                    }`}
+                  >
+                    {activeSpec.transmission === 'manual' ? 'MANUAL (KLAC)' : 'AUTOMATIK (P/R/N/D)'}
+                  </span>
                   <span>{activeSpec.name}</span>
                 </div>
                 <div className="mt-0.5 text-xs text-slate-300">
@@ -1990,7 +2066,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </button>
                 </div>
                 <div className="mt-1 text-[11px] text-slate-400">
-                  WASD / Anak Panah Pandu · Space Drift{activeSpec.hasClutch ? ' · Q Klac · E Kunci' : ''} · P Park · C Kamera
+                  WASD Pandu · Space Drift · E Kunci ·{' '}
+                  {activeSpec.transmission === 'manual' ? 'Q Klac · 1-6/N/B Gear' : 'Z/X/N/B Auto Gear'} ·
+                  F Baiki · P Park · C Kamera
                 </div>
               </div>
             </div>
@@ -1998,11 +2076,13 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="pointer-events-auto flex flex-col items-end gap-1 sm:gap-1.5 shrink-0">
               <div
                 className={`rounded-xl border-2 bg-[#080d18]/92 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-right shadow-[3px_3px_0_rgba(2,6,23,0.9)] ${
-                  telemetry.hasClutch && !telemetry.engineRunning
-                    ? 'border-red-500/70'
-                    : telemetry.lowRpmWarning
-                      ? 'border-amber-400/80 animate-pulse'
-                      : 'border-sky-400/30'
+                  telemetry.gearGrindActive || telemetry.isBrokenDown
+                    ? 'border-red-500/90 animate-pulse'
+                    : !telemetry.engineRunning
+                      ? 'border-red-500/70'
+                      : telemetry.lowRpmWarning
+                        ? 'border-amber-400/80 animate-pulse'
+                        : 'border-sky-400/30'
                 }`}
               >
                 <div className="flex items-baseline justify-end gap-1.5 sm:gap-2">
@@ -2012,7 +2092,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <span className="font-display text-[10px] sm:text-xs font-semibold text-slate-400">
                     KM/J
                   </span>
-                  {telemetry.hasClutch && (
+                  <span
+                    className={`rounded border px-1 py-0.5 font-display text-[8px] sm:text-[9px] font-black tracking-wide ${
+                      telemetry.transmission === 'manual'
+                        ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-300'
+                        : 'border-amber-400/45 bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {telemetry.transmission === 'manual' ? 'MANUAL' : 'AUTO'}
+                  </span>
+                  {telemetry.transmission === 'manual' && telemetry.hasClutch && (
                     <span
                       className={`inline-flex h-5 sm:h-6 items-center justify-center rounded border px-1.5 font-display text-[9px] sm:text-[10px] font-black tracking-wide transition-colors ${
                         telemetry.clutchPressed
@@ -2024,45 +2113,61 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </span>
                   )}
                   <span
-                    className={`ml-0.5 sm:ml-1 inline-flex h-5 min-w-5 sm:h-7 sm:min-w-7 px-1 items-center justify-center rounded-md border font-display text-[10px] sm:text-xs font-bold ${
-                      telemetry.hasClutch && !telemetry.engineRunning && !telemetry.isParked
-                        ? 'border-red-500/80 bg-red-600/25 text-red-300'
-                        : telemetry.isParked
-                          ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
-                          : 'border-white/15 bg-slate-900 text-amber-400'
+                    className={`ml-0.5 sm:ml-1 inline-flex h-5 min-w-6 sm:h-7 sm:min-w-8 px-1.5 items-center justify-center rounded-md border font-display text-[10px] sm:text-xs font-bold ${
+                      telemetry.gearGrindActive
+                        ? 'border-red-400 bg-red-500 text-white'
+                        : !telemetry.engineRunning && !telemetry.isParked
+                          ? 'border-red-500/80 bg-red-600/25 text-red-300'
+                          : telemetry.isParked || telemetry.gear === 'P'
+                            ? 'border-amber-400/70 bg-amber-500/20 text-amber-300'
+                            : 'border-white/15 bg-slate-900 text-amber-400'
                     }`}
                   >
                     {telemetry.gear}
                   </span>
                 </div>
-                <div className="mt-1 sm:mt-1.5 flex items-center justify-end gap-0.5">
-                  {Array.from({ length: rpmSegments }).map((_, idx) => {
-                    const lit = telemetry.engineRunning && idx < activeSegments;
-                    const isRedline = idx >= rpmSegments - 3;
-                    return (
-                      <span
-                        key={idx}
-                        className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-[1px] ${
-                          lit
-                            ? isRedline
-                              ? 'bg-red-500'
-                              : 'bg-amber-400'
-                            : 'bg-slate-800'
-                        }`}
-                      />
-                    );
-                  })}
+
+                {/* RPM Tachometer Strip + Exact RPM Readout */}
+                <div className="mt-1 sm:mt-1.5 flex items-center justify-end gap-1.5">
+                  <span className="font-mono-tabular text-[9px] sm:text-[10px] font-bold text-slate-300">
+                    {telemetry.rpmActual.toLocaleString()} RPM
+                  </span>
+                  <div className="flex items-center gap-0.5">
+                    {Array.from({ length: rpmSegments }).map((_, idx) => {
+                      const lit = telemetry.engineRunning && idx < activeSegments;
+                      const isRedline = idx >= rpmSegments - 3;
+                      return (
+                        <span
+                          key={idx}
+                          className={`h-1 sm:h-1.5 w-1 sm:w-1.5 rounded-[1px] ${
+                            lit
+                              ? isRedline
+                                ? 'bg-red-500'
+                                : 'bg-amber-400'
+                              : 'bg-slate-800'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
-                {telemetry.hasClutch && !telemetry.engineRunning && (
+
+                {!telemetry.engineRunning && (
                   <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-red-300">
                     ENJIN MATI · TEKAN KUNCI (E)
                   </div>
                 )}
-                {telemetry.hasClutch && telemetry.engineRunning && telemetry.lowRpmWarning && (
+                {telemetry.gearGrindActive && (
+                  <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-red-300">
+                    GEAR GRIND! TEKAN KLAC DAHULU
+                  </div>
+                )}
+                {telemetry.transmission === 'manual' && telemetry.engineRunning && telemetry.lowRpmWarning && (
                   <div className="mt-1 font-display text-[9px] sm:text-[10px] font-black tracking-wide text-amber-300 animate-pulse">
                     RPM RENDAH · NAIKKAN KLAC!
                   </div>
                 )}
+
                 {(() => {
                   const hudGasPct = Math.round(
                     Math.min(1, Math.max(activeGas ? 1 : 0, telemetry.throttlePressure)) * 100,
@@ -2071,13 +2176,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                     Math.min(1, Math.max(clutchSliderLevel, telemetry.clutchPressure)) * 100,
                   );
                   return (
-                    <div className="mt-1.5 flex items-center justify-end gap-2 border-t border-white/10 pt-1">
-                      {telemetry.hasClutch && (
+                    <div className="mt-1 flex items-center justify-end gap-2 border-t border-white/10 pt-1">
+                      {telemetry.transmission === 'manual' && telemetry.hasClutch && (
                         <div className="flex items-center gap-1">
                           <span className="font-display text-[8px] font-bold tracking-wider text-cyan-300/90">
-                            KLAC
+                            KLAC {hudClutchPct}%
                           </span>
-                          <div className="h-1.5 w-8 overflow-hidden rounded-full bg-slate-800">
+                          <div className="h-1.5 w-7 overflow-hidden rounded-full bg-slate-800">
                             <div
                               style={{ width: `${hudClutchPct}%` }}
                               className="h-full rounded-full bg-cyan-400 transition-[width] duration-75 ease-out"
@@ -2087,9 +2192,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                       )}
                       <div className="flex items-center gap-1">
                         <span className="font-display text-[8px] font-bold tracking-wider text-emerald-300/90">
-                          GAS
+                          GAS {hudGasPct}%
                         </span>
-                        <div className="h-1.5 w-10 overflow-hidden rounded-full bg-slate-800">
+                        <div className="h-1.5 w-8 overflow-hidden rounded-full bg-slate-800">
                           <div
                             style={{ width: `${hudGasPct}%` }}
                             className="h-full rounded-full bg-emerald-400 transition-[width] duration-75 ease-out"
@@ -2099,10 +2204,59 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </div>
                   );
                 })()}
+
+                {/* Forza Component Health & Fuel Telemetry Strip */}
+                <div className="mt-1 grid grid-cols-3 gap-x-2 gap-y-0.5 border-t border-white/10 pt-1 text-left font-mono-tabular text-[8px] sm:text-[9px]">
+                  {[
+                    { label: 'ENJ', val: telemetry.engineHealth },
+                    { label: 'GBX', val: telemetry.gearboxHealth },
+                    ...(telemetry.transmission === 'manual'
+                      ? [{ label: 'KLC', val: telemetry.clutchHealth }]
+                      : []),
+                    { label: 'TYR', val: telemetry.tyreHealth },
+                    {
+                      label: telemetry.brakeTemp > 0.7 ? 'BRK!' : 'BRK',
+                      val: telemetry.brakeHealth,
+                      hot: telemetry.brakeTemp > 0.7,
+                    },
+                    { label: 'MIN', val: telemetry.fuelLevel, fuel: true },
+                  ].map((item) => {
+                    const color =
+                      item.val <= 25 || item.hot
+                        ? 'text-red-400'
+                        : item.val <= 55
+                          ? 'text-amber-300'
+                          : item.fuel
+                            ? 'text-sky-300'
+                            : 'text-emerald-300';
+                    return (
+                      <div key={item.label} className="flex items-center justify-between gap-1">
+                        <span className="text-slate-400 font-semibold">{item.label}</span>
+                        <span className={`font-bold ${color}`}>{item.val}%</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              {canShowParkButton && (
-                <>
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                {telemetry.canRepair && (
+                  <button
+                    type="button"
+                    onClick={onRepairAndRefuel}
+                    className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-bold cursor-pointer ${
+                      telemetry.isBrokenDown
+                        ? 'border-emerald-300 bg-emerald-400 text-slate-950 animate-pulse'
+                        : 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/35'
+                    }`}
+                    title="Baiki semua komponen & isi penuh tangki minyak (F)"
+                  >
+                    <Wrench className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                    <span>Baiki &amp; Minyak</span>
+                  </button>
+                )}
+
+                {canShowParkButton && (
                   <button
                     type="button"
                     onClick={onToggleParkBrake}
@@ -2113,14 +2267,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                     }`}
                   >
                     <ParkingSquare className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-amber-400" />
-                    <span>{telemetry.isParked ? 'Park (P)' : 'Park (P)'}</span>
+                    <span>Park (P)</span>
                   </button>
-                  {telemetry.isParked && (
-                    <div className="hidden sm:block rounded-lg border border-amber-400/40 bg-[#0a0d14]/90 px-2.5 py-1 text-[10px] font-medium text-amber-200">
-                      Seret skrin gerak kamera · Tatal/Cubit untuk zum
-                    </div>
-                  )}
-                </>
+                )}
+              </div>
+              {canShowParkButton && telemetry.isParked && (
+                <div className="hidden sm:block rounded-lg border border-amber-400/40 bg-[#0a0d14]/90 px-2.5 py-1 text-[10px] font-medium text-amber-200">
+                  Seret skrin gerak kamera · Tatal/Cubit untuk zum
+                </div>
               )}
             </div>
           )}
@@ -2551,17 +2705,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                     }`}
                   >
                     <span>{car.shortLabel}</span>
-                    {car.hasClutch && (
-                      <span
-                        className={`rounded px-1 py-0.2 text-[8px] sm:text-[9px] font-black tracking-tight ${
-                          active
+                    <span
+                      className={`rounded px-1 py-0.2 text-[8px] sm:text-[9px] font-black tracking-tight ${
+                        car.transmission === 'manual'
+                          ? active
                             ? 'bg-cyan-600 text-white'
                             : 'bg-cyan-500/20 text-cyan-300'
-                        }`}
-                      >
-                        KLAC
-                      </span>
-                    )}
+                          : active
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {car.transmission === 'manual' ? 'M' : 'A'}
+                    </span>
                   </button>
                 );
               })}
@@ -2625,60 +2781,89 @@ export const GameHud: React.FC<GameHudProps> = ({
               )
             )}
 
-            {/* Manual Clutch Ignition Bar (Pre-Game: Key can turn ON directly without Clutch!) */}
-            {activeSpec.hasClutch && (
-              telemetry.engineRunning ? (
-                <div className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-3 py-1 font-display text-[11px] font-bold text-emerald-200">
-                  <span className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-300" />
-                    <span>Enjin Hidup · Naikkan Klac Sedikit + Gas &amp; Lepas Pelan² ke Bawah</span>
+            {/* Universal Transmission & Ignition Bar (Pre-Game: Manual requires Clutch >=45% + Key; Auto requires P/N + Key) */}
+            {telemetry.engineRunning ? (
+              <div className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-3 py-1 font-display text-[11px] font-bold text-emerald-200">
+                <span className="flex items-center gap-1.5">
+                  <Check className="h-3.5 w-3.5 text-emerald-300" />
+                  <span>
+                    {activeSpec.transmission === 'manual'
+                      ? 'Enjin Hidup (Manual) · Naikkan Klac ke Zon Gigit + Gas & Lepas Pelan²!'
+                      : `Enjin Hidup (Automatik · Gear ${telemetry.autoMode}) · Pilih D untuk Memandu!`}
                   </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setClutchTutorialOpen(true)}
+                  className="flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                >
+                  <HelpCircle className="h-3 w-3 text-cyan-300" />
+                  <span>Panduan</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex w-full flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-amber-400/45 bg-amber-950/35 px-2.5 py-1.5">
+                {activeSpec.transmission === 'manual' ? (
                   <button
                     type="button"
-                    onClick={() => setClutchTutorialOpen(true)}
-                    className="flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                    onClick={() => applyClutchSliderValue(clutchSliderLevel >= 0.5 ? 0 : 0.7)}
+                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-display text-[11px] font-black cursor-pointer ${
+                      clutchSliderLevel >= 0.45
+                        ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                        : 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                    }`}
                   >
-                    <HelpCircle className="h-3 w-3 text-cyan-300" />
-                    <span>Panduan</span>
+                    <span>{clutchSliderLevel >= 0.45 ? 'KLAC DITEKAN (70%) ✓' : '1. TEKAN KLAC (Q)'}</span>
                   </button>
-                </div>
-              ) : (
-                <div className="flex w-full flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-amber-400/45 bg-amber-950/35 px-2.5 py-1.5">
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
+                ) : (
+                  <div className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-slate-900/90 p-0.5">
+                    {(['P', 'R', 'N', 'D'] as AutoGearMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => onSetAutoMode(m)}
+                        className={`rounded px-2 py-1 font-display text-[11px] font-black cursor-pointer ${
+                          telemetry.autoMode === m
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onTurnIgnition();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      e.stopPropagation();
                       onTurnIgnition();
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onTurnIgnition();
-                      }
-                    }}
-                    className="flex items-center gap-1.5 rounded-lg border-2 border-amber-200 bg-amber-400 px-3.5 py-1.5 font-display text-xs font-black tracking-wide text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.6)] animate-pulse cursor-pointer"
-                  >
-                    <KeyRound className="h-4 w-4 rotate-45" />
-                    <span>KUNCI (E) · HIDUPKAN ENJIN</span>
-                  </button>
+                    }
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg border-2 border-amber-200 bg-amber-400 px-3.5 py-1.5 font-display text-xs font-black tracking-wide text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.6)] animate-pulse cursor-pointer"
+                >
+                  <KeyRound className="h-4 w-4 rotate-45" />
+                  <span>
+                    {activeSpec.transmission === 'manual' ? '2. KUNCI (E) · HIDUPKAN' : 'KUNCI (E) · HIDUPKAN'}
+                  </span>
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setClutchTutorialOpen(true)}
-                    className="flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1.5 font-display text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 text-cyan-300" />
-                    <span>Panduan Klac</span>
-                  </button>
-
-                  {!isShortLandscape && (
-                    <span className="text-[10px] font-medium text-amber-200/90">
-                      Kunci boleh ON terus tanpa klac
-                    </span>
-                  )}
-                </div>
-              )
+                <button
+                  type="button"
+                  onClick={() => setClutchTutorialOpen(true)}
+                  className="flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-2.5 py-1.5 font-display text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                >
+                  <HelpCircle className="h-3.5 w-3.5 text-cyan-300" />
+                  <span>Panduan</span>
+                </button>
+              </div>
             )}
 
             <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
@@ -2880,7 +3065,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             );
             const gasFillPct = Math.round(gasPressure * 100);
             const litGasBars = Math.round((gasFillPct / 100) * 4);
-            const engineBlocked = activeSpec.hasClutch && !telemetry.engineRunning;
+            const engineBlocked = !telemetry.engineRunning || telemetry.isBrokenDown;
 
             return (
               <button
@@ -2967,8 +3152,8 @@ export const GameHud: React.FC<GameHudProps> = ({
             );
           })()}
 
-          {/* Variable & Shape-Adjustable Clutch Slider/Pedal (for Manual Clutch cars) */}
-          {activeSpec.hasClutch && (() => {
+          {/* Variable & Shape-Adjustable Clutch Slider/Pedal (STRICTLY Manual Clutch cars ONLY) */}
+          {activeSpec.transmission === 'manual' && activeSpec.hasClutch && (() => {
             const displayLevel = Math.min(
               1,
               Math.max(clutchSliderLevel, telemetry.clutchPressure),
@@ -3245,9 +3430,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           )}
 
-          {/* Movable & Resizable Ignition Key Widget (for Manual Clutch cars — works without clutch!) */}
-          {activeSpec.hasClutch && (() => {
+          {/* Movable & Resizable Ignition Key Widget (ALL Cars: Manual requires Klac>=45%, Auto requires Gear P/N) */}
+          {(() => {
             const engineOn = telemetry.engineRunning;
+            const isManual = activeSpec.transmission === 'manual';
+            const autoReady = telemetry.autoMode === 'P' || telemetry.autoMode === 'N';
             return (
               <div
                 style={getClampedTouchStyle(effectiveTouchLayout.ignition, 54, 46, 42)}
@@ -3288,7 +3475,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </span>
                     </div>
                     <span
-                      className={`text-[9px] font-bold tracking-wide ${
+                      className={`text-[8px] font-bold tracking-wide ${
                         engineOn ? 'text-emerald-300/85' : 'text-slate-900'
                       }`}
                     >
@@ -3296,7 +3483,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                         ? telemetry.speedKmh < 4
                           ? 'TEKAN MATI'
                           : 'HIDUP ✓'
-                        : 'TEKAN ON'}
+                        : isManual
+                          ? 'KLAC + KUNCI'
+                          : autoReady
+                            ? 'GEAR P/N ✓ ON'
+                            : 'TUKAR KE P/N'}
                     </span>
                   </button>
 
@@ -3316,12 +3507,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <Move className="h-3 w-3" />
                   </div>
 
-                  {/* Quick Clutch Tutorial trigger when engine is off */}
+                  {/* Quick Tutorial trigger when engine is off */}
                   {!engineOn && (
                     <button
                       type="button"
-                      aria-label="Buka Panduan Klac"
-                      title="Panduan Klac"
+                      aria-label="Buka Panduan Memandu"
+                      title="Panduan"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => setClutchTutorialOpen(true)}
                       className="absolute -top-2.5 -left-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-cyan-300/75 bg-[#071822] text-cyan-200 shadow-md hover:bg-cyan-900 cursor-pointer"
@@ -3335,6 +3526,102 @@ export const GameHud: React.FC<GameHudProps> = ({
           })()}
         </div>
       )}
+
+      {/* Forza-Style Transmission Selector Pod (Manual: R/N/1-6 vs Automatic: P/R/N/D) */}
+      {isPlaying &&
+        !editingLayout &&
+        !isReplay &&
+        !isPhoto &&
+        !isTributeCinematic && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-14 sm:bottom-16 z-20 flex justify-center px-2">
+            <div
+              style={{ transform: `scale(${Math.min(1, compactTouchScale + 0.08)})` }}
+              className={`pointer-events-auto flex items-center gap-1 rounded-xl border-2 bg-[#080d18]/94 px-2 py-1.5 shadow-2xl ${
+                telemetry.gearGrindActive
+                  ? 'border-red-500 ring-2 ring-red-400/70'
+                  : activeSpec.transmission === 'manual'
+                    ? 'border-cyan-400/45'
+                    : 'border-amber-400/45'
+              }`}
+            >
+              {activeSpec.transmission === 'manual' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onShiftManualStep(-1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-xs font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
+                    title="Turun Gear (X / [)"
+                  >
+                    ▼
+                  </button>
+                  {(['R', 'N', '1', '2', '3', '4', '5', '6'] as ManualGear[]).map((g) => {
+                    const active = telemetry.manualGear === g;
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => onShiftManualGear(g)}
+                        className={`flex h-7 min-w-7 px-1.5 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
+                          active
+                            ? g === 'R'
+                              ? 'bg-red-500 text-white'
+                              : g === 'N'
+                                ? 'bg-sky-400 text-slate-950'
+                                : 'bg-amber-400 text-slate-950'
+                            : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {g}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => onShiftManualStep(1)}
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-slate-900 font-display text-xs font-black text-slate-200 hover:bg-slate-800 cursor-pointer"
+                    title="Naik Gear (Z / ])"
+                  >
+                    ▲
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="px-1.5 font-display text-[10px] font-black text-amber-300">
+                    AUTO
+                  </span>
+                  {(['P', 'R', 'N', 'D'] as AutoGearMode[]).map((m) => {
+                    const active = telemetry.autoMode === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => onSetAutoMode(m)}
+                        className={`flex h-7 min-w-8 px-2 items-center justify-center rounded-md font-display text-xs font-black transition-colors cursor-pointer ${
+                          active
+                            ? m === 'R'
+                              ? 'bg-red-500 text-white'
+                              : m === 'P'
+                                ? 'bg-amber-500 text-slate-950'
+                                : m === 'N'
+                                  ? 'bg-sky-400 text-slate-950'
+                                  : 'bg-emerald-400 text-slate-950'
+                            : 'bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    );
+                  })}
+                  {telemetry.autoMode === 'D' && (
+                    <span className="ml-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-emerald-300">
+                      G{telemetry.effectiveGearNum}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
       {/* Cinematic Replay Playback Control Dock */}
       {!editingLayout && isReplay && !isPhoto && (
@@ -4457,10 +4744,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <BookOpen className="h-4 w-4 text-cyan-300 shrink-0" />
                 <div className="min-w-0">
                   <h2 className="font-display text-sm font-bold text-slate-100 truncate">
-                    Panduan Klac Boleh Ubah &amp; Kunci Enjin
+                    Panduan Simulator Pemanduan (Manual &amp; Automatik)
                   </h2>
                   <p className="text-[11px] text-slate-400 truncate">
-                    Supra RZ &amp; 180SX · Cara hidupkan enjin, mula jalan &amp; kawal klac
+                    AE86 / RX-7 / Supra / 180SX (Manual) · Silvia S15 / Skyline GT-R (Automatik)
                   </p>
                 </div>
               </div>
@@ -4479,11 +4766,16 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-400/35 bg-cyan-950/30 px-3 py-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] font-semibold text-cyan-200">
-                    Status Semasa:
+                    Transmisi Kereta Aktif:
                   </span>
-                  <span className="rounded border border-cyan-400/40 bg-slate-900 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-cyan-200">
-                    KLAC: {Math.round(Math.max(clutchSliderLevel, telemetry.clutchPressure) * 100)}%
+                  <span className="rounded border border-cyan-400/40 bg-slate-900 px-2 py-0.5 font-display text-[10px] font-black text-cyan-200">
+                    {activeSpec.transmission === 'manual' ? 'MANUAL (KLAC + 6-GEAR)' : 'AUTOMATIK (P/R/N/D)'}
                   </span>
+                  {activeSpec.transmission === 'manual' && (
+                    <span className="rounded border border-cyan-400/40 bg-slate-900 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-cyan-200">
+                      KLAC: {Math.round(Math.max(clutchSliderLevel, telemetry.clutchPressure) * 100)}%
+                    </span>
+                  )}
                   <span
                     className={`rounded px-2 py-0.5 font-display text-[10px] font-black ${
                       telemetry.engineRunning
@@ -4494,25 +4786,30 @@ export const GameHud: React.FC<GameHudProps> = ({
                     ENJIN: {telemetry.engineRunning ? 'HIDUP ✓' : 'MATI'}
                   </span>
                 </div>
-                <span className="text-[10px] text-slate-300">
-                  Sensitiviti Klac:{' '}
-                  <strong className="text-cyan-300">{settings.clutchSensitivity.toFixed(2)}x</strong>
-                </span>
+                {activeSpec.transmission === 'manual' && (
+                  <span className="text-[10px] text-slate-300">
+                    Sensitiviti Klac:{' '}
+                    <strong className="text-cyan-300">{settings.clutchSensitivity.toFixed(2)}x</strong>
+                  </span>
+                )}
               </div>
 
-              {/* 4 Tutorial Steps matching exact mechanics */}
+              {/* 4 Tutorial Steps matching realistic Forza mechanics */}
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div className="rounded-lg border border-amber-400/35 bg-slate-900/80 p-3">
                   <div className="flex items-center gap-2 font-display text-xs font-bold text-amber-300">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[11px] font-black text-slate-950">
                       1
                     </span>
-                    <span>Kunci Boleh ON Tanpa Klac</span>
+                    <span>Hidupkan Enjin (Manual vs Automatik)</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    Tekan widget <strong className="text-amber-300">KUNCI (E)</strong> terus untuk
-                    menghidupkan enjin — <strong className="text-white">tidak perlu tahan klac</strong>.
-                    Seret ikon <Move className="inline h-3 w-3 text-amber-300" /> untuk alih posisi Kunci.
+                    • <strong className="text-cyan-300">Manual:</strong> Tekan &amp; tahan{' '}
+                    <strong className="text-white">Klac ≥45% (Q)</strong> sambil menekan{' '}
+                    <strong className="text-amber-300">KUNCI (E)</strong>.<br />
+                    • <strong className="text-amber-200">Automatik:</strong> Pastikan gear di{' '}
+                    <strong className="text-white">P atau N</strong>, lalu tekan{' '}
+                    <strong className="text-amber-300">KUNCI (E)</strong>.
                   </p>
                 </div>
 
@@ -4521,14 +4818,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-400 text-[11px] font-black text-slate-950">
                       2
                     </span>
-                    <span>Cara Mula Jalan (Klac Sedikit + Gas)</span>
+                    <span>Tukar Gear &amp; Elak Gearbox Rosak</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    Naikkan gelangsar <strong className="text-cyan-300">KLAC</strong> sedikit ke{' '}
-                    <strong className="text-emerald-300">ZON GIGIT (~25%–55%)</strong>, kemudian tekan{' '}
-                    <strong className="text-emerald-300">GAS</strong>, lalu{' '}
-                    <strong className="text-white">lepaskan KLAC pelan² ke bawah (0%)</strong> untuk
-                    bergerak lancar!
+                    • <strong className="text-cyan-300">Manual (R/N/1-6):</strong> Klac{' '}
+                    <strong className="text-white">WAJIB ditekan</strong> sebelum tukar gear. Jika tidak,
+                    bunyi grind &amp; <strong className="text-red-300">Gearbox rosak!</strong><br />
+                    • <strong className="text-amber-200">Automatik (P/R/N/D):</strong> Tukar ke{' '}
+                    <strong className="text-white">D</strong> dan gear bertukar automatik tanpa klac.
                   </p>
                 </div>
 
@@ -4537,13 +4834,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-400 text-[11px] font-black text-slate-950">
                       3
                     </span>
-                    <span>Jika Klac Dilepaskan Secara Tiba²</span>
+                    <span>Bite Point &amp; Klac Lepas Tiba²</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    • <strong className="text-amber-300">Jika GAS ditekan:</strong> kereta akan{' '}
-                    <strong className="text-white">melompat sedikit secara mengejut</strong> ke hadapan!<br />
-                    • <strong className="text-red-300">Jika GAS tidak ditekan:</strong> enjin kereta akan{' '}
-                    <strong className="text-white">terus mati (stall)</strong> serta-merta!
+                    • Naikkan klac ke <strong className="text-emerald-300">Zon Gigit (25%–55%)</strong> +
+                    tekan <strong className="text-emerald-300">Gas</strong>, lalu lepas pelan² ke bawah.<br />
+                    • <strong className="text-amber-300">Lepas tiba² + Gas:</strong> kereta melompat mengejut!<br />
+                    • <strong className="text-red-300">Lepas tanpa Gas / RPM rendah:</strong> enjin mati!
                   </p>
                 </div>
 
@@ -4552,22 +4849,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-400 text-[11px] font-black text-slate-950">
                       4
                     </span>
-                    <span>Bentuk Boleh Ubah &amp; Sensitiviti</span>
+                    <span>Kesihatan Komponen, Minyak &amp; Kamera</span>
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    Tekan ikon <SlidersHorizontal className="inline h-3 w-3 text-emerald-300" /> pada
-                    widget Klac untuk ubah bentuk (<strong className="text-white">Gelangsar / Pedal / Padat</strong>),
-                    seret untuk alih posisi, dan atur{' '}
-                    <strong className="text-cyan-200">Sensitiviti Klac</strong> dalam{' '}
-                    <strong className="text-white">Tetapan</strong>.
+                    Pantau <strong className="text-white">Enjin, Gearbox, Klac, Tayar, Brek &amp; Minyak</strong> di
+                    dashboard. Tekan <strong className="text-emerald-300">Baiki &amp; Minyak (F)</strong> jika
+                    haus/habis. Tekan <strong className="text-amber-300">C</strong> untuk view{' '}
+                    <strong className="text-white">Kokpit &amp; Dash</strong>!
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
                 <span>
-                  Tip: Semasa drift laju (&gt; 20 km/j), naikkan Klac + Gas dan lepas cepat untuk{' '}
-                  <strong className="text-cyan-300">Clutch Kick!</strong>
+                  Papan kekunci: <strong className="text-cyan-300">1-6 / Z / X / N / B</strong> (Gear),{' '}
+                  <strong className="text-amber-300">E</strong> (Kunci), <strong className="text-emerald-300">F</strong> (Baiki).
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -6183,17 +6479,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                       }`}
                     >
                       <span>{car.shortLabel}</span>
-                      {car.hasClutch && (
-                        <span
-                          className={`rounded px-1 text-[9px] font-black ${
-                            active
+                      <span
+                        className={`rounded px-1 text-[9px] font-black ${
+                          car.transmission === 'manual'
+                            ? active
                               ? 'bg-cyan-600 text-white'
                               : 'bg-cyan-500/20 text-cyan-300'
-                          }`}
-                        >
-                          KLAC
-                        </span>
-                      )}
+                            : active
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {car.transmission === 'manual' ? 'M' : 'A'}
+                      </span>
                     </button>
                   );
                 })}
@@ -6201,7 +6499,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
               <div className="hidden h-5 w-px bg-white/10 sm:block" />
 
-              {/* Camera Preset Selector */}
+              {/* Camera Preset Selector (Chase, Drift, Hood, Cockpit, Dashboard) */}
               <div className="flex items-center gap-1 rounded-lg bg-slate-900/90 p-1">
                 <Camera className="ml-1 mr-0.5 h-3.5 w-3.5 text-slate-400 shrink-0" />
                 {(
@@ -6209,6 +6507,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                     { id: 'chase', label: 'Kejar' },
                     { id: 'drift', label: 'Drift' },
                     { id: 'hood', label: 'Bonet' },
+                    { id: 'cockpit', label: 'Kokpit' },
+                    { id: 'dashboard', label: 'Dash' },
                   ] as const
                 ).map((cam) => (
                   <button

@@ -552,6 +552,78 @@ export class DriftAudioEngine {
     osc.stop(now + 0.32);
   }
 
+  public playGearShift(isManual: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.backgrounded) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isManual ? 240 : 175, now);
+    osc.frequency.exponentialRampToValueAtTime(85, now + 0.065);
+    gain.gain.setValueAtTime(isManual ? 0.16 : 0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.075);
+  }
+
+  public playGearGrind(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.backgrounded) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(310, now);
+    osc1.frequency.linearRampToValueAtTime(195, now + 0.26);
+
+    osc2.type = 'square';
+    osc2.frequency.setValueAtTime(485, now);
+    osc2.frequency.linearRampToValueAtTime(260, now + 0.26);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(920, now);
+    filter.Q.setValueAtTime(3.2, now);
+
+    gain.gain.setValueAtTime(0.26, now);
+    gain.gain.setValueAtTime(0.22, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.29);
+    osc2.stop(now + 0.29);
+  }
+
+  public playRevLimiter(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted || this.backgrounded || !this.engineActive) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190, now);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.06);
+  }
+
   public getAudioStreamTrack(): MediaStreamTrack | null {
     if (!this.initialized || !this.streamDest || this.muted || this.backgrounded) return null;
     const tracks = this.streamDest.stream.getAudioTracks();

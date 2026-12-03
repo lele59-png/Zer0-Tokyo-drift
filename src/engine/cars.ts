@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { CarSpec, PlayerSkinId } from '../types/game';
 import { ProceduralTextures } from './textures';
-import { attachAnimeOutline } from './animeToon';
 import { AnimeDriverRig, buildAnimeDriver } from './driver';
 
 export interface CarModelRig {
@@ -9,8 +8,11 @@ export interface CarModelRig {
   chassisGroup: THREE.Group;
   frontWheelSteerPivots: [THREE.Group, THREE.Group]; // [FL, FR]
   wheelSpinMeshes: THREE.Group[]; // [FL, FR, RL, RR]
-  brakeLightMaterial: THREE.MeshToonMaterial;
-  headlightMaterial: THREE.MeshToonMaterial;
+  brakeLightMaterial: THREE.MeshStandardMaterial;
+  headlightMaterial: THREE.MeshStandardMaterial;
+  brakeDiscMaterial: THREE.MeshStandardMaterial;
+  headlightBeamGroup: THREE.Group;
+  cabinShifterStick: THREE.Group;
   exhaustFlame: THREE.Mesh;
   driver: AnimeDriverRig;
   dispose: () => void;
@@ -58,112 +60,155 @@ export function buildJapaneseCar(
   const chassisGroup = new THREE.Group();
   root.add(chassisGroup);
 
-  // Anime Cel-Shaded Materials (4-band toon gradient + crisp ink outlines)
+  // Forza Horizon-Style PBR Materials (Clearcoat metallic car paint, satin carbon, anodized alloys, reflective glass)
   const paintMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: spec.primaryColor,
-      gradientMap: textures.toonGradientMap,
+      metalness: 0.42,
+      roughness: 0.2,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      reflectivity: 0.92,
+      envMapIntensity: isSoftwareGl ? 1.15 : 1.55,
     }),
   );
 
   const trimMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: spec.secondaryColor,
-      gradientMap: textures.toonGradientMap,
+      metalness: 0.25,
+      roughness: 0.56,
+      envMapIntensity: 0.85,
     }),
   );
 
   const carbonMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: textures.carbonMap,
       color: 0x3b4252,
-      gradientMap: textures.toonGradientMap,
+      metalness: 0.28,
+      roughness: 0.34,
+      clearcoat: 0.72,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.1,
     }),
   );
 
   const glassMat = track(
-    new THREE.MeshToonMaterial({
-      color: 0x163252,
-      gradientMap: textures.toonGradientMap,
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0f253c,
+      metalness: 0.18,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: isSoftwareGl ? 1.2 : 1.75,
       transparent: true,
-      opacity: isSoftwareGl ? 0.56 : 0.44,
+      opacity: isSoftwareGl ? 0.34 : 0.24,
+      side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
 
   const chromeMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
-      gradientMap: textures.toonGradientMap,
+      metalness: 0.92,
+      roughness: 0.14,
+      envMapIntensity: 1.5,
     }),
   );
 
   const darkMetalMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0x141821,
-      gradientMap: textures.toonGradientMap,
+      metalness: 0.6,
+      roughness: 0.48,
+      envMapIntensity: 0.9,
     }),
   );
 
   const tireMat = track(
-    new THREE.MeshToonMaterial({
-      color: 0x1a1e26,
-      gradientMap: textures.toonGradientMap,
+    new THREE.MeshStandardMaterial({
+      color: 0x161920,
+      metalness: 0.06,
+      roughness: 0.84,
+      envMapIntensity: 0.45,
     }),
   );
 
   const rimMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: spec.rimColor,
-      gradientMap: textures.toonGradientMap,
+      metalness: 0.82,
+      roughness: 0.22,
+      envMapIntensity: 1.35,
     }),
   );
 
   const caliperMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: spec.caliperColor,
-      gradientMap: textures.toonGradientMap,
+      metalness: 0.48,
+      roughness: 0.3,
+      envMapIntensity: 1.1,
+    }),
+  );
+
+  const brakeDiscMaterial = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.88,
+      roughness: 0.26,
+      emissive: 0xff4500,
+      emissiveIntensity: 0,
+      envMapIntensity: 1.2,
     }),
   );
 
   const brakeLightMaterial = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0xef4444,
       emissiveIntensity: 1.5,
-      gradientMap: textures.toonGradientMap,
+      roughness: 0.2,
+      metalness: 0.15,
     }),
   );
 
   const amberTurnMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xd97706,
       emissiveIntensity: 0.65,
-      gradientMap: textures.toonGradientMap,
+      roughness: 0.24,
+      metalness: 0.15,
     }),
   );
 
   const headlightMaterial = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0xfefce8,
       emissive: 0xfef08a,
-      emissiveIntensity: 2.4,
-      gradientMap: textures.toonGradientMap,
+      emissiveIntensity: 2.5,
+      roughness: 0.12,
+      metalness: 0.2,
     }),
   );
 
   const plateMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       map: textures.plateMap,
-      gradientMap: textures.toonGradientMap,
+      roughness: 0.42,
+      metalness: 0.18,
     }),
   );
 
   const intercoolerMat = track(
-    new THREE.MeshToonMaterial({
+    new THREE.MeshStandardMaterial({
       map: textures.intercoolerMap,
-      gradientMap: textures.toonGradientMap,
+      roughness: 0.32,
+      metalness: 0.78,
+      envMapIntensity: 1.25,
     }),
   );
 
@@ -287,7 +332,6 @@ export function buildJapaneseCar(
   const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
   bodyMesh.castShadow = !isSoftwareGl;
   bodyMesh.receiveShadow = true;
-  attachAnimeOutline(bodyMesh, 0.022, disposables);
   chassisGroup.add(bodyMesh);
 
   // Part 2: Side Skirts strictly BETWEEN front & rear wheels (zero wheel clipping!)
@@ -295,20 +339,17 @@ export function buildJapaneseCar(
   const sideSkirt = new THREE.Mesh(sideSkirtGeo, trimMat);
   sideSkirt.position.set(0, 0.27, 0.01);
   sideSkirt.castShadow = !isSoftwareGl;
-  attachAnimeOutline(sideSkirt, 0.015, disposables);
   chassisGroup.add(sideSkirt);
 
   // Front & Rear Bumper Lower Valances
   const frontBumperGeo = track(new THREE.BoxGeometry(bodyWidth + 0.06, 0.15, 0.34));
   const frontBumper = new THREE.Mesh(frontBumperGeo, trimMat);
   frontBumper.position.set(0, 0.27, 1.92);
-  attachAnimeOutline(frontBumper, 0.015, disposables);
   chassisGroup.add(frontBumper);
 
   const rearBumperGeo = track(new THREE.BoxGeometry(bodyWidth + 0.06, 0.15, 0.34));
   const rearBumper = new THREE.Mesh(rearBumperGeo, trimMat);
   rearBumper.position.set(0, 0.27, -1.90);
-  attachAnimeOutline(rearBumper, 0.015, disposables);
   chassisGroup.add(rearBumper);
 
   // Front Carbon Aero Splitter & Rear Diffuser Fins
@@ -340,7 +381,6 @@ export function buildJapaneseCar(
     for (const side of [-1, 1]) {
       const flare = new THREE.Mesh(archGeo, spec.id === 'ae86' ? trimMat : paintMat);
       flare.position.set(side * (bodyWidth / 2 - 0.02), 0.34, wz);
-      attachAnimeOutline(flare, 0.014, disposables);
       chassisGroup.add(flare);
 
       const well = new THREE.Mesh(wellGeo, darkMetalMat);
@@ -350,34 +390,114 @@ export function buildJapaneseCar(
     }
   }
 
-  // Part 4: Cabin & Greenhouse + Roof Panel + Anime Driver Seated Inside
+  // Part 4: Cabin & Greenhouse + Roof Panel + Detailed Interior Cockpit (for Kokpit & Dash cameras)
   const cabinGeo = track(makeExtrudedProfile(cabinProfile, bodyWidth - 0.36, 0.035));
   const cabinMesh = new THREE.Mesh(cabinGeo, glassMat);
   cabinMesh.renderOrder = 2;
-  attachAnimeOutline(cabinMesh, 0.017, disposables);
   chassisGroup.add(cabinMesh);
 
-  const roofCapGeo = track(new THREE.BoxGeometry(bodyWidth - 0.38, 0.05, 0.98));
-  const roofCap = new THREE.Mesh(roofCapGeo, spec.id === 'ae86' ? paintMat : carbonMat);
-  roofCap.position.set(
-    0,
+  const roofY =
     spec.id === 'r34'
       ? 1.31
       : spec.id === 'supra'
         ? 1.24
         : spec.id === 'fd3s' || spec.id === '180sx'
           ? 1.20
-          : 1.25,
-    -0.26,
-  );
-  attachAnimeOutline(roofCap, 0.014, disposables);
+          : 1.25;
+
+  const roofCapGeo = track(new THREE.BoxGeometry(bodyWidth - 0.38, 0.05, 0.98));
+  const roofCap = new THREE.Mesh(roofCapGeo, spec.id === 'ae86' ? paintMat : carbonMat);
+  roofCap.position.set(0, roofY, -0.26);
   chassisGroup.add(roofCap);
 
-  // Subtle B-pillar structural divider for crisp anime window framing
+  // Subtle B-pillar + A-pillar structural framing & Rearview Mirror
   const bPillarGeo = track(new THREE.BoxGeometry(bodyWidth - 0.33, 0.40, 0.07));
   const bPillar = new THREE.Mesh(bPillarGeo, trimMat);
   bPillar.position.set(0, 1.02, -0.35);
   chassisGroup.add(bPillar);
+
+  const aPillarGeo = track(new THREE.BoxGeometry(0.055, 0.56, 0.065));
+  for (const side of [-1, 1]) {
+    const aPillar = new THREE.Mesh(aPillarGeo, darkMetalMat);
+    aPillar.position.set(side * (bodyWidth * 0.5 - 0.21), roofY - 0.24, 0.46);
+    aPillar.rotation.x = -0.82;
+    chassisGroup.add(aPillar);
+  }
+
+  const rearMirror = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.22, 0.055, 0.035)),
+    darkMetalMat,
+  );
+  rearMirror.position.set(0, roofY - 0.13, 0.32);
+  chassisGroup.add(rearMirror);
+
+  // Sculpted Interior Dashboard Cowl + Illuminated Forza Gauge Cluster (Right-Hand Drive x = -0.34)
+  const dashMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.72,
+      metalness: 0.18,
+    }),
+  );
+  const dashMain = new THREE.Mesh(
+    track(new THREE.BoxGeometry(bodyWidth - 0.44, 0.22, 0.42)),
+    dashMat,
+  );
+  dashMain.position.set(0, 0.67, 0.58);
+  chassisGroup.add(dashMain);
+
+  const binnacleHood = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.42, 0.12, 0.22)),
+    dashMat,
+  );
+  binnacleHood.position.set(-0.34, 0.80, 0.52);
+  chassisGroup.add(binnacleHood);
+
+  const gaugeScreenMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.dashboardGaugeMap,
+      emissive: 0xffffff,
+      emissiveMap: textures.dashboardGaugeMap,
+      emissiveIntensity: 0.92,
+      roughness: 0.2,
+    }),
+  );
+  const gaugeScreen = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(0.36, 0.135)),
+    gaugeScreenMat,
+  );
+  gaugeScreen.position.set(-0.34, 0.77, 0.42);
+  gaugeScreen.rotation.y = Math.PI;
+  gaugeScreen.rotation.x = 0.14;
+  chassisGroup.add(gaugeScreen);
+
+  // Center Console Tunnel & Animated Gear Shifter Stick
+  const consoleTunnel = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.22, 0.18, 0.88)),
+    dashMat,
+  );
+  consoleTunnel.position.set(0, 0.44, 0.14);
+  chassisGroup.add(consoleTunnel);
+
+  const cabinShifterStick = new THREE.Group();
+  cabinShifterStick.position.set(0, 0.53, 0.22);
+  const shiftBoot = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.03, 0.055, 0.07, 10)),
+    trimMat,
+  );
+  shiftBoot.position.y = 0.035;
+  const shiftShaft = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.011, 0.013, 0.14, 8)),
+    chromeMat,
+  );
+  shiftShaft.position.y = 0.11;
+  const shiftKnob = new THREE.Mesh(
+    track(new THREE.SphereGeometry(0.028, 12, 10)),
+    spec.hasClutch ? caliperMat : chromeMat,
+  );
+  shiftKnob.position.y = 0.185;
+  cabinShifterStick.add(shiftBoot, shiftShaft, shiftKnob);
+  chassisGroup.add(cabinShifterStick);
 
   // Part 5: Carbon Hood / Hood Vents + Optional Custom Livery Racing Stripes
   if (spec.id === 'ae86' || spec.id === '180sx') {
@@ -396,9 +516,11 @@ export function buildJapaneseCar(
 
   if (spec.stripeColor !== undefined) {
     const stripeMat = track(
-      new THREE.MeshToonMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: spec.stripeColor,
-        gradientMap: textures.toonGradientMap,
+        metalness: 0.3,
+        roughness: 0.24,
+        clearcoat: 0.9,
       }),
     );
     const hoodStripeGeo = track(new THREE.BoxGeometry(0.24, 0.025, 0.96));
@@ -411,17 +533,7 @@ export function buildJapaneseCar(
     chassisGroup.add(hoodStripe);
 
     const roofStripe = new THREE.Mesh(roofStripeGeo, stripeMat);
-    roofStripe.position.set(
-      0,
-      spec.id === 'r34'
-        ? 1.34
-        : spec.id === 'supra'
-          ? 1.27
-          : spec.id === 'fd3s' || spec.id === '180sx'
-            ? 1.23
-            : 1.28,
-      -0.26,
-    );
+    roofStripe.position.set(0, roofY + 0.03, -0.26);
     chassisGroup.add(roofStripe);
 
     const sideStripe = new THREE.Mesh(sideStripeGeo, stripeMat);
@@ -435,7 +547,6 @@ export function buildJapaneseCar(
     const duck = new THREE.Mesh(duckGeo, trimMat);
     duck.position.set(0, 0.80, -2.02);
     duck.rotation.x = -0.35;
-    attachAnimeOutline(duck, 0.014, disposables);
     chassisGroup.add(duck);
   } else if (spec.id === 'supra') {
     // Signature JZA80 Supra swept hoop wing
@@ -446,7 +557,6 @@ export function buildJapaneseCar(
     blade.position.set(0, wingY, wingZ);
     blade.rotation.x = 0.06;
     blade.castShadow = !isSoftwareGl;
-    attachAnimeOutline(blade, 0.014, disposables);
     chassisGroup.add(blade);
 
     const sidePylonGeo = track(new THREE.BoxGeometry(0.08, 0.38, 0.28));
@@ -454,7 +564,6 @@ export function buildJapaneseCar(
       const pylon = new THREE.Mesh(sidePylonGeo, paintMat);
       pylon.position.set(side * (bodyWidth / 2 - 0.04), wingY - 0.19, wingZ + 0.04);
       pylon.rotation.z = side * 0.18;
-      attachAnimeOutline(pylon, 0.012, disposables);
       chassisGroup.add(pylon);
     }
   } else {
@@ -465,14 +574,12 @@ export function buildJapaneseCar(
     blade.position.set(0, wingY, wingZ);
     blade.rotation.x = 0.08;
     blade.castShadow = !isSoftwareGl;
-    attachAnimeOutline(blade, 0.014, disposables);
     chassisGroup.add(blade);
 
     const endplateGeo = track(new THREE.BoxGeometry(0.03, 0.18, 0.34));
     for (const side of [-1, 1]) {
       const ep = new THREE.Mesh(endplateGeo, carbonMat);
       ep.position.set(side * (bodyWidth / 2 + 0.08), wingY, wingZ);
-      attachAnimeOutline(ep, 0.01, disposables);
       chassisGroup.add(ep);
 
       const strutGeo = track(new THREE.BoxGeometry(0.04, 0.32, 0.10));
@@ -519,6 +626,30 @@ export function buildJapaneseCar(
       chassisGroup.add(lens);
     }
   }
+
+  // Volumetric Twin Headlight Beams projecting ahead on road (zero dynamic light shadow cost)
+  const headlightBeamGroup = new THREE.Group();
+  const beamGeo = track(new THREE.ConeGeometry(1.15, 11.5, 14, 1, true));
+  beamGeo.rotateX(-Math.PI / 2);
+  beamGeo.translate(0, 0, 5.75);
+  const beamMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfef3c7,
+      transparent: true,
+      opacity: isSoftwareGl ? 0.07 : 0.11,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  for (const side of [-1, 1]) {
+    const cone = new THREE.Mesh(beamGeo, beamMat);
+    cone.position.set(side * 0.56, 0.56, 2.08);
+    cone.rotation.x = 0.055;
+    cone.rotation.y = side * -0.04;
+    headlightBeamGroup.add(cone);
+  }
+  chassisGroup.add(headlightBeamGroup);
 
   // Part 8: Taillights + Amber Turn Indicators
   if (spec.id === 'r34' || spec.id === 'supra') {
@@ -595,7 +726,6 @@ export function buildJapaneseCar(
   for (const side of [-1, 1]) {
     const mirror = new THREE.Mesh(mirrorGeo, paintMat);
     mirror.position.set(side * (bodyWidth / 2 + 0.04), 0.87, 0.68);
-    attachAnimeOutline(mirror, 0.011, disposables);
     chassisGroup.add(mirror);
   }
 
@@ -632,7 +762,7 @@ export function buildJapaneseCar(
     steerPivot.position.set(wp.x, wheelRadius, wp.z);
     root.add(steerPivot);
 
-    const disc = new THREE.Mesh(discGeo, chromeMat);
+    const disc = new THREE.Mesh(discGeo, brakeDiscMaterial);
     steerPivot.add(disc);
     const caliper = new THREE.Mesh(caliperGeo, caliperMat);
     caliper.position.set(wp.x > 0 ? -0.02 : 0.02, 0.05, -0.10);
@@ -643,7 +773,6 @@ export function buildJapaneseCar(
 
     const tire = new THREE.Mesh(tireGeo, tireMat);
     tire.castShadow = !isSoftwareGl;
-    attachAnimeOutline(tire, 0.013, disposables);
     spinGroup.add(tire);
 
     const lip = new THREE.Mesh(lipGeo, chromeMat);
@@ -696,6 +825,9 @@ export function buildJapaneseCar(
     wheelSpinMeshes,
     brakeLightMaterial,
     headlightMaterial,
+    brakeDiscMaterial,
+    headlightBeamGroup,
+    cabinShifterStick,
     exhaustFlame,
     driver,
     dispose: () => {

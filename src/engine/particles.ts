@@ -51,6 +51,14 @@ interface SmokeParticle {
   peakAlpha: number;
 }
 
+interface SparkParticle {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+}
+
 // Module-scope reusable math objects (Zero GC in render loop)
 const _qRoll = new THREE.Quaternion();
 const _zAxis = new THREE.Vector3(0, 0, 1);
@@ -58,6 +66,8 @@ const _tmpColor = new THREE.Color(0xf1f5f9);
 const _hotCoreColor = new THREE.Color(0xffffff);
 const _ambientTintColor = new THREE.Color(0xe2e8f0);
 const _decalColor = new THREE.Color(0x0b0c10);
+const _sparkDir = new THREE.Vector3();
+const _sparkUp = new THREE.Vector3(0, 1, 0);
 
 const TIRE_STREAM_IDS: TireDecalStreamId[] = [
   'playerRL',
@@ -79,6 +89,12 @@ export class DriftEffectsManager {
   private readonly smokeAlphaArray: Float32Array;
   private readonly smokeAlphaAttr: THREE.InstancedBufferAttribute;
   private smokeCursor = 0;
+
+  // 1b. Pooled Impact Sparks (for wall / car scrape collisions)
+  private readonly sparkCount = 96;
+  private readonly sparkParticles: SparkParticle[] = [];
+  private readonly sparkMesh: THREE.InstancedMesh;
+  private sparkCursor = 0;
 
   // 2. Decal-Based Continuous Road-Conforming Tire Mark System
   private readonly maxDecalSegments = 1400;
@@ -271,6 +287,33 @@ export class DriftEffectsManager {
         prevB: 0.06,
       });
     }
+
+    // --- Impact Spark Particle Pool ---
+    const sparkGeo = new THREE.BoxGeometry(0.036, 0.28, 0.036);
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.disposables.push(sparkGeo, sparkMat);
+
+    this.sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, this.sparkCount);
+    this.sparkMesh.frustumCulled = false;
+    this.sparkMesh.renderOrder = 5;
+    for (let i = 0; i < this.sparkCount; i++) {
+      this.sparkParticles.push({
+        active: false,
+        life: 0,
+        maxLife: 0.35,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+      });
+      this.sparkMesh.setMatrixAt(i, this.hiddenMatrix);
+    }
+    this.sparkMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(this.sparkMesh);
   }
 
   private getDecalStyle(intensity: number): {
@@ -673,6 +716,37 @@ export class DriftEffectsManager {
     });
   }
 
+  public spawnSparks(
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    nz: number,
+    count = 14,
+  ): void {
+    const n = Math.min(24, Math.max(1, count));
+    for (let i = 0; i < n; i++) {
+      const idx = this.sparkCursor;
+      this.sparkCursor = (this.sparkCursor + 1) % this.sparkCount;
+      const sp = this.sparkParticles[idx];
+      sp.active = true;
+      sp.life = 0;
+      sp.maxLife = 0.22 + Math.random() * 0.28;
+      sp.pos.set(
+        x + (Math.random() - 0.5) * 0.35,
+        y + 0.35 + Math.random() * 0.35,
+        z + (Math.random() - 0.5) * 0.35,
+      );
+      const spread = (Math.random() - 0.5) * 7.5;
+      const spd = 4.5 + Math.random() * 9.5;
+      sp.vel.set(
+        nx * spd - nz * spread,
+        2.2 + Math.random() * 5.2,
+        nz * spd + nx * spread,
+      );
+    }
+  }
+
   public update(dt: number, cameraQuaternion: THREE.Quaternion): void {
     if (this.decalBuffersDirty) {
       this.decalPosAttr.needsUpdate = true;
@@ -735,6 +809,37 @@ export class DriftEffectsManager {
     if (alphaDirty) {
       this.smokeAlphaAttr.needsUpdate = true;
     }
+
+    let sparkDirty = false;
+    for (let i = 0; i < this.sparkCount; i++) {
+      const sp = this.sparkParticles[i];
+      if (!sp.active) continue;
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) {
+        sp.active = false;
+        this.sparkMesh.setMatrixAt(i, this.hiddenMatrix);
+        sparkDirty = true;
+        continue;
+      }
+      sp.vel.y -= 15.5 * dt;
+      sp.pos.addScaledVector(sp.vel, dt);
+      const remain = 1 - sp.life / sp.maxLife;
+      const lenSq = sp.vel.lengthSq();
+      if (lenSq > 0.001) {
+        _sparkDir.copy(sp.vel).normalize();
+        this.dummy.quaternion.setFromUnitVectors(_sparkUp, _sparkDir);
+      } else {
+        this.dummy.quaternion.identity();
+      }
+      this.dummy.position.copy(sp.pos);
+      this.dummy.scale.set(remain, Math.max(0.25, remain * 1.35), remain);
+      this.dummy.updateMatrix();
+      this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
+      sparkDirty = true;
+    }
+    if (sparkDirty) {
+      this.sparkMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public setAtmosphere(atmosphere: AtmosphereMode): void {
@@ -772,6 +877,11 @@ export class DriftEffectsManager {
     }
     this.smokeMesh.instanceMatrix.needsUpdate = true;
     this.smokeAlphaAttr.needsUpdate = true;
+    for (let i = 0; i < this.sparkCount; i++) {
+      this.sparkParticles[i].active = false;
+      this.sparkMesh.setMatrixAt(i, this.hiddenMatrix);
+    }
+    this.sparkMesh.instanceMatrix.needsUpdate = true;
   }
 
   public clearSkids(): void {
