@@ -89,12 +89,15 @@ export class DriftEffectsManager {
   private readonly smokeAlphaArray: Float32Array;
   private readonly smokeAlphaAttr: THREE.InstancedBufferAttribute;
   private smokeCursor = 0;
+  private activeSmokeCount = 0;
+  private smokeColorDirty = false;
 
   // 1b. Pooled Impact Sparks (for wall / car scrape collisions)
   private readonly sparkCount = 96;
   private readonly sparkParticles: SparkParticle[] = [];
   private readonly sparkMesh: THREE.InstancedMesh;
   private sparkCursor = 0;
+  private activeSparkCount = 0;
 
   // 2. Decal-Based Continuous Road-Conforming Tire Mark System
   private readonly maxDecalSegments = 1400;
@@ -635,6 +638,9 @@ export class DriftEffectsManager {
     const isFog = this.weather === 'fog';
     const isSpray = Boolean(params.isSprayOnly) || isRain;
 
+    if (!p.active) {
+      this.activeSmokeCount++;
+    }
     p.active = true;
     p.life = 0;
     p.maxLife = isSpray
@@ -688,9 +694,7 @@ export class DriftEffectsManager {
       _tmpColor.setHex(0xdbe6f2).lerp(_hotCoreColor, clampedInt * 0.5);
     }
     this.smokeMesh.setColorAt(idx, _tmpColor);
-    if (this.smokeMesh.instanceColor) {
-      this.smokeMesh.instanceColor.needsUpdate = true;
-    }
+    this.smokeColorDirty = true;
   }
 
   public spawnDriftTrail(
@@ -729,6 +733,9 @@ export class DriftEffectsManager {
       const idx = this.sparkCursor;
       this.sparkCursor = (this.sparkCursor + 1) % this.sparkCount;
       const sp = this.sparkParticles[idx];
+      if (!sp.active) {
+        this.activeSparkCount++;
+      }
       sp.active = true;
       sp.life = 0;
       sp.maxLife = 0.22 + Math.random() * 0.28;
@@ -756,89 +763,100 @@ export class DriftEffectsManager {
       this.decalBuffersDirty = false;
     }
 
-    let matrixDirty = false;
-    let alphaDirty = false;
+    if (this.smokeColorDirty && this.smokeMesh.instanceColor) {
+      this.smokeMesh.instanceColor.needsUpdate = true;
+      this.smokeColorDirty = false;
+    }
 
-    for (let i = 0; i < this.smokeCount; i++) {
-      const p = this.smokeParticles[i];
-      if (!p.active) continue;
+    if (this.activeSmokeCount > 0) {
+      let matrixDirty = false;
+      let alphaDirty = false;
 
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        this.smokeMesh.setMatrixAt(i, this.hiddenMatrix);
-        this.smokeAlphaArray[i] = 0;
+      for (let i = 0; i < this.smokeCount; i++) {
+        const p = this.smokeParticles[i];
+        if (!p.active) continue;
+
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          p.active = false;
+          this.activeSmokeCount = Math.max(0, this.activeSmokeCount - 1);
+          this.smokeMesh.setMatrixAt(i, this.hiddenMatrix);
+          this.smokeAlphaArray[i] = 0;
+          matrixDirty = true;
+          alphaDirty = true;
+          continue;
+        }
+
+        const t = p.life / p.maxLife;
+        p.vel.y += p.buoyancy * dt;
+        const damp = Math.max(0, 1 - p.drag * dt);
+        p.vel.x *= damp;
+        p.vel.z *= damp;
+        p.vel.y *= Math.max(0, 1 - p.drag * 0.55 * dt);
+
+        p.pos.addScaledVector(p.vel, dt);
+        p.roll += p.rollVel * dt;
+
+        const fadeIn = Math.min(1, t / 0.12);
+        const fadeOutT = Math.max(0, (t - 0.12) / 0.88);
+        const fadeOut = Math.pow(1 - fadeOutT, 1.55);
+        const alpha = p.peakAlpha * fadeIn * fadeOut;
+
+        const grow = 1 - (1 - t) * (1 - t);
+        const scale = THREE.MathUtils.lerp(p.startScale, p.endScale, grow);
+
+        _qRoll.setFromAxisAngle(_zAxis, p.roll);
+        this.dummy.position.copy(p.pos);
+        this.dummy.quaternion.copy(cameraQuaternion).multiply(_qRoll);
+        this.dummy.scale.setScalar(Math.max(0.02, scale));
+        this.dummy.updateMatrix();
+
+        this.smokeMesh.setMatrixAt(i, this.dummy.matrix);
+        this.smokeAlphaArray[i] = alpha;
         matrixDirty = true;
         alphaDirty = true;
-        continue;
       }
 
-      const t = p.life / p.maxLife;
-      p.vel.y += p.buoyancy * dt;
-      const damp = Math.max(0, 1 - p.drag * dt);
-      p.vel.x *= damp;
-      p.vel.z *= damp;
-      p.vel.y *= Math.max(0, 1 - p.drag * 0.55 * dt);
-
-      p.pos.addScaledVector(p.vel, dt);
-      p.roll += p.rollVel * dt;
-
-      const fadeIn = Math.min(1, t / 0.12);
-      const fadeOutT = Math.max(0, (t - 0.12) / 0.88);
-      const fadeOut = Math.pow(1 - fadeOutT, 1.55);
-      const alpha = p.peakAlpha * fadeIn * fadeOut;
-
-      const grow = 1 - (1 - t) * (1 - t);
-      const scale = THREE.MathUtils.lerp(p.startScale, p.endScale, grow);
-
-      _qRoll.setFromAxisAngle(_zAxis, p.roll);
-      this.dummy.position.copy(p.pos);
-      this.dummy.quaternion.copy(cameraQuaternion).multiply(_qRoll);
-      this.dummy.scale.setScalar(Math.max(0.02, scale));
-      this.dummy.updateMatrix();
-
-      this.smokeMesh.setMatrixAt(i, this.dummy.matrix);
-      this.smokeAlphaArray[i] = alpha;
-      matrixDirty = true;
-      alphaDirty = true;
+      if (matrixDirty) {
+        this.smokeMesh.instanceMatrix.needsUpdate = true;
+      }
+      if (alphaDirty) {
+        this.smokeAlphaAttr.needsUpdate = true;
+      }
     }
 
-    if (matrixDirty) {
-      this.smokeMesh.instanceMatrix.needsUpdate = true;
-    }
-    if (alphaDirty) {
-      this.smokeAlphaAttr.needsUpdate = true;
-    }
-
-    let sparkDirty = false;
-    for (let i = 0; i < this.sparkCount; i++) {
-      const sp = this.sparkParticles[i];
-      if (!sp.active) continue;
-      sp.life += dt;
-      if (sp.life >= sp.maxLife) {
-        sp.active = false;
-        this.sparkMesh.setMatrixAt(i, this.hiddenMatrix);
+    if (this.activeSparkCount > 0) {
+      let sparkDirty = false;
+      for (let i = 0; i < this.sparkCount; i++) {
+        const sp = this.sparkParticles[i];
+        if (!sp.active) continue;
+        sp.life += dt;
+        if (sp.life >= sp.maxLife) {
+          sp.active = false;
+          this.activeSparkCount = Math.max(0, this.activeSparkCount - 1);
+          this.sparkMesh.setMatrixAt(i, this.hiddenMatrix);
+          sparkDirty = true;
+          continue;
+        }
+        sp.vel.y -= 15.5 * dt;
+        sp.pos.addScaledVector(sp.vel, dt);
+        const remain = 1 - sp.life / sp.maxLife;
+        const lenSq = sp.vel.lengthSq();
+        if (lenSq > 0.001) {
+          _sparkDir.copy(sp.vel).normalize();
+          this.dummy.quaternion.setFromUnitVectors(_sparkUp, _sparkDir);
+        } else {
+          this.dummy.quaternion.identity();
+        }
+        this.dummy.position.copy(sp.pos);
+        this.dummy.scale.set(remain, Math.max(0.25, remain * 1.35), remain);
+        this.dummy.updateMatrix();
+        this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
         sparkDirty = true;
-        continue;
       }
-      sp.vel.y -= 15.5 * dt;
-      sp.pos.addScaledVector(sp.vel, dt);
-      const remain = 1 - sp.life / sp.maxLife;
-      const lenSq = sp.vel.lengthSq();
-      if (lenSq > 0.001) {
-        _sparkDir.copy(sp.vel).normalize();
-        this.dummy.quaternion.setFromUnitVectors(_sparkUp, _sparkDir);
-      } else {
-        this.dummy.quaternion.identity();
+      if (sparkDirty) {
+        this.sparkMesh.instanceMatrix.needsUpdate = true;
       }
-      this.dummy.position.copy(sp.pos);
-      this.dummy.scale.set(remain, Math.max(0.25, remain * 1.35), remain);
-      this.dummy.updateMatrix();
-      this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
-      sparkDirty = true;
-    }
-    if (sparkDirty) {
-      this.sparkMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -870,6 +888,9 @@ export class DriftEffectsManager {
   }
 
   public clearSmoke(): void {
+    this.activeSmokeCount = 0;
+    this.activeSparkCount = 0;
+    this.smokeColorDirty = false;
     for (let i = 0; i < this.smokeCount; i++) {
       this.smokeParticles[i].active = false;
       this.smokeMesh.setMatrixAt(i, this.hiddenMatrix);

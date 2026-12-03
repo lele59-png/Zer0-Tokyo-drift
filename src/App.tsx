@@ -204,13 +204,13 @@ function detectMobileDefaultSettings(): GameSettings {
   const nav = navigator as Navigator & { deviceMemory?: number };
   const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 4;
   const memGb = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 4;
-  const isBudgetAndroid = cores <= 4 || memGb <= 2;
+  const isBudgetAndroid = cores <= 4 || memGb <= 3;
 
   return {
     ...DEFAULT_GAME_SETTINGS,
     graphicsQuality: isBudgetAndroid ? 'low' : 'medium',
     fpsLimit: 60,
-    tireSmokeIntensity: isBudgetAndroid ? 0.6 : 0.85,
+    tireSmokeIntensity: isBudgetAndroid ? 0.55 : 0.8,
   };
 }
 
@@ -433,11 +433,26 @@ export default function App() {
   // Track device orientation, fullscreen state, visualViewport dimensions, and unlock Android WebAudio on gesture
   useEffect(() => {
     const syncViewportVars = () => {
-      const vw = Math.round(window.visualViewport?.width ?? window.innerWidth);
-      const vh = Math.round(window.visualViewport?.height ?? window.innerHeight);
+      const vw = Math.ceil(
+        Math.max(
+          window.innerWidth || 0,
+          document.documentElement?.clientWidth || 0,
+          window.visualViewport?.width || 0,
+        ),
+      );
+      const vh = Math.ceil(
+        Math.max(
+          window.innerHeight || 0,
+          document.documentElement?.clientHeight || 0,
+          window.visualViewport?.height || 0,
+        ),
+      );
       if (vw > 0 && vh > 0) {
         document.documentElement.style.setProperty('--app-w', `${vw}px`);
         document.documentElement.style.setProperty('--app-h', `${vh}px`);
+      }
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
       }
     };
 

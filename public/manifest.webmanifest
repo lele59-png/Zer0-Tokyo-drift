@@ -5,8 +5,9 @@
   "description": "Permainan drift kereta 3D berlatarkan laluan gunung Touge di Jepun dengan kereta ikonik JDM.",
   "theme_color": "#080a0f",
   "background_color": "#080a0f",
-  "display": "standalone",
-  "orientation": "landscape",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
   "start_url": "/",
   "scope": "/",
   "icons": [

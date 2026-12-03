@@ -8,7 +8,7 @@ interface SteeringWheelControlProps {
 
 const FULL_LOCK_DEG = 165;
 
-export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
+export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = React.memo(({
   onSteerChange,
   disabled = false,
   externalAngleDeg,
@@ -264,4 +264,4 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = ({
       </span>
     </div>
   );
-};
+});

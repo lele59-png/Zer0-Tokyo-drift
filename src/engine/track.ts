@@ -1821,7 +1821,19 @@ export function buildTougeTrack(
 
       let bestDistSq = Infinity;
       let bestSampleIdx = 0;
-      for (let j = 0; j < SAMPLE_COUNT; j += 2) {
+      for (let j = 0; j < SAMPLE_COUNT; j += 8) {
+        const sp = samples[j].point;
+        const dx = wx - sp.x;
+        const dz = wz - sp.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestSampleIdx = j;
+        }
+      }
+      const refineStart = Math.max(0, bestSampleIdx - 8);
+      const refineEnd = Math.min(SAMPLE_COUNT - 1, bestSampleIdx + 8);
+      for (let j = refineStart; j <= refineEnd; j++) {
         const sp = samples[j].point;
         const dx = wx - sp.x;
         const dz = wz - sp.z;
@@ -1851,21 +1863,25 @@ export function buildTougeTrack(
         h = Math.max(h, -2.5);
       }
 
-      // Strictly clamp terrain below EVERY track sample within corridor to guarantee zero clipping
+      // Strictly clamp terrain below track corridor samples to guarantee zero clipping
       const clampRadius = guardrailHalfWidth + 18;
       const clampRadiusSq = clampRadius * clampRadius;
-      for (let j = 0; j < SAMPLE_COUNT; j += 2) {
-        const sp = samples[j].point;
-        const dx = wx - sp.x;
-        const dz = wz - sp.z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < clampRadiusSq) {
-          const d = Math.sqrt(d2);
-          const ceilY =
-            d <= guardrailHalfWidth + 3.5
-              ? sp.y - 0.65
-              : sp.y - 0.65 - (d - (guardrailHalfWidth + 3.5)) * 0.14;
-          if (h > ceilY) h = ceilY;
+      if (nearestDist < clampRadius + 24) {
+        for (let j = 0; j < SAMPLE_COUNT; j += 4) {
+          const sp = samples[j].point;
+          const dx = wx - sp.x;
+          if (dx > clampRadius || dx < -clampRadius) continue;
+          const dz = wz - sp.z;
+          if (dz > clampRadius || dz < -clampRadius) continue;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < clampRadiusSq) {
+            const d = Math.sqrt(d2);
+            const ceilY =
+              d <= guardrailHalfWidth + 3.5
+                ? sp.y - 0.65
+                : sp.y - 0.65 - (d - (guardrailHalfWidth + 3.5)) * 0.14;
+            if (h > ceilY) h = ceilY;
+          }
         }
       }
 
@@ -2851,7 +2867,7 @@ export function buildTougeTrack(
   }
 
   // 14. Drifting Sakura Cherry Blossom Petals around the car (follows car Y elevation!)
-  const petalCount = isSoftwareGl ? 60 : 120;
+  const petalCount = isSoftwareGl ? 40 : 80;
   const petalGeo = track(new THREE.PlaneGeometry(0.24, 0.16));
   const petalMat = track(
     new THREE.MeshBasicMaterial({

@@ -106,6 +106,7 @@ function createSculptedHumanHeadGeo(): THREE.BufferGeometry {
 export function buildAnimeDriver(
   textures: ProceduralTextures,
   initialSkinId: PlayerSkinId = 'takumi_hoodie',
+  lightweight = false,
 ): AnimeDriverRig {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
@@ -527,7 +528,7 @@ export function buildAnimeDriver(
 
     const thigh = new THREE.Mesh(thighGeo, jeansMat);
     thigh.position.y = -0.21;
-    thigh.castShadow = true;
+    thigh.castShadow = !lightweight;
     attachAnimeOutline(thigh, 0.011, disposables);
     thighPivot.add(thigh);
 
@@ -537,7 +538,7 @@ export function buildAnimeDriver(
 
     const shin = new THREE.Mesh(shinGeo, jeansMat);
     shin.position.y = -0.21;
-    shin.castShadow = true;
+    shin.castShadow = !lightweight;
     attachAnimeOutline(shin, 0.011, disposables);
     kneePivot.add(shin);
 
@@ -547,7 +548,7 @@ export function buildAnimeDriver(
 
     const shoe = new THREE.Mesh(shoeGeo, shoeMat);
     shoe.position.set(0, 0.012, 0.045);
-    shoe.castShadow = true;
+    shoe.castShadow = !lightweight;
     attachAnimeOutline(shoe, 0.009, disposables);
     ankleGroup.add(shoe);
 
@@ -570,7 +571,7 @@ export function buildAnimeDriver(
   hipGeo.scale(1.06, 1, 0.7);
   const hip = new THREE.Mesh(hipGeo, jeansPlainMat);
   hip.position.y = 0.89;
-  hip.castShadow = true;
+  hip.castShadow = !lightweight;
   attachAnimeOutline(hip, 0.011, disposables);
   standingGroup.add(hip);
 
@@ -584,7 +585,7 @@ export function buildAnimeDriver(
   torsoGeo.scale(1.13, 1, 0.7);
   const torso = new THREE.Mesh(torsoGeo, hoodieTorsoMat);
   torso.position.y = 0.26;
-  torso.castShadow = true;
+  torso.castShadow = !lightweight;
   attachAnimeOutline(torso, 0.013, disposables);
   standingChest.add(torso);
 
@@ -653,13 +654,13 @@ export function buildAnimeDriver(
 
     const sleeve = new THREE.Mesh(sleeveGeo, hoodieSleeveMat);
     sleeve.position.y = -0.085;
-    sleeve.castShadow = true;
+    sleeve.castShadow = !lightweight;
     attachAnimeOutline(sleeve, 0.01, disposables);
     armGroup.add(sleeve);
 
     const upperArmSkin = new THREE.Mesh(upperArmSkinGeo, skinMat);
     upperArmSkin.position.y = -0.19;
-    upperArmSkin.castShadow = true;
+    upperArmSkin.castShadow = !lightweight;
     attachAnimeOutline(upperArmSkin, 0.008, disposables);
     armGroup.add(upperArmSkin);
 
@@ -683,7 +684,7 @@ export function buildAnimeDriver(
     const forearm = new THREE.Mesh(forearmSkinGeo, skinMat);
     forearm.position.y = -forearmLen * 0.5;
     forearm.scale.y = forearmLen / 0.255;
-    forearm.castShadow = true;
+    forearm.castShadow = !lightweight;
     attachAnimeOutline(forearm, 0.008, disposables);
     forearmGroup.add(forearm);
 

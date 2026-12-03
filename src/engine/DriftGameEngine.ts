@@ -282,6 +282,7 @@ export class DriftGameEngine {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly isSoftwareGl: boolean;
+  private readonly isCoarseMobile: boolean;
   private resizeObserver: ResizeObserver | null = null;
 
   private readonly textures: ProceduralTextures;
@@ -350,6 +351,8 @@ export class DriftGameEngine {
   private throttlePressure = 0;
   private clutchPressure = 0;
   private lastClutchHeldAtMs = 0;
+  private fastBrakeNoClutchTimer = 0;
+  private brakeOnlyStalledFast = false;
 
   // Forza Realistic Transmission, Wear, Thermal & Fuel State
   private manualGear: ManualGear = '1';
@@ -553,9 +556,12 @@ export class DriftGameEngine {
   private disposed = false;
   private hudEmitTimer = 0;
   private lastFrameTimeMs = 0;
+  private fpsNextFrameMs = 0;
   private fpsSampleFrames = 0;
   private fpsSampleStartMs = 0;
   private measuredFps = 60;
+  private adaptiveTier = 0; // 0: full settings, 1: clamp DPR, 2: disable shadows/env/headlight spot/petals
+  private adaptiveLowFpsStreak = 0;
   private readonly onTelemetry: (t: HudTelemetry) => void;
   private readonly onContextStatus: (lost: boolean) => void;
 
@@ -586,13 +592,15 @@ export class DriftGameEngine {
     this.beginFreshCareerSession();
 
     this.isSoftwareGl = detectSoftwareWebGL();
-    const isCoarseMobile =
+    this.isCoarseMobile =
       typeof window !== 'undefined' &&
-      (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+      ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+        navigator.maxTouchPoints > 0);
+    const isCoarseMobile = this.isCoarseMobile;
     let createdRenderer: THREE.WebGLRenderer;
     try {
       createdRenderer = new THREE.WebGLRenderer({
-        antialias: !this.isSoftwareGl && !(isCoarseMobile && window.devicePixelRatio >= 2.2),
+        antialias: !this.isSoftwareGl && !isCoarseMobile,
         alpha: false,
         stencil: false,
         powerPreference: isCoarseMobile ? 'default' : 'high-performance',
@@ -611,15 +619,23 @@ export class DriftGameEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+      this.isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, isCoarseMobile ? 1.5 : 2),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = isCoarseMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     const rect = container.getBoundingClientRect();
     const fallbackW = window.visualViewport?.width ?? window.innerWidth;
     const fallbackH = window.visualViewport?.height ?? window.innerHeight;
-    const initialW = Math.max(1, Math.round(rect.width) || container.clientWidth || Math.round(fallbackW));
-    const initialH = Math.max(1, Math.round(rect.height) || container.clientHeight || Math.round(fallbackH));
+    const initialW = Math.max(
+      1,
+      Math.ceil(rect.width) || container.clientWidth || Math.ceil(fallbackW),
+    );
+    const initialH = Math.max(
+      1,
+      Math.ceil(rect.height) || container.clientHeight || Math.ceil(fallbackH),
+    );
     this.renderer.setSize(initialW, initialH, false);
 
     this.renderer.domElement.style.display = 'block';
@@ -689,7 +705,8 @@ export class DriftGameEngine {
     this.scene.add(this.carHeadlight.target);
 
     // Procedural Textures, Track, Effects, Audio
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = Math.min(this.isCoarseMobile ? 4 : 8, rawAniso);
     this.textures = createProceduralTextures(maxAniso);
     this.track = buildTougeTrack(this.mapId, this.textures, this.isSoftwareGl);
     this.scene.add(this.track.group);
@@ -713,11 +730,13 @@ export class DriftGameEngine {
       this.carSkinId,
       this.dailyManager.state.equippedLivery,
     );
+    const useLightweightCar = this.isCoarseMobile || this.isSoftwareGl;
     this.carRig = buildJapaneseCar(
       initialRenderSpec,
       this.textures,
       this.isSoftwareGl,
       this.playerSkinId,
+      useLightweightCar,
     );
     this.carRig.root.rotation.order = 'YXZ';
     this.scene.add(this.carRig.root);
@@ -759,11 +778,18 @@ export class DriftGameEngine {
 
   public updateSettings(next: GameSettings): void {
     const prevQuality = this.settings.graphicsQuality;
+    const prevFpsLimit = this.settings.fpsLimit;
     const smokeIntensity = THREE.MathUtils.clamp(next.tireSmokeIntensity ?? 1.0, 0, 1);
     this.settings = { ...next, tireSmokeIntensity: smokeIntensity };
     this.effects.setSmokeEnabled(next.tireSmokeEnabled && smokeIntensity > 0.01);
     this.effects.setSmokeIntensity(smokeIntensity);
+    if (prevFpsLimit !== next.fpsLimit) {
+      this.fpsNextFrameMs = 0;
+      this.adaptiveLowFpsStreak = 0;
+    }
     if (prevQuality !== next.graphicsQuality) {
+      this.adaptiveTier = 0;
+      this.adaptiveLowFpsStreak = 0;
       this.applyGraphicsQuality(next.graphicsQuality);
       this.weatherEffects.setWeather(
         this.weather,
@@ -778,39 +804,72 @@ export class DriftGameEngine {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
       this.keyLight.castShadow = false;
-      this.carHeadlight.visible = quality !== 'low';
+      this.carHeadlight.visible = false;
+      this.scene.environment = null;
       this.camera.far = 1400;
       this.camera.updateProjectionMatrix();
       return;
     }
 
-    if (quality === 'low') {
-      this.renderer.setPixelRatio(0.75);
+    const dpr = window.devicePixelRatio || 1;
+    const effectiveLow = quality === 'low' || this.adaptiveTier >= 2;
+
+    if (effectiveLow) {
+      this.renderer.setPixelRatio(this.isCoarseMobile ? 0.72 : 0.75);
       this.renderer.shadowMap.enabled = false;
       this.keyLight.castShadow = false;
       this.carHeadlight.visible = false;
+      this.scene.environment = null;
       this.camera.far = 1400;
     } else if (quality === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+      const cap = this.adaptiveTier >= 1 ? 0.82 : this.isCoarseMobile ? 1.0 : 1.25;
+      this.renderer.setPixelRatio(Math.min(dpr, cap));
       this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = this.isCoarseMobile
+        ? THREE.BasicShadowMap
+        : THREE.PCFShadowMap;
       this.keyLight.castShadow = true;
-      if (this.keyLight.shadow.mapSize.width !== 1024) {
-        this.keyLight.shadow.mapSize.set(1024, 1024);
+      const shadowRes = this.isCoarseMobile ? 512 : 1024;
+      const d = this.isCoarseMobile ? 22 : 28;
+      if (this.keyLight.shadow.camera.right !== d) {
+        this.keyLight.shadow.camera.left = -d;
+        this.keyLight.shadow.camera.right = d;
+        this.keyLight.shadow.camera.top = d;
+        this.keyLight.shadow.camera.bottom = -d;
+        this.keyLight.shadow.camera.updateProjectionMatrix();
+      }
+      if (this.keyLight.shadow.mapSize.width !== shadowRes) {
+        this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
         this.keyLight.shadow.map?.dispose();
         this.keyLight.shadow.map = null;
       }
-      this.carHeadlight.visible = true;
+      this.carHeadlight.visible = !this.isCoarseMobile;
+      this.scene.environment = this.isCoarseMobile ? null : this.envMapTexture;
       this.camera.far = 1400;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      const cap = this.adaptiveTier >= 1 ? 0.85 : this.isCoarseMobile ? 1.45 : 2;
+      this.renderer.setPixelRatio(Math.min(dpr, cap));
       this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = this.isCoarseMobile
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
       this.keyLight.castShadow = true;
-      if (this.keyLight.shadow.mapSize.width !== 2048) {
-        this.keyLight.shadow.mapSize.set(2048, 2048);
+      const shadowRes = this.isCoarseMobile ? 1024 : 2048;
+      const d = this.isCoarseMobile ? 25 : 28;
+      if (this.keyLight.shadow.camera.right !== d) {
+        this.keyLight.shadow.camera.left = -d;
+        this.keyLight.shadow.camera.right = d;
+        this.keyLight.shadow.camera.top = d;
+        this.keyLight.shadow.camera.bottom = -d;
+        this.keyLight.shadow.camera.updateProjectionMatrix();
+      }
+      if (this.keyLight.shadow.mapSize.width !== shadowRes) {
+        this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
         this.keyLight.shadow.map?.dispose();
         this.keyLight.shadow.map = null;
       }
       this.carHeadlight.visible = true;
+      this.scene.environment = this.envMapTexture;
       this.camera.far = 1400;
     }
     this.renderer.shadowMap.needsUpdate = true;
@@ -1075,7 +1134,13 @@ export class DriftGameEngine {
       'pro_fia_suit',
     ];
     const botSkinId = botSkins[(tier.level - 1) % botSkins.length];
-    this.botRig = buildJapaneseCar(rivalSpec, this.textures, this.isSoftwareGl, botSkinId);
+    this.botRig = buildJapaneseCar(
+      rivalSpec,
+      this.textures,
+      this.isSoftwareGl,
+      botSkinId,
+      this.isCoarseMobile || this.isSoftwareGl,
+    );
     this.botRig.root.rotation.order = 'YXZ';
     this.botRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
     this.botRig.exhaustFlame.visible = false;
@@ -1104,6 +1169,7 @@ export class DriftGameEngine {
       this.textures,
       this.isSoftwareGl,
       'akina_white',
+      this.isCoarseMobile || this.isSoftwareGl,
     );
     this.friendRig.root.rotation.order = 'YXZ';
     this.friendRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
@@ -1224,6 +1290,7 @@ export class DriftGameEngine {
       this.textures,
       this.isSoftwareGl,
       this.playerSkinId,
+      this.isCoarseMobile || this.isSoftwareGl,
     );
     this.carRig.root.rotation.order = 'YXZ';
     this.carRig.headlightMaterial.emissiveIntensity = this.atmosphere === 'night' ? 2.6 : 1.4;
@@ -1268,6 +1335,8 @@ export class DriftGameEngine {
     this.gearShiftBoostTimer = 0;
     this.shiftBogTimer = 0;
     this.lastShiftGearNum = 1;
+    this.fastBrakeNoClutchTimer = 0;
+    this.brakeOnlyStalledFast = false;
     this.carRig.chassisGroup.position.y = 0;
     this.carRig.root.position.copy(this.pos);
     this.carRig.root.rotation.set(this.carSlopePitch, this.yaw, this.carSlopeRoll);
@@ -1543,27 +1612,65 @@ export class DriftGameEngine {
       return;
     }
 
-    // Check gear vs road speed mismatch (over-rev warning / money shift)
+    // Gear-skipping & speed checks:
+    // - Upshift skip from small gear straight to big/largest gear damages the gearbox.
+    // - Downshift (single or skip from big to small) keeps gearbox safe, but player MUST slow down first.
+    // - Clean upshift from high speed is allowed smoothly.
     if (gear !== 'N' && gear !== 'R') {
+      const prevNum =
+        this.manualGear >= '1' && this.manualGear <= '6'
+          ? parseInt(this.manualGear, 10)
+          : null;
       const gNum = parseInt(gear, 10);
       const gearRatio = this.carSpec.gearRatios[gNum - 1];
       const topRatio = this.carSpec.gearRatios[5];
       const gearTopSpeed = this.carSpec.maxSpeed * (topRatio / gearRatio);
+      const safeDownshiftLimitKmh = Math.round(gearTopSpeed * 3.6);
       const predictedRpmNorm = Math.max(0, vForward) / Math.max(4, gearTopSpeed);
-      if (predictedRpmNorm > 1.18) {
-        this.engineHealth = Math.max(0, this.engineHealth - 8);
-        this.gearboxHealth = Math.max(0, this.gearboxHealth - 6);
-        this.gearGrindTimer = 0.5;
+
+      if (prevNum !== null && gNum < prevNum) {
+        // Downshift (including skipping big -> small): gearbox stays SAFE, must slow down first
+        if (predictedRpmNorm > 1.03) {
+          this.audio.playIgnitionFail();
+          this.triggerEvent(
+            `PERLAHANKAN KERETA (<${safeDownshiftLimitKmh} KM/J) DAHULU SEBELUM TURUN GEAR ${gear}!`,
+            'amber',
+          );
+          this.hudEmitTimer = 1;
+          return;
+        }
+      } else if (prevNum === null && predictedRpmNorm > 1.12) {
+        this.audio.playIgnitionFail();
+        this.triggerEvent(
+          `PERLAHANKAN KERETA (<${safeDownshiftLimitKmh} KM/J) SEBELUM MASUK GEAR ${gear}!`,
+          'amber',
+        );
+        this.hudEmitTimer = 1;
+        return;
+      } else if (
+        prevNum !== null &&
+        gNum > prevNum &&
+        ((prevNum <= 2 && gNum >= 5) || gNum - prevNum >= 3)
+      ) {
+        // Upshift skip from small gear straight to large gear -> Gearbox damaged!
+        const damage = prevNum <= 2 && gNum >= 5 ? 22 : 16;
+        this.gearboxHealth = Math.max(0, this.gearboxHealth - damage);
+        this.gearGrindTimer = 0.62;
+        this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.38);
         this.audio.playGearGrind();
-        this.audio.playRevLimiter();
-        this.triggerEvent(`OVER-REV! KELAJUAN TERLALU TINGGI UNTUK GEAR ${gear}`, 'red');
-      } else if (speedKmh < 8 && gNum >= 4) {
-        this.triggerEvent(`GEAR ${gear} TERLALU TINGGI · MUDAH MATI`, 'amber');
+        this.triggerEvent(
+          `LANGKAU GEAR ${this.manualGear}→${gear}! GEARBOX ROSAK (${Math.round(this.gearboxHealth)}%)`,
+          'red',
+        );
+        this.manualGear = gear;
+        this.shiftDelayTimer = 0.32;
+        this.hudEmitTimer = 1;
+        return;
       }
     }
 
     this.manualGear = gear;
-    this.shiftDelayTimer = 0.12;
+    this.shiftDelayTimer = 0.1;
     this.audio.playGearShift(true);
     this.hudEmitTimer = 1;
   }
@@ -1700,7 +1807,9 @@ export class DriftGameEngine {
     this.wasCruisingInGear = false;
     this.clutchLaunchPrimed = this.carSpec.transmission === 'manual';
     this.clutchBiteZonePeak = 0;
-    this.postIgnitionGraceTimer = 1.65;
+    this.postIgnitionGraceTimer = 1.25;
+    this.fastBrakeNoClutchTimer = 0;
+    this.brakeOnlyStalledFast = false;
     this.clutchFreeRevRpm = 0.44;
     this.actualRpm = this.carSpec.idleRpm * 1.45;
     this.exhaustFlameTimer = 0.14;
@@ -1731,6 +1840,7 @@ export class DriftGameEngine {
     this.clutchLaunchTimer = 0;
     this.gearShiftBoostTimer = 0;
     this.shiftBogTimer = 0;
+    this.fastBrakeNoClutchTimer = 0;
     this.clutchFreeRevRpm = 0;
     this.parkedRevRpm = 0;
     this.actualRpm = 0;
@@ -2606,6 +2716,8 @@ export class DriftGameEngine {
     this.gearShiftBoostTimer = 0;
     this.shiftBogTimer = 0;
     this.lastShiftGearNum = 1;
+    this.fastBrakeNoClutchTimer = 0;
+    this.brakeOnlyStalledFast = false;
     this.carRig.chassisGroup.position.y = 0;
     if (!this.isPlaying) {
       this.engineRunning = false;
@@ -3079,9 +3191,6 @@ export class DriftGameEngine {
     const isAutoParkLocked = !isManual && this.autoMode === 'P';
 
     if (isManual && this.engineRunning && !clutchHeld && this.isPlaying) {
-      if (activeGearNum > this.lastShiftGearNum && speedKmh > 18) {
-        this.shiftBogTimer = 0.16;
-      }
       this.lastShiftGearNum = activeGearNum;
     }
 
@@ -3104,50 +3213,55 @@ export class DriftGameEngine {
     } else if (
       this.carSpec.hasClutch &&
       this.clutchLevel <= 0.08 &&
-      this.clutchBiteZonePeak >= 0.16 &&
+      this.clutchBiteZonePeak >= 0.14 &&
       !this.isParked &&
       !isCountingDown
     ) {
-      // Clutch was raised ("sedikit" or full) and just released down to 0%
+      // Clutch was raised and just released down to 0%
       if (this.engineRunning && this.isPlaying && !isNeutralGear) {
-        const justStartedAtRest =
-          this.postIgnitionGraceTimer > 0 && speedKmh < 3.5 && !inputs.brake && !inputs.throttle && this.clutchDropRate < 2.2;
-        const suddenThreshold = 2.15 / Math.sqrt(clutchSens);
+        const suddenThreshold = 2.05 / Math.sqrt(clutchSens);
         const isSuddenDrop = this.clutchDropRate >= suddenThreshold;
+        const slowRestGrace =
+          !isSuddenDrop &&
+          this.postIgnitionGraceTimer > 0 &&
+          speedKmh < 3.5 &&
+          !inputs.brake &&
+          !inputs.throttle;
 
-        if (!justStartedAtRest) {
+        if (!inputs.throttle && isSuddenDrop) {
+          // Sudden clutch drop without gas (whether braking or not, at any speed) -> immediate stall!
+          this.brakeOnlyStalledFast = false;
+          this.stallEngine('ENJIN MATI · KLAC LEPAS MENGEJUT TANPA GAS!');
+        } else if (!slowRestGrace) {
           if (speedKmh > 20 && Math.abs(rawSteerDir) > 0.14 && inputs.throttle && this.clutchRevCharge >= 0.22) {
             // High-speed drift Clutch Kick
             this.clutchKickTimer = 0.44;
             this.angularVel += Math.sign(rawSteerDir) * (1.7 + this.clutchRevCharge * 1.35);
             this.exhaustFlameTimer = 0.2;
             this.triggerEvent('CLUTCH KICK!!', 'cyan');
+          } else if (!inputs.throttle) {
+            if (speedKmh < 24 || inputs.brake) {
+              this.stallEngine('ENJIN MATI · TEKAN GAS BILA LEPAS KLAC!');
+            }
           } else if (speedKmh < 30) {
-            if (!inputs.throttle) {
-              // Released clutch without pressing GAS -> immediate engine stall
-              this.stallEngine(
-                isSuddenDrop
-                  ? 'ENJIN MATI · KLAC LEPAS TIBA² TANPA GAS!'
-                  : 'ENJIN MATI · TEKAN GAS BILA LEPAS KLAC!',
-              );
-            } else if (isSuddenDrop && this.clutchBiteZonePeak >= 0.22) {
-              // Released clutch suddenly WITH GAS -> car jumps/lurches forward or backward suddenly!
+            if (isSuddenDrop && this.clutchBiteZonePeak >= 0.2) {
+              // Sudden clutch release WITH GAS -> gentle hop forward (or reverse in R), not too far!
               const jumpDir = isReverseGear ? -1 : 1;
               const jumpImpulse =
-                jumpDir * (4.3 + this.clutchBiteZonePeak * 3.5) * THREE.MathUtils.clamp(clutchSens, 0.75, 1.35);
+                jumpDir * (1.75 + this.clutchBiteZonePeak * 1.25) * THREE.MathUtils.clamp(clutchSens, 0.85, 1.15);
               vForward += jumpImpulse;
-              this.clutchHealth = Math.max(0, this.clutchHealth - 1.4);
+              this.clutchHealth = Math.max(0, this.clutchHealth - 1.2);
               this.clutchHopTimer = this.clutchHopDuration;
-              this.bodyPitch = isReverseGear ? 0.068 : -0.068;
-              this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.36);
-              this.exhaustFlameTimer = 0.18;
-              this.clutchLaunchTimer = 0.36;
+              this.bodyPitch = isReverseGear ? 0.055 : -0.055;
+              this.cameraShakeImpact = Math.max(this.cameraShakeImpact, 0.28);
+              this.exhaustFlameTimer = 0.14;
+              this.clutchLaunchTimer = 0.12;
               this.wasCruisingInGear = true;
               this.clutchLaunchPrimed = true;
               this.audio.playIgnitionFail();
-              this.triggerEvent('KLAC LEPAS TIBA² · KERETA MELOMPAT MENGEJUT!', 'red');
+              this.triggerEvent('KLAC LEPAS MENGEJUT · KERETA MELOMPAT!', 'amber');
             } else {
-              // Released clutch slowly downwards WITH GAS -> smooth takeoff!
+              // Released clutch slowly WITH GAS in ANY gear (R or 1-6) -> smooth takeoff!
               this.wasCruisingInGear = true;
               this.clutchLaunchPrimed = true;
               this.clutchLaunchTimer = 0.25;
@@ -3155,8 +3269,8 @@ export class DriftGameEngine {
                 this.triggerEvent('KLAC LANCAR · MULA BERGERAK!', 'cyan');
               }
             }
-          } else if (inputs.throttle && this.clutchHeldDuration >= 0.08) {
-            this.gearShiftBoostTimer = 0.62;
+          } else if (this.clutchHeldDuration >= 0.08) {
+            this.gearShiftBoostTimer = 0.55;
             this.shiftBogTimer = 0;
             this.lastShiftGearNum = activeGearNum;
             this.triggerEvent(`GEAR ${this.manualGear} · KLAC LANCAR`, 'cyan');
@@ -3187,39 +3301,71 @@ export class DriftGameEngine {
 
     this.prevClutchLevel = this.clutchLevel;
 
-    // Low RPM Engine Stall check when clutch is fully engaged in gear at very low speed
+    // Braking & Low-RPM Engine Stall rules (Manual in gear):
+    // - Fast (>= 26 km/h): may press brake first, then clutch, then brake again safely.
+    //   If ONLY brake is pressed continuously without clutch -> engine stalls & car decelerates gradually.
+    // - Slow (< 26 km/h): MUST press clutch first before brake.
+    //   If ONLY brake is pressed without clutch -> engine stalls immediately & car stops straight away.
+    const FAST_BRAKE_THRESHOLD_KMH = 26;
+    const clutchProtectingBrake =
+      clutchHeld || inputs.clutch || (inputs.clutchAnalog ?? 0) >= 0.16;
+
+    if (clutchProtectingBrake) {
+      this.fastBrakeNoClutchTimer = 0;
+      this.brakeOnlyStalledFast = false;
+    } else if (!inputs.brake) {
+      this.fastBrakeNoClutchTimer = Math.max(0, this.fastBrakeNoClutchTimer - dt * 2.5);
+      if (speedKmh < 4) {
+        this.brakeOnlyStalledFast = false;
+      }
+    }
+
     if (
       this.carSpec.hasClutch &&
       !isNeutralGear &&
       this.engineRunning &&
       this.isPlaying &&
       !this.isParked &&
-      !isCountingDown &&
-      this.clutchLevel <= 0.08 &&
-      this.postIgnitionGraceTimer <= 0
+      !isCountingDown
     ) {
-      if (speedKmh >= 14) {
+      if (speedKmh >= FAST_BRAKE_THRESHOLD_KMH && !clutchProtectingBrake) {
         this.wasCruisingInGear = true;
       }
-      const wrongHighGearFromStop =
-        !isReverseGear && activeGearNum >= 4 && speedKmh < 12 && inputs.throttle;
-      const brakingToStopInGear = inputs.brake && Math.abs(vForward) > 0.4 && speedKmh < 12;
-      const luggingInGear = this.wasCruisingInGear && speedKmh < 10 && !inputs.throttle;
-      const handbrakeDragInGear =
-        this.wasCruisingInGear && inputs.handbrake && speedKmh < 11 && !inputs.throttle;
 
-      if (brakingToStopInGear || luggingInGear || handbrakeDragInGear || wrongHighGearFromStop) {
-        this.lowRpmStallTimer += dt * (wrongHighGearFromStop ? 1.35 : 1.0);
-        this.lowRpmWarning = this.lowRpmStallTimer > 0.08;
-        if (this.lowRpmStallTimer >= 0.48) {
-          this.stallEngine(
-            wrongHighGearFromStop
-              ? `ENJIN MATI · GEAR ${this.manualGear} TERLALU TINGGI!`
-              : 'ENJIN MATI · RPM TERLALU RENDAH',
-          );
+      if (inputs.brake && !clutchProtectingBrake && Math.abs(vForward) > 0.35) {
+        if (speedKmh < FAST_BRAKE_THRESHOLD_KMH) {
+          // Slow speed + brake ONLY (did not press clutch first) -> immediate stall + immediate stop!
+          this.brakeOnlyStalledFast = false;
+          this.stallEngine('ENJIN MATI · TEKAN KLAC DAHULU SEBELUM BREK!');
+        } else {
+          // Fast speed + brake first -> brief window to press clutch; if only brake held -> stall & slow decel
+          this.fastBrakeNoClutchTimer += dt;
+          this.lowRpmWarning = this.fastBrakeNoClutchTimer > 0.2;
+          if (this.fastBrakeNoClutchTimer >= 0.6) {
+            this.brakeOnlyStalledFast = true;
+            this.stallEngine('ENJIN MATI · HANYA TEKAN BREK TANPA KLAC!');
+          }
+        }
+      } else if (this.clutchLevel <= 0.08 && this.postIgnitionGraceTimer <= 0) {
+        const luggingInGear = this.wasCruisingInGear && speedKmh < 8 && !inputs.throttle;
+        const handbrakeDragInGear =
+          this.wasCruisingInGear && inputs.handbrake && speedKmh < 10 && !inputs.throttle;
+
+        if (luggingInGear || handbrakeDragInGear) {
+          this.lowRpmStallTimer += dt;
+          this.lowRpmWarning = this.lowRpmStallTimer > 0.08;
+          if (this.lowRpmStallTimer >= 0.48) {
+            this.brakeOnlyStalledFast = false;
+            this.stallEngine('ENJIN MATI · RPM TERLALU RENDAH');
+          }
+        } else {
+          this.lowRpmStallTimer = Math.max(0, this.lowRpmStallTimer - dt * 2.5);
+          if (!inputs.brake) {
+            this.lowRpmWarning = false;
+          }
         }
       } else {
-        this.lowRpmStallTimer = Math.max(0, this.lowRpmStallTimer - dt * 2.5);
+        this.lowRpmStallTimer = 0;
         this.lowRpmWarning = false;
       }
     } else {
@@ -3312,10 +3458,46 @@ export class DriftGameEngine {
     }
 
     if (inputs.brake) {
-      if (vForward > 0.45) {
-        accelForce = -38 * effectiveBrakeMult;
-      } else if (vForward < -0.45) {
-        accelForce = 36 * effectiveBrakeMult;
+      const slowBrakeOnlyStop =
+        isManual &&
+        !isNeutralGear &&
+        !clutchProtectingBrake &&
+        !this.brakeOnlyStalledFast &&
+        speedKmh < FAST_BRAKE_THRESHOLD_KMH;
+      const fastBrakeOnlyGradual =
+        isManual &&
+        !isNeutralGear &&
+        !clutchProtectingBrake &&
+        (this.brakeOnlyStalledFast || (!this.engineRunning && speedKmh >= FAST_BRAKE_THRESHOLD_KMH));
+
+      if (slowBrakeOnlyStop) {
+        // Slow speed without clutch -> stops immediately
+        if (Math.abs(vForward) < 2.6) {
+          vForward = 0;
+          accelForce = 0;
+        } else {
+          accelForce = -Math.sign(vForward) * 55 * effectiveBrakeMult;
+        }
+      } else if (fastBrakeOnlyGradual) {
+        // Fast speed brake-only stall -> decelerates gradually ("nyahpecut perlahan²")
+        if (vForward > 0.3) {
+          accelForce = -9.5 * effectiveBrakeMult;
+        } else if (vForward < -0.3) {
+          accelForce = 9.5 * effectiveBrakeMult;
+        }
+      } else if (isManual && !isNeutralGear && !clutchProtectingBrake && speedKmh >= FAST_BRAKE_THRESHOLD_KMH) {
+        // Initial fast brake-first window before clutch is pressed
+        if (vForward > 0.45) {
+          accelForce = -22 * effectiveBrakeMult;
+        } else if (vForward < -0.45) {
+          accelForce = 22 * effectiveBrakeMult;
+        }
+      } else {
+        if (vForward > 0.45) {
+          accelForce = -38 * effectiveBrakeMult;
+        } else if (vForward < -0.45) {
+          accelForce = 36 * effectiveBrakeMult;
+        }
       }
     }
 
@@ -3893,8 +4075,8 @@ export class DriftGameEngine {
     );
     const hopProgress =
       this.clutchHopTimer > 0 ? 1 - this.clutchHopTimer / this.clutchHopDuration : 0;
-    const hopOffsetY = this.clutchHopTimer > 0 ? Math.sin(hopProgress * Math.PI) * 0.24 : 0;
-    const hopPitch = this.clutchHopTimer > 0 ? -Math.sin(hopProgress * Math.PI) * 0.075 : 0;
+    const hopOffsetY = this.clutchHopTimer > 0 ? Math.sin(hopProgress * Math.PI) * 0.16 : 0;
+    const hopPitch = this.clutchHopTimer > 0 ? -Math.sin(hopProgress * Math.PI) * 0.055 : 0;
     const targetPitch = THREE.MathUtils.clamp(-accelForce * 0.0018 + hopPitch, -0.095, 0.06);
     this.bodyRoll = THREE.MathUtils.damp(this.bodyRoll, targetRoll, 10, dt);
     this.bodyPitch = THREE.MathUtils.damp(this.bodyPitch, targetPitch, 11, dt);
@@ -4995,20 +5177,41 @@ export class DriftGameEngine {
     const nowMs = performance.now();
     if (!this.isSoftwareGl && this.settings.fpsLimit > 0) {
       const minIntervalMs = 1000 / this.settings.fpsLimit;
-      if (nowMs - this.lastFrameTimeMs < minIntervalMs - 1.5) {
+      if (this.fpsNextFrameMs > 0 && nowMs + 3.2 < this.fpsNextFrameMs) {
         this.frameId = requestAnimationFrame(this.tick);
         return;
       }
+      this.fpsNextFrameMs = Math.max(nowMs, (this.fpsNextFrameMs || nowMs) + minIntervalMs);
+    } else {
+      this.fpsNextFrameMs = 0;
     }
     this.lastFrameTimeMs = nowMs;
 
-    // Measure live FPS over 500ms window
+    // Measure live FPS over 500ms window & adapt shader/shadow load automatically on phones
     this.fpsSampleFrames++;
     const fpsElapsed = nowMs - this.fpsSampleStartMs;
     if (fpsElapsed >= 500) {
       this.measuredFps = Math.round((this.fpsSampleFrames * 1000) / fpsElapsed);
       this.fpsSampleFrames = 0;
       this.fpsSampleStartMs = nowMs;
+
+      if (!this.isSoftwareGl && this.isCoarseMobile && !document.hidden) {
+        const targetFps = this.settings.fpsLimit > 0 ? this.settings.fpsLimit : 60;
+        const threshold = Math.min(44, targetFps * 0.78);
+        if (this.measuredFps < threshold) {
+          this.adaptiveLowFpsStreak++;
+          if (this.adaptiveLowFpsStreak >= 3 && this.adaptiveTier < 2) {
+            this.adaptiveTier = this.adaptiveTier === 0 ? 1 : 2;
+            this.adaptiveLowFpsStreak = 0;
+            this.applyGraphicsQuality(this.settings.graphicsQuality);
+            if (this.adaptiveTier === 2) {
+              this.weatherEffects.setWeather(this.weather, this.atmosphere, 'low');
+            }
+          }
+        } else {
+          this.adaptiveLowFpsStreak = 0;
+        }
+      }
     }
 
     const rawDt = this.clock.getDelta();
@@ -5042,7 +5245,7 @@ export class DriftGameEngine {
     } else {
       this.traffic?.setVisible(!this.replayActive);
       if (!this.replayActive) {
-        this.traffic?.update(dt, this.track, this.isPlaying);
+        this.traffic?.update(dt, this.track, this.isPlaying, this.pos);
       }
       phys = this.replayActive
         ? this.stepReplay(dt)
@@ -5063,7 +5266,11 @@ export class DriftGameEngine {
       this.photoFrozenPhys = phys;
 
       this.syncDriverState();
-      this.track.updateScenery(dt, this.pos, this.settings.graphicsQuality !== 'low');
+      const showSakuraPetals =
+        this.atmosphere === 'sakura' &&
+        this.settings.graphicsQuality !== 'low' &&
+        this.adaptiveTier < 2;
+      this.track.updateScenery(dt, this.pos, showSakuraPetals);
       this.weatherEffects.update(
         this.replayActive && this.replayPaused ? 0 : dt * (this.replayActive ? this.replaySpeed : 1),
         this.pos,
@@ -5079,9 +5286,10 @@ export class DriftGameEngine {
 
     this.renderer.render(this.scene, this.camera);
 
-    // Emit HUD updates at ~20Hz to keep React super responsive
+    // Emit HUD updates at ~20Hz (or ~12.5Hz under heavy mobile load) to keep React super responsive
+    const hudInterval = this.adaptiveTier >= 2 ? 0.08 : 0.05;
     this.hudEmitTimer += dt;
-    if (this.hudEmitTimer >= 0.05) {
+    if (this.hudEmitTimer >= hudInterval) {
       this.hudEmitTimer = 0;
       const bestPoints = this.replayRecorder.peekBestPoints();
       const recentDur = this.replayRecorder.getRecentDuration();
@@ -6567,8 +6775,14 @@ export class DriftGameEngine {
     const rect = this.container.getBoundingClientRect();
     const fallbackW = window.visualViewport?.width ?? window.innerWidth;
     const fallbackH = window.visualViewport?.height ?? window.innerHeight;
-    const w = Math.max(1, Math.round(rect.width) || this.container.clientWidth || Math.round(fallbackW));
-    const h = Math.max(1, Math.round(rect.height) || this.container.clientHeight || Math.round(fallbackH));
+    const w = Math.max(
+      1,
+      Math.ceil(rect.width) || this.container.clientWidth || Math.ceil(fallbackW),
+    );
+    const h = Math.max(
+      1,
+      Math.ceil(rect.height) || this.container.clientHeight || Math.ceil(fallbackH),
+    );
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);

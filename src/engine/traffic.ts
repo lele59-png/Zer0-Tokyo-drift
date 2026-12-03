@@ -28,8 +28,8 @@ const LANE_BASE_SPEEDS = [16.5, 22.5, 25.0, 29.5] as const; // m/s (~59 to 106 k
 
 interface TrafficUnit {
   root: THREE.Group;
-  brakeMat: THREE.MeshBasicMaterial;
-  headlightMat: THREE.MeshBasicMaterial;
+  tailLightMeshes: THREE.Mesh[];
+  isBraking: boolean;
   wheelMeshes: THREE.Mesh[];
   laneIdx: number;
   laneOffset: number;
@@ -62,6 +62,9 @@ export class TrafficManager {
   public readonly group = new THREE.Group();
   private readonly units: TrafficUnit[] = [];
   private readonly disposables: Array<{ dispose: () => void }> = [];
+  private readonly headlightMat: THREE.MeshBasicMaterial;
+  private readonly brakeIdleMat: THREE.MeshBasicMaterial;
+  private readonly brakeLitMat: THREE.MeshBasicMaterial;
 
   constructor(track: TougeTrack, textures: ProceduralTextures) {
     const trackItem = <T extends { dispose: () => void }>(item: T): T => {
@@ -69,13 +72,13 @@ export class TrafficManager {
       return item;
     };
 
-    const wheelGeo = trackItem(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 10));
+    const wheelGeo = trackItem(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 8));
     wheelGeo.rotateZ(Math.PI / 2);
     const wheelMat = trackItem(
       new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.82, metalness: 0.1 }),
     );
     const glassMat = trackItem(
-      new THREE.MeshStandardMaterial({ color: 0x0f2136, roughness: 0.08, metalness: 0.6, envMapIntensity: 1.4 }),
+      new THREE.MeshStandardMaterial({ color: 0x0f2136, roughness: 0.08, metalness: 0.6, envMapIntensity: 1.2 }),
     );
     const shadowGeo = trackItem(new THREE.PlaneGeometry(2.3, 4.6));
     shadowGeo.rotateX(-Math.PI / 2);
@@ -88,6 +91,27 @@ export class TrafficManager {
       }),
     );
 
+    this.brakeIdleMat = trackItem(new THREE.MeshBasicMaterial({ color: 0xb91c1c }));
+    this.brakeLitMat = trackItem(new THREE.MeshBasicMaterial({ color: 0xff2d2d }));
+    this.headlightMat = trackItem(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+
+    const bodyMatByColor = new Map<number, THREE.MeshStandardMaterial>();
+    const getBodyMat = (color: number): THREE.MeshStandardMaterial => {
+      let mat = bodyMatByColor.get(color);
+      if (!mat) {
+        mat = trackItem(
+          new THREE.MeshStandardMaterial({
+            color,
+            metalness: 0.42,
+            roughness: 0.24,
+            envMapIntensity: 1.15,
+          }),
+        );
+        bodyMatByColor.set(color, mat);
+      }
+      return mat;
+    };
+
     const totalLen = Math.max(100, track.totalLength);
     const startDist = (track.startIndex / Math.max(1, track.samples.length)) * totalLen;
     const count = 26;
@@ -99,19 +123,8 @@ export class TrafficManager {
       const baseSpeed = LANE_BASE_SPEEDS[laneIdx] + ((i * 7) % 5) - 2;
 
       const root = new THREE.Group();
-
-      const bodyMat = trackItem(
-        new THREE.MeshPhysicalMaterial({
-          color: spec.bodyColor,
-          metalness: 0.36,
-          roughness: 0.24,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.12,
-          envMapIntensity: 1.25,
-        }),
-      );
-      const brakeMat = trackItem(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-      const headlightMat = trackItem(new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+      const bodyMat = getBodyMat(spec.bodyColor);
+      const tailLightMeshes: THREE.Mesh[] = [];
 
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
       shadow.position.y = 0.04;
@@ -150,13 +163,14 @@ export class TrafficManager {
       // Front headlights (+Z) & Rear tail lights (-Z)
       const lightGeo = trackItem(new THREE.BoxGeometry(0.32, 0.14, 0.06));
       for (const side of [-1, 1]) {
-        const hl = new THREE.Mesh(lightGeo, headlightMat);
+        const hl = new THREE.Mesh(lightGeo, this.headlightMat);
         hl.position.set(side * (spec.width * 0.33), 0.56, spec.length * 0.5 + 0.01);
         root.add(hl);
 
-        const tl = new THREE.Mesh(lightGeo, brakeMat);
+        const tl = new THREE.Mesh(lightGeo, this.brakeIdleMat);
         tl.position.set(side * (spec.width * 0.33), 0.6, -spec.length * 0.5 - 0.01);
         root.add(tl);
+        tailLightMeshes.push(tl);
       }
 
       // 4 Wheels
@@ -181,8 +195,8 @@ export class TrafficManager {
       this.group.add(root);
       const unit: TrafficUnit = {
         root,
-        brakeMat,
-        headlightMat,
+        tailLightMeshes,
+        isBraking: false,
         wheelMeshes,
         laneIdx,
         laneOffset,
@@ -210,10 +224,7 @@ export class TrafficManager {
   }
 
   public setAtmosphere(mode: 'night' | 'sakura'): void {
-    const hlColor = mode === 'night' ? 0xfef3c7 : 0xe2e8f0;
-    for (const u of this.units) {
-      u.headlightMat.color.setHex(hlColor);
-    }
+    this.headlightMat.color.setHex(mode === 'night' ? 0xfef3c7 : 0xe2e8f0);
   }
 
   private sampleAtDistance(track: TougeTrack, dist: number) {
@@ -250,7 +261,12 @@ export class TrafficManager {
     unit.root.rotation.set(s0.slopePitch, unit.yaw, 0);
   }
 
-  public update(dt: number, track: TougeTrack, isPlaying: boolean): void {
+  public update(
+    dt: number,
+    track: TougeTrack,
+    isPlaying: boolean,
+    playerPos?: THREE.Vector3,
+  ): void {
     if (!this.group.visible || dt <= 0) return;
 
     const totalLen = Math.max(1, track.totalLength);
@@ -324,14 +340,31 @@ export class TrafficManager {
       u.laneOffset = THREE.MathUtils.damp(u.laneOffset, u.targetLaneOffset, 3.6, dt);
       u.distance = (u.distance + u.speed * dt) % totalLen;
 
-      u.brakeMat.color.setHex(braking ? 0xff2d2d : 0xb91c1c);
-
-      u.wheelSpin += (u.speed / 0.32) * dt;
-      for (const w of u.wheelMeshes) {
-        w.rotation.x = u.wheelSpin;
+      if (braking !== u.isBraking) {
+        u.isBraking = braking;
+        const mat = braking ? this.brakeLitMat : this.brakeIdleMat;
+        for (const tl of u.tailLightMeshes) {
+          tl.material = mat;
+        }
       }
 
       this.placeUnitOnTrack(u, track);
+
+      if (playerPos) {
+        const dx = u.x - playerPos.x;
+        const dz = u.z - playerPos.z;
+        if (dx * dx + dz * dz < 10000) {
+          u.wheelSpin += (u.speed / 0.32) * dt;
+          for (const w of u.wheelMeshes) {
+            w.rotation.x = u.wheelSpin;
+          }
+        }
+      } else {
+        u.wheelSpin += (u.speed / 0.32) * dt;
+        for (const w of u.wheelMeshes) {
+          w.rotation.x = u.wheelSpin;
+        }
+      }
     }
   }
 

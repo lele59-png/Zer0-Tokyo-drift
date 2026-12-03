@@ -49,6 +49,7 @@ export function buildJapaneseCar(
   textures: ProceduralTextures,
   isSoftwareGl: boolean,
   playerSkinId: PlayerSkinId = 'takumi_hoodie',
+  lightweight = false,
 ): CarModelRig {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
@@ -60,17 +61,24 @@ export function buildJapaneseCar(
   const chassisGroup = new THREE.Group();
   root.add(chassisGroup);
 
-  // Forza Horizon-Style PBR Materials (Clearcoat metallic car paint, satin carbon, anodized alloys, reflective glass)
+  // Forza Horizon-Style PBR Materials (Clearcoat on desktop/high, lightweight Standard PBR on mobile GPUs)
   const paintMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: spec.primaryColor,
-      metalness: 0.42,
-      roughness: 0.2,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-      reflectivity: 0.92,
-      envMapIntensity: isSoftwareGl ? 1.15 : 1.55,
-    }),
+    lightweight
+      ? new THREE.MeshStandardMaterial({
+          color: spec.primaryColor,
+          metalness: 0.44,
+          roughness: 0.22,
+          envMapIntensity: isSoftwareGl ? 1.15 : 1.35,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: spec.primaryColor,
+          metalness: 0.42,
+          roughness: 0.2,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.08,
+          reflectivity: 0.92,
+          envMapIntensity: isSoftwareGl ? 1.15 : 1.55,
+        }),
   );
 
   const trimMat = track(
@@ -83,30 +91,49 @@ export function buildJapaneseCar(
   );
 
   const carbonMat = track(
-    new THREE.MeshPhysicalMaterial({
-      map: textures.carbonMap,
-      color: 0x3b4252,
-      metalness: 0.28,
-      roughness: 0.34,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.1,
-    }),
+    lightweight
+      ? new THREE.MeshStandardMaterial({
+          map: textures.carbonMap,
+          color: 0x3b4252,
+          metalness: 0.28,
+          roughness: 0.36,
+          envMapIntensity: 1.0,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map: textures.carbonMap,
+          color: 0x3b4252,
+          metalness: 0.28,
+          roughness: 0.34,
+          clearcoat: 0.72,
+          clearcoatRoughness: 0.14,
+          envMapIntensity: 1.1,
+        }),
   );
 
   const glassMat = track(
-    new THREE.MeshPhysicalMaterial({
-      color: 0x0f253c,
-      metalness: 0.18,
-      roughness: 0.06,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      envMapIntensity: isSoftwareGl ? 1.2 : 1.75,
-      transparent: true,
-      opacity: isSoftwareGl ? 0.34 : 0.24,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
+    lightweight
+      ? new THREE.MeshStandardMaterial({
+          color: 0x0f253c,
+          metalness: 0.22,
+          roughness: 0.12,
+          envMapIntensity: 1.15,
+          transparent: true,
+          opacity: 0.32,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x0f253c,
+          metalness: 0.18,
+          roughness: 0.06,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.05,
+          envMapIntensity: isSoftwareGl ? 1.2 : 1.75,
+          transparent: true,
+          opacity: isSoftwareGl ? 0.34 : 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
   );
 
   const chromeMat = track(
@@ -338,7 +365,7 @@ export function buildJapaneseCar(
   const sideSkirtGeo = track(new THREE.BoxGeometry(bodyWidth + 0.06, 0.14, 1.84));
   const sideSkirt = new THREE.Mesh(sideSkirtGeo, trimMat);
   sideSkirt.position.set(0, 0.27, 0.01);
-  sideSkirt.castShadow = !isSoftwareGl;
+  sideSkirt.castShadow = !isSoftwareGl && !lightweight;
   chassisGroup.add(sideSkirt);
 
   // Front & Rear Bumper Lower Valances
@@ -516,12 +543,18 @@ export function buildJapaneseCar(
 
   if (spec.stripeColor !== undefined) {
     const stripeMat = track(
-      new THREE.MeshPhysicalMaterial({
-        color: spec.stripeColor,
-        metalness: 0.3,
-        roughness: 0.24,
-        clearcoat: 0.9,
-      }),
+      lightweight
+        ? new THREE.MeshStandardMaterial({
+            color: spec.stripeColor,
+            metalness: 0.3,
+            roughness: 0.26,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: spec.stripeColor,
+            metalness: 0.3,
+            roughness: 0.24,
+            clearcoat: 0.9,
+          }),
     );
     const hoodStripeGeo = track(new THREE.BoxGeometry(0.24, 0.025, 0.96));
     const roofStripeGeo = track(new THREE.BoxGeometry(0.24, 0.025, 0.94));
@@ -556,7 +589,7 @@ export function buildJapaneseCar(
     const blade = new THREE.Mesh(bladeGeo, paintMat);
     blade.position.set(0, wingY, wingZ);
     blade.rotation.x = 0.06;
-    blade.castShadow = !isSoftwareGl;
+    blade.castShadow = !isSoftwareGl && !lightweight;
     chassisGroup.add(blade);
 
     const sidePylonGeo = track(new THREE.BoxGeometry(0.08, 0.38, 0.28));
@@ -573,7 +606,7 @@ export function buildJapaneseCar(
     const blade = new THREE.Mesh(bladeGeo, spec.id === 'r34' ? paintMat : carbonMat);
     blade.position.set(0, wingY, wingZ);
     blade.rotation.x = 0.08;
-    blade.castShadow = !isSoftwareGl;
+    blade.castShadow = !isSoftwareGl && !lightweight;
     chassisGroup.add(blade);
 
     const endplateGeo = track(new THREE.BoxGeometry(0.03, 0.18, 0.34));
@@ -772,7 +805,7 @@ export function buildJapaneseCar(
     steerPivot.add(spinGroup);
 
     const tire = new THREE.Mesh(tireGeo, tireMat);
-    tire.castShadow = !isSoftwareGl;
+    tire.castShadow = !isSoftwareGl && !lightweight;
     spinGroup.add(tire);
 
     const lip = new THREE.Mesh(lipGeo, chromeMat);
@@ -794,7 +827,7 @@ export function buildJapaneseCar(
   }
 
   // Part 12: Anime Driver Rig (standing beside car when idle/parked, seated inside when driving)
-  const driver = buildAnimeDriver(textures, playerSkinId);
+  const driver = buildAnimeDriver(textures, playerSkinId, lightweight);
   driver.setMode('outside');
   root.add(driver.standingGroup);
   chassisGroup.add(driver.seatedGroup);
