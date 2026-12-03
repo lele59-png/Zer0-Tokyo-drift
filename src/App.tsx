@@ -253,7 +253,7 @@ function loadSavedSettings(): GameSettings {
           ? parsed.clutchShape
           : DEFAULT_GAME_SETTINGS.clutchShape,
       clutchMode: (() => {
-        const migratedKey = 'touge_drift_clutch_auto_return_v3';
+        const migratedKey = 'touge_drift_clutch_hold_v4';
         let alreadyMigrated = false;
         try {
           alreadyMigrated = localStorage.getItem(migratedKey) === '1';
@@ -309,6 +309,17 @@ function loadSavedTouchLayout(): TouchLayoutMap {
     if (!raw) return structuredClone(TOUCH_LAYOUT_PRESETS.classic);
     const parsed = JSON.parse(raw) as Partial<TouchLayoutMap>;
     const base = structuredClone(TOUCH_LAYOUT_PRESETS.classic);
+    const opaqueMigratedKey = 'touge_drift_opaque_buttons_v1';
+    let opaqueMigrated = false;
+    try {
+      opaqueMigrated = localStorage.getItem(opaqueMigratedKey) === '1';
+      if (!opaqueMigrated) {
+        localStorage.setItem(opaqueMigratedKey, '1');
+      }
+    } catch {
+      opaqueMigrated = true;
+    }
+
     for (const key of Object.keys(base) as Array<keyof TouchLayoutMap>) {
       const item = parsed[key];
       if (
@@ -321,8 +332,9 @@ function loadSavedTouchLayout(): TouchLayoutMap {
           x: Math.min(95, Math.max(5, item.x)),
           y: Math.min(94, Math.max(15, item.y)),
           scale: Math.min(1.75, Math.max(0.75, item.scale)),
-          opacity:
-            typeof item.opacity === 'number' && !Number.isNaN(item.opacity)
+          opacity: !opaqueMigrated
+            ? 1
+            : typeof item.opacity === 'number' && !Number.isNaN(item.opacity)
               ? Math.min(1, Math.max(0.15, item.opacity))
               : base[key].opacity ?? 1,
         };

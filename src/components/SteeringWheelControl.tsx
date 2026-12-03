@@ -150,17 +150,17 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = React.m
       onPointerCancel={handlePointerUp}
       onLostPointerCapture={handlePointerUp}
       onContextMenu={(e) => e.preventDefault()}
-      className="relative flex h-28 w-28 lg:h-36 lg:w-36 touch-none select-none items-center justify-center rounded-full cursor-grab active:cursor-grabbing"
+      className="relative flex h-22 w-22 sm:h-26 sm:w-26 lg:h-32 lg:w-32 touch-none select-none items-center justify-center rounded-full cursor-grab active:cursor-grabbing"
     >
       {/* Extended invisible outer touch ring so thumb grabs outside rim still rotate smoothly */}
-      <div className="absolute -inset-4 rounded-full" />
+      <div className="absolute -inset-3.5 rounded-full" />
 
-      {/* Subtle dark backing ring for crisp contrast over asphalt */}
+      {/* Dark backing ring for crisp contrast; parent layout opacity controls transparency */}
       <div
         className={`pointer-events-none absolute inset-1 rounded-full transition-colors ${
           isDragging || Math.abs(steerVal) > 0.08
-            ? 'bg-[#070a10]/82 border-2 border-red-500/80'
-            : 'bg-[#070a10]/68 border border-white/20'
+            ? 'bg-[#070a10]/96 border-2 border-red-500/85'
+            : 'bg-[#070a10]/94 border border-white/25'
         }`}
       />
 
@@ -259,7 +259,7 @@ export const SteeringWheelControl: React.FC<SteeringWheelControlProps> = React.m
       </svg>
 
       {/* Directional label beneath */}
-      <span className="pointer-events-none absolute -bottom-3 rounded bg-[#0a0d14]/90 px-2 py-0.5 font-display text-[10px] font-bold tracking-wider text-slate-300 border border-white/10">
+      <span className="pointer-events-none absolute -bottom-2 rounded bg-[#0a0d14]/90 px-1.5 py-[1px] font-display text-[8px] sm:text-[9px] font-bold tracking-wider text-slate-300 border border-white/10">
         STERENG
       </span>
     </div>

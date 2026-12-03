@@ -1669,6 +1669,16 @@ export class DriftGameEngine {
 
     this.audio.unlock();
 
+    if (!this.engineRunning) {
+      this.manualGear = gear;
+      this.shiftDelayTimer = 0.04;
+      this.gearGrindTimer = 0;
+      this.audio.playGearShift(true);
+      this.triggerEvent(`ENJIN MATI · GEAR BEBAS: ${gear}`, 'cyan');
+      this.hudEmitTimer = 1;
+      return;
+    }
+
     const clutchIn = this.getRequestedClutchLevel() >= 0.35;
 
     if (!clutchIn) {
@@ -1682,7 +1692,7 @@ export class DriftGameEngine {
     const vForward = this.vel.x * _vFwd.x + this.vel.z * _vFwd.z;
 
     // Free gear shifting ("bebas tukar gear"): while holding clutch, any gear R/N/1-6 can be selected freely.
-    // Upshift skip (small -> big gear) still damages gearbox; downshift skip keeps gearbox safe.
+    // Upshift skip (small -> big gear) damages gearbox when engine/car is moving; downshift skip keeps gearbox safe.
     if (gear !== 'N' && gear !== 'R') {
       const prevNum =
         this.manualGear >= '1' && this.manualGear <= '6'
@@ -3269,6 +3279,7 @@ export class DriftGameEngine {
     // Damaged Manual Gearbox (<35%) can pop out of gear under hard load
     if (
       isManual &&
+      this.engineRunning &&
       this.isPlaying &&
       this.gearboxHealth < 35 &&
       this.manualGear !== 'N' &&
@@ -3734,28 +3745,31 @@ export class DriftGameEngine {
     // Drift lateral grip & yaw dynamics (lateral momentum inertia scales with mass & speed)
     const slipAngleRad = speed > 2.5 ? Math.atan2(vLateral, Math.abs(vForward) + 0.5) : 0;
     const slipAngleDeg = Math.abs(THREE.MathUtils.radToDeg(slipAngleRad));
+    const isClutchKicking = this.clutchKickTimer > 0 && speed > 4.0;
+    const isClutchFullyReleased = !clutchHeld && !isNeutralGear && biteCoupling >= 0.92;
     const isPowerOversteer =
       this.engineRunning &&
       !brokenDown &&
       !isNeutralGear &&
       !isReverseGear &&
       !clutchFullyDisengaged &&
+      !isClutchFullyReleased &&
       biteCoupling > 0.35 &&
       speedKmh > 38 &&
       ((throttleAmt >= 0.78 && Math.abs(rawSteerDir) >= 0.72) ||
         (slipAngleDeg >= 16 && throttleAmt >= 0.45 && Math.abs(rawSteerDir) > 0.35));
-    const isClutchKicking = this.clutchKickTimer > 0 && speed > 4.0;
     const lateralInertiaFactor = 1 / ((0.88 + 0.12 * massFactor) * (1 + THREE.MathUtils.clamp(speedKmh / 240, 0, 0.18)));
 
-    // Full planted grip once clutch is released in gear (unless handbrake / clutch-kick / aggressive power-oversteer)
+    // Full planted grip once clutch is released in gear (unless handbrake or clutch-kick is active)
     let lateralGrip: number;
     if ((inputs.handbrake || isClutchKicking) && speed > 4.0) {
       lateralGrip = this.carSpec.driftGrip * 0.54 * wSpec.gripMultiplier * tyreHealthFactor * lateralInertiaFactor;
-    } else if (!clutchHeld && !isNeutralGear && biteCoupling >= 0.92 && !isPowerOversteer) {
-      const engagedSlide = Math.max(0, Math.min(1, (slipAngleDeg - 10) / 18));
-      const engagedTarget = this.carSpec.driftGrip * 1.15;
+    } else if (isClutchFullyReleased) {
+      const highAngleTrim = Math.max(0, Math.min(1, (slipAngleDeg - 18) / 26));
+      const fullGripBase = Math.max(14.0, this.carSpec.driftGrip * 5.0);
+      const fullGripHigh = Math.max(10.0, this.carSpec.driftGrip * 3.6);
       lateralGrip =
-        THREE.MathUtils.lerp(12.8, engagedTarget, engagedSlide) *
+        THREE.MathUtils.lerp(fullGripBase, fullGripHigh, highAngleTrim) *
         wSpec.gripMultiplier *
         tyreHealthFactor *
         lateralInertiaFactor;
@@ -3780,7 +3794,7 @@ export class DriftGameEngine {
       ? 1.52
       : isClutchKicking
         ? 1.44
-        : isPowerOversteer || slipAngleDeg > 12
+        : !isClutchFullyReleased && (isPowerOversteer || slipAngleDeg > 12)
           ? 1.2
           : 1.0;
     const weatherTurnAuthority = 0.88 + 0.12 * wSpec.gripMultiplier;
@@ -3793,12 +3807,18 @@ export class DriftGameEngine {
       dirSign *
       driftYawBoost;
 
-    // Natural drift counter-steer assist (subtler on snow/rain so slides flow naturally)
+    // Natural drift counter-steer assist (stronger stabilization when full grip is engaged)
     const selfAlignTorque =
       -slipAngleRad *
       1.05 *
       (0.65 + 0.35 * wSpec.gripMultiplier) *
-      (inputs.handbrake || isClutchKicking ? 0.22 : inputs.throttle ? 0.34 : 0.7);
+      (inputs.handbrake || isClutchKicking
+        ? 0.22
+        : isClutchFullyReleased
+          ? 0.75
+          : inputs.throttle
+            ? 0.34
+            : 0.7);
     this.angularVel = THREE.MathUtils.damp(
       this.angularVel,
       desiredAngularVel + selfAlignTorque,
